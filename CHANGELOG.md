@@ -22,6 +22,10 @@ All notable changes to Keywright. Versions follow [Semantic Versioning](https://
   closes its own window had the same problem.
 - Settings home: the "Move and resize", "Snippets" and "App shortcuts" tiles
   opened another settings window instead of switching the page.
+- The recording indicator's Stop button could leave the indicator on screen,
+  and the click on it was saved as the last step of the macro (replaying it
+  clicked whatever was there). Clicks on Keywright's own windows are no
+  longer recorded.
 - The network shortcut is Hyper+W, so it never takes a letter of the
   HJKL/IJKL arrow layers.
 - Mixer: device labels no longer wrap and the device name no longer

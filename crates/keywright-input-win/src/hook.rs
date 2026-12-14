@@ -668,6 +668,13 @@ fn sheet_due() {
     });
 }
 
+/// The point is over one of Keywright's own windows (the recording
+/// indicator's Stop button, say). Clicks there are not part of the macro:
+/// replayed, they would click whatever is at that spot later.
+fn on_our_window(x: i32, y: i32) -> bool {
+    winutil::root_at(x, y).is_some_and(|h| winutil::pid(h) == std::process::id())
+}
+
 fn stop_recording() {
     with_state(|s| {
         if let Some(r) = s.recorder.take() {
@@ -904,6 +911,8 @@ fn handle_mouse(msg: u32, info: &MSLLHOOKSTRUCT) -> Option<bool> {
                 let b = button(msg)?;
                 let d = s.drag.button_down(b, x, y, held, &s.notices);
                 if matches!(d, Decision::Pass)
+                    && s.recorder.is_some()
+                    && !on_our_window(x, y)
                     && let Some(r) = s.recorder.as_mut()
                 {
                     r.button(b, true, x, y);
@@ -914,6 +923,8 @@ fn handle_mouse(msg: u32, info: &MSLLHOOKSTRUCT) -> Option<bool> {
                 let b = button(msg)?;
                 let d = s.drag.button_up(b, x, y);
                 if matches!(d, Decision::Pass)
+                    && s.recorder.is_some()
+                    && !on_our_window(x, y)
                     && let Some(r) = s.recorder.as_mut()
                 {
                     r.button(b, false, x, y);
