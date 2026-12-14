@@ -103,7 +103,8 @@ and clipboard. Espanso match files can be imported.
 | **Audio** | Per-app mixer, volume and mute for the app in front, solo, mic mute, output and mic switching, media keys |
 | **Search** | Instant file search through [Everything](https://www.voidtools.com/) if you have it (never bundled) |
 | **Shelf** | A floating tray for files: select several and drag them out together |
-| **Network** | IP addresses, gateway, DNS and the ports programs listen on, read locally |
+| **Network** | IP addresses, gateway, DNS and the ports programs listen on, read locally; public IP on request |
+| **System page** | This PC at a glance (Windows build, memory, drives, uptime) and every system command with a button |
 | **Quick actions** | Clear DNS cache, clean old temp files, empty the Recycle Bin, restart Explorer, screen off, lock |
 | **Profiles** | Save settings under a name and switch with a shortcut |
 | **CLI** | `keywright run <action>` over a named pipe only your account can open |
@@ -157,7 +158,7 @@ keywright run <action>          e.g. keywright run clipboard.open
 
 ## Privacy
 
-- No telemetry, no accounts. Everything stays on your PC. The only network request is the optional update check (off by default): a plain request for the public release list.
+- No telemetry, no accounts. Everything stays on your PC. Keywright only goes online when you ask: the update check (off by default; a plain request for the public release list) and the public IP button (one request to api.ipify.org).
 - Clipboard history and macros are encrypted at rest (XChaCha20-Poly1305 with
   a key protected by Windows DPAPI).
 - Keys are only recorded during a macro recording you started, with a

@@ -129,3 +129,115 @@ pub fn lock() -> bool {
     // SAFETY: no preconditions.
     unsafe { LockWorkStation() }.is_ok()
 }
+
+/// A snapshot of this PC for the System page. Reads the registry and a few
+/// kernel counters; no WMI, so it takes a few milliseconds.
+pub fn info() -> keywright_core::sys::SysInfo {
+    use keywright_core::sys::{Disk, SysInfo, windows_name};
+    use windows::Win32::Storage::FileSystem::{
+        GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives,
+    };
+    use windows::Win32::System::SystemInformation::{
+        GetTickCount64, GlobalMemoryStatusEx, MEMORYSTATUSEX,
+    };
+
+    const CURRENT: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+    const CPU: &str = r"HARDWARE\DESCRIPTION\System\CentralProcessor\0";
+    // DRIVE_REMOVABLE and DRIVE_FIXED; network, CD and RAM drives are left
+    // out because asking them can stall.
+    const LOCAL: [u32; 2] = [2, 3];
+
+    let build: u32 = reg_string(CURRENT, "CurrentBuild")
+        .trim()
+        .parse()
+        .unwrap_or(0);
+    let windows = windows_name(
+        &reg_string(CURRENT, "ProductName"),
+        &reg_string(CURRENT, "DisplayVersion"),
+        build,
+    );
+
+    let mut mem = MEMORYSTATUSEX {
+        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: struct with its length set.
+    let _ = unsafe { GlobalMemoryStatusEx(&mut mem) };
+
+    let mut disks = Vec::new();
+    // SAFETY: plain query.
+    let mask = unsafe { GetLogicalDrives() };
+    for i in 0..26u32 {
+        if mask & (1 << i) == 0 {
+            continue;
+        }
+        let letter = format!("{}:", (b'A' + i as u8) as char);
+        let root: Vec<u16> = format!("{letter}\\").encode_utf16().chain([0]).collect();
+        // SAFETY: NUL-terminated root path.
+        let kind = unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) };
+        if !LOCAL.contains(&kind) {
+            continue;
+        }
+        let (mut free, mut total) = (0u64, 0u64);
+        // SAFETY: NUL-terminated path and valid out pointers.
+        let ok = unsafe {
+            GetDiskFreeSpaceExW(
+                PCWSTR(root.as_ptr()),
+                Some(&mut free),
+                Some(&mut total),
+                None,
+            )
+        }
+        .is_ok();
+        if ok && total > 0 {
+            disks.push(Disk {
+                letter,
+                free,
+                total,
+            });
+        }
+    }
+
+    SysInfo {
+        computer: std::env::var("COMPUTERNAME").unwrap_or_default(),
+        user: std::env::var("USERNAME").unwrap_or_default(),
+        windows,
+        cpu: reg_string(CPU, "ProcessorNameString").trim().to_string(),
+        cores: std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1),
+        // SAFETY: plain query.
+        uptime_secs: unsafe { GetTickCount64() } / 1000,
+        ram_total: mem.ullTotalPhys,
+        ram_free: mem.ullAvailPhys,
+        disks,
+    }
+}
+
+/// A REG_SZ value under HKEY_LOCAL_MACHINE, or "" when missing.
+fn reg_string(key: &str, value: &str) -> String {
+    use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
+    let key: Vec<u16> = key.encode_utf16().chain([0]).collect();
+    let value: Vec<u16> = value.encode_utf16().chain([0]).collect();
+    let mut buf = [0u16; 256];
+    let mut size = (buf.len() * 2) as u32;
+    // SAFETY: NUL-terminated names; buffer and its byte size match.
+    let r = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            PCWSTR(key.as_ptr()),
+            PCWSTR(value.as_ptr()),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr().cast()),
+            Some(&mut size),
+        )
+    };
+    if r.is_err() {
+        return String::new();
+    }
+    let n = (size as usize / 2).min(buf.len());
+    String::from_utf16_lossy(&buf[..n])
+        .trim_end_matches('\0')
+        .to_string()
+}

@@ -380,6 +380,17 @@ impl SettingsView {
                 ),
                 None,
             ),
+            (
+                "settings.page:system",
+                Lucide::Server,
+                tr(p, "System and network", "Sistema e rede"),
+                tr(
+                    p,
+                    "This PC, IP addresses, open ports and quick system commands.",
+                    "Este PC, endereços IP, portas abertas e comandos rápidos do sistema.",
+                ),
+                keys("network.open"),
+            ),
         ];
         let kb = &k.settings.keyboard;
         let alone = match (kb.hyper_tap.as_str(), p) {

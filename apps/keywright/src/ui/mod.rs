@@ -43,7 +43,7 @@ impl Popup {
     pub fn is_transient(self) -> bool {
         matches!(
             self,
-            Popup::Palette | Popup::Clipboard | Popup::Mixer | Popup::Search | Popup::Network
+            Popup::Palette | Popup::Clipboard | Popup::Mixer | Popup::Search
         )
     }
 }
@@ -114,12 +114,11 @@ pub fn close(p: Popup, cx: &mut App) {
     }
 }
 
-const TRANSIENT: [Popup; 5] = [
+const TRANSIENT: [Popup; 4] = [
     Popup::Palette,
     Popup::Clipboard,
     Popup::Mixer,
     Popup::Search,
-    Popup::Network,
 ];
 
 /// Closes every launcher-style popup.

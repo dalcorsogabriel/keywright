@@ -245,3 +245,17 @@ pub fn flush_dns() -> Result<(), String> {
         Err(String::from_utf8_lossy(&out.stdout).trim().to_string())
     }
 }
+
+/// This network's public address, as an outside service sees it. Only on
+/// request (D-035): the service learns the address and the time, nothing
+/// else. Blocking: call from a thread.
+pub fn public_ip() -> Result<IpAddr, String> {
+    let body = super::http::get(PUBLIC_IP_SERVICE, "text/plain", 256)?;
+    let text = String::from_utf8_lossy(&body);
+    text.trim()
+        .parse::<IpAddr>()
+        .map_err(|_| "the service did not answer with an address".to_string())
+}
+
+/// Answers with the caller's address as plain text.
+pub const PUBLIC_IP_SERVICE: &str = "https://api.ipify.org";

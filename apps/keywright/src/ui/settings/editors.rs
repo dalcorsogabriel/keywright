@@ -15,7 +15,7 @@ use keywright_core::settings::{HYPER_KEYS, Launcher, Remap, Settings};
 use keywright_core::snippets::Snippet;
 
 use super::pages::hyper_name;
-use super::{SettingsView, pt, st, tr};
+use super::{Page, SettingsView, pt, st, tr};
 use crate::ui::assets::Lucide;
 use crate::ui::widgets::{self, Tone, card, group, row};
 use crate::win::app::{self, Keywright};
@@ -40,7 +40,109 @@ fn sid(prefix: &str, key: &str) -> ElementId {
 
 use super::util::{exe_names, label_combo, speed_key, speed_options, step_text};
 
+/// Whether a "Run" button makes sense in settings: commands that act on the
+/// window in front, the selected text or the app under the mouse would only
+/// hit the settings window itself.
+pub(super) fn runnable(id: &str) -> bool {
+    !(id.starts_with("window.")
+        || id.starts_with("text.")
+        || id.starts_with("audio.app_")
+        || id.starts_with("clipboard.paste")
+        || id.starts_with("macro.play")
+        || matches!(
+            id,
+            "audio.solo" | "core.quit" | "settings.open" | "app.install_update"
+        ))
+}
+
+/// Commands shown under "Shortcuts for this section" on a settings page.
+fn section_actions(page: Page) -> Vec<&'static actions::ActionInfo> {
+    let pick = |a: &actions::ActionInfo| -> bool {
+        match page {
+            Page::Windows => a.group == Group::Windows,
+            Page::Clipboard => {
+                a.group == Group::Clipboard || (a.group == Group::Text && a.id.starts_with("text."))
+            }
+            Page::Snippets => a.id == "expansion.toggle",
+            Page::Macros => a.group == Group::Macros,
+            Page::Audio => a.group == Group::Audio,
+            Page::Search => matches!(a.id, "everything.search" | "shelf.toggle"),
+            Page::General => {
+                a.group == Group::General
+                    || matches!(a.id, "awake.toggle" | "config.open" | "log.open")
+            }
+            Page::System => a.group == Group::System,
+            _ => false,
+        }
+    };
+    ACTIONS.iter().filter(|a| pick(a)).collect()
+}
+
 impl SettingsView {
+    /// The keys of an action plus a button that runs it now, when that
+    /// makes sense from the settings window.
+    pub(super) fn action_control(&self, action: &str, cx: &mut Context<Self>) -> Div {
+        let keys = self.keys_control(action, cx);
+        if !runnable(action) {
+            return keys;
+        }
+        let p = pt(cx);
+        let id = action.to_string();
+        h_flex().gap_1().items_center().child(keys).child(
+            Button::new(sid("run", action))
+                .ghost()
+                .small()
+                .icon(Lucide::Play)
+                .accessibility_label(tr(p, "Run now", "Executar agora"))
+                .tooltip(tr(p, "Run now", "Executar agora"))
+                .on_click(move |_, _, cx| {
+                    let id = id.clone();
+                    // Deferred: some commands open or close windows,
+                    // which is refused while this one handles the click.
+                    cx.defer(move |cx| {
+                        if let Err(e) = app::run_action(&id, cx) {
+                            crate::ui::osd::show(&e.to_string(), cx);
+                        }
+                    });
+                }),
+        )
+    }
+
+    /// "Shortcuts for this section": the commands of a page with their keys
+    /// and a Run button, so nothing is reachable only by keyboard.
+    pub(super) fn section_shortcuts(
+        &self,
+        page: Page,
+        narrow: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let list = section_actions(page);
+        if list.is_empty() {
+            return None;
+        }
+        let p = pt(cx);
+        let lang = if p { Lang::Pt } else { Lang::En };
+        let mut c = card(cx);
+        for a in list {
+            let control = self.action_control(a.id, cx);
+            c = c.child(row(a.label(lang), a.help(lang), control, narrow, cx));
+        }
+        Some(
+            v_flex()
+                .gap_2()
+                .child(group(
+                    tr(p, "Shortcuts for this section", "Atalhos desta seção"),
+                    Some(tr(
+                        p,
+                        "Click the keys to change them; the play button runs the command now.",
+                        "Clique nas teclas para trocar; o botão de play executa o comando agora.",
+                    )),
+                    cx,
+                ))
+                .child(c),
+        )
+    }
+
     /// The keys of an action, click to record new ones.
     pub(super) fn keys_control(&self, action: &str, cx: &mut Context<Self>) -> Div {
         let p = pt(cx);
@@ -320,7 +422,7 @@ impl SettingsView {
         for (g, items) in groups {
             let mut c = card(cx);
             for (id, label, help) in items {
-                let control = self.keys_control(id, cx);
+                let control = self.action_control(id, cx);
                 c = c.child(row(label, help, control, narrow, cx));
             }
             out = out.child(

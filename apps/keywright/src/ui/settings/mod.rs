@@ -5,6 +5,7 @@
 
 mod editors;
 mod pages;
+mod system;
 mod util;
 
 use std::time::Duration;
@@ -33,12 +34,13 @@ pub enum Page {
     Macros,
     Audio,
     Search,
+    System,
     General,
     About,
 }
 
 impl Page {
-    pub const ALL: [Page; 12] = [
+    pub const ALL: [Page; 13] = [
         Page::Home,
         Page::Shortcuts,
         Page::Keyboard,
@@ -49,6 +51,7 @@ impl Page {
         Page::Macros,
         Page::Audio,
         Page::Search,
+        Page::System,
         Page::General,
         Page::About,
     ];
@@ -65,6 +68,7 @@ impl Page {
             Page::Macros => "macros",
             Page::Audio => "audio",
             Page::Search => "search",
+            Page::System => "system",
             Page::General => "general",
             Page::About => "about",
         }
@@ -86,6 +90,7 @@ impl Page {
             Page::Macros => Lucide::Repeat,
             Page::Audio => Lucide::Volume2,
             Page::Search => Lucide::FolderSearch,
+            Page::System => Lucide::Server,
             Page::General => Lucide::Settings,
             Page::About => Lucide::Info,
         }
@@ -103,6 +108,7 @@ impl Page {
             Page::Macros => ("Macros", "Macros"),
             Page::Audio => ("Audio", "Áudio"),
             Page::Search => ("Search & shelf", "Busca e prateleira"),
+            Page::System => ("System & network", "Sistema e rede"),
             Page::General => ("General", "Geral"),
             Page::About => ("About & privacy", "Sobre e privacidade"),
         };
@@ -150,6 +156,10 @@ impl Page {
             Page::Search => (
                 "Find files instantly through Everything, and keep files at hand on the shelf.",
                 "Ache arquivos na hora pelo Everything e deixe arquivos à mão na prateleira.",
+            ),
+            Page::System => (
+                "This PC, its network and ports, your public IP, and quick system commands.",
+                "Este PC, sua rede e portas, seu IP público e comandos rápidos do sistema.",
             ),
             Page::General => (
                 "Language, look, startup and backups.",
@@ -202,6 +212,8 @@ pub struct SettingsView {
     outputs: Option<Vec<crate::win::audio::Output>>,
     /// Other tools doing the same job, checked when Home opens.
     overlaps: Option<Vec<keywright_core::coexist::Overlap>>,
+    /// System page snapshot, read when the page opens.
+    system: Option<system::Snapshot>,
 
     // Shortcuts page.
     filter: Entity<InputState>,
@@ -307,6 +319,7 @@ impl SettingsView {
             confirm: None,
             outputs: None,
             overlaps: None,
+            system: None,
             filter,
             remap_from: field(tr(p, "Key, e.g. f1", "Tecla, ex.: f1"), window, cx),
             remap_to: field(
@@ -411,6 +424,7 @@ impl SettingsView {
             self.confirm = None;
             self.outputs = None;
             self.overlaps = None;
+            self.system = None;
             self.scroll_top();
             if page == Page::Launchers {
                 cx.defer(app::refresh_apps);
@@ -504,10 +518,14 @@ impl SettingsView {
         )
     }
 
-    fn sidebar(&self, compact: bool, p: bool, cx: &mut Context<Self>) -> Div {
+    fn sidebar(&self, compact: bool, p: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let t = cx.theme().clone();
         let paused = cx.global::<Keywright>().paused;
+        // Scrolls when the window is too short for every page (1366x768
+        // with a short window).
         let mut col = v_flex()
+            .id("settings-nav")
+            .overflow_y_scroll()
             .h_full()
             .flex_shrink_0()
             .w(px(if compact { 58. } else { 212. }))
@@ -701,8 +719,14 @@ impl Render for SettingsView {
             Page::Macros => self.macros(narrow, window, cx),
             Page::Audio => self.audio(narrow, window, cx),
             Page::Search => self.search(narrow, window, cx),
+            Page::System => self.system(narrow, window, cx),
             Page::General => self.general(narrow, window, cx),
             Page::About => self.about(narrow, window, cx),
+        };
+        // Every page lists its own commands too, with keys and a Run button.
+        let body = match self.section_shortcuts(self.page, narrow, cx) {
+            Some(keys) => body.child(keys),
+            None => body,
         };
         v_flex()
             .size_full()

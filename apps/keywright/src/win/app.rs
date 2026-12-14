@@ -76,6 +76,18 @@ pub enum Event {
     },
     /// The new exe is in place and started (Ok), or why not.
     UpdateInstalled(Result<(), String>),
+    /// Answer of the public IP lookup.
+    PublicIp(Result<String, String>),
+}
+
+/// The public address, fetched only when the user asks (D-035).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum PublicIp {
+    #[default]
+    Unknown,
+    Loading,
+    Known(String),
+    Failed(String),
 }
 
 /// Where the update check stands.
@@ -155,6 +167,9 @@ pub struct Keywright {
     /// Settings page to show when the window opens.
     pub settings_page: Option<String>,
     pub update: UpdateState,
+    pub public_ip: PublicIp,
+    /// Copy the public IP to the clipboard when the lookup answers.
+    copy_public_ip: bool,
 }
 
 impl Global for Keywright {}
@@ -571,6 +586,8 @@ fn start(cx: &mut App, dirs: Dirs, sid: String, keys: Option<PathBuf>, crashed_b
         crashed_before,
         settings_page: None,
         update: UpdateState::Idle,
+        public_ip: PublicIp::Unknown,
+        copy_public_ip: false,
     });
     apply_keyboard(cx);
     {
@@ -647,6 +664,46 @@ pub fn check_updates(manual: bool, cx: &mut App) {
         let result = super::update::check();
         let _ = events.unbounded_send(Event::UpdateChecked { result, manual });
     });
+    cx.refresh_windows();
+}
+
+/// Looks up the public IP on a thread; `copy` puts it on the clipboard
+/// when it arrives.
+pub fn fetch_public_ip(copy: bool, cx: &mut App) {
+    let st = cx.global_mut::<Keywright>();
+    st.copy_public_ip |= copy;
+    if st.public_ip == PublicIp::Loading {
+        return;
+    }
+    st.public_ip = PublicIp::Loading;
+    let events = st.events.clone();
+    std::thread::spawn(move || {
+        let r = net::public_ip().map(|ip| ip.to_string());
+        let _ = events.unbounded_send(Event::PublicIp(r));
+    });
+    cx.refresh_windows();
+}
+
+fn public_ip_result(r: Result<String, String>, cx: &mut App) {
+    let st = cx.global_mut::<Keywright>();
+    let copy = std::mem::take(&mut st.copy_public_ip);
+    match r {
+        Ok(ip) => {
+            st.public_ip = PublicIp::Known(ip.clone());
+            if copy {
+                ui::menus::copy_text(ip, cx);
+            }
+        }
+        Err(e) => {
+            st.log.line(&format!("public IP: {e}"));
+            let msg = format!(
+                "{} {e}",
+                st.tr("Public IP lookup failed:", "Falha ao obter o IP público:")
+            );
+            st.public_ip = PublicIp::Failed(e);
+            ui::osd::show(&msg, cx);
+        }
+    }
     cx.refresh_windows();
 }
 
@@ -887,6 +944,7 @@ pub fn refresh_menu(cx: &mut App) {
     for id in [
         "network.open",
         "system.copy_ip",
+        "system.public_ip",
         "system.flush_dns",
         "system.clean_temp",
         "system.empty_recycle_bin",
@@ -896,6 +954,13 @@ pub fn refresh_menu(cx: &mut App) {
     ] {
         add(&mut quick, id, with_keys(id, st.action_label(id)), false);
     }
+    quick.push(MenuItem::Separator);
+    add(
+        &mut quick,
+        "settings.page:system",
+        st.tr("System and network…", "Sistema e rede…").to_string(),
+        false,
+    );
     items.push(MenuItem::Submenu {
         text: st.tr("Quick actions", "Ações rápidas").to_string(),
         items: quick,
@@ -1013,6 +1078,7 @@ fn handle(ev: Event, cx: &mut App) {
         }
         Event::Toast(msg) => ui::osd::show(&msg, cx),
         ev @ (Event::UpdateChecked { .. } | Event::UpdateInstalled(_)) => update_result(ev, cx),
+        Event::PublicIp(r) => public_ip_result(r, cx),
         Event::Resumed => {
             cx.global::<Keywright>().send(Request::Reinstall);
         }
@@ -1337,6 +1403,7 @@ pub fn run_action(name: &str, cx: &mut App) -> Result<String, ActionError> {
         }
         "popup.close" => {
             ui::close_transient(cx);
+            ui::close(ui::Popup::Network, cx);
             Ok("closed".into())
         }
         "shelf.close" => {
@@ -1425,6 +1492,10 @@ pub fn run_action(name: &str, cx: &mut App) -> Result<String, ActionError> {
                 }
                 None => fail("no connected network adapter"),
             }
+        }
+        "system.public_ip" => {
+            fetch_public_ip(true, cx);
+            Ok("looking up the public IP".into())
         }
         "system.flush_dns" => {
             let pt = cx.global::<Keywright>().pt();

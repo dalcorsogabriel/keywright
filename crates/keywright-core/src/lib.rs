@@ -24,6 +24,7 @@ pub mod paths;
 pub mod profiles;
 pub mod settings;
 pub mod snippets;
+pub mod sys;
 pub mod text;
 pub mod update;
 pub mod vault;

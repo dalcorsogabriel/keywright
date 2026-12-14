@@ -159,6 +159,7 @@ jobs:
           Soft (T 'run','system.flush_dns') 0 'flush DNS'
           Soft (T 'run','system.clean_temp') 0 'clean temp'
           Soft (T 'run','system.copy_ip') 0 'copy IP'
+          Soft (T 'run','system.public_ip') 0 'public IP (network may be blocked; must not crash)'; Start-Sleep 3
           # Update check: a real HTTPS request through WinHTTP. While the
           # repository is private GitHub answers 404; the app must report it,
           # not crash.
@@ -266,7 +267,7 @@ jobs:
           }
 
           # --- every settings page renders (and a narrow window stacks instead of cutting) ---
-          foreach ($pg in @('home','shortcuts','keyboard','apps','windows','clipboard','snippets','macros','audio','search','general','about')) {
+          foreach ($pg in @('home','shortcuts','keyboard','apps','windows','clipboard','snippets','macros','audio','search','system','general','about')) {
             Soft (T 'run',"settings.page:$pg") 0 "settings page $pg"; Start-Sleep 1
             Shot ("04-settings-" + $pg)
             if ($p.HasExited) { throw "app crashed on settings page $pg" }

@@ -12,6 +12,7 @@ pub mod dragout;
 pub mod everything;
 pub mod hidden;
 pub mod hotkeys;
+pub mod http;
 pub mod launch;
 pub mod net;
 pub mod pipe;

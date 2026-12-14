@@ -121,11 +121,11 @@ To request a feature, add a line under "Requests".
 - 🔧 Search popup over Everything's IPC: open, show in folder, copy path. *Reply parser unit-tested; live search needs Everything installed.*
 - 🔧 Right-click a result: open, open with, show in folder, terminal here, copy path / name / file, add to the shelf, properties
 
-## 9 · Network (Hyper+W)
-- ✅ Popup opens in CI. Read locally with IP Helper; nothing is sent anywhere
+## 9 · Network (Hyper+W, or Settings → System & network → Open)
+- ✅ Window opens in CI. A regular window (title bar, resizable, stays open beside other work); Hyper+W brings it forward or closes it when it is in front. Read locally with IP Helper
 - 🔧 Addresses: each adapter with status, IPv4/IPv6 and prefix, gateway, DNS, MAC; click a value to copy it; right-click to copy all details
 - 🔧 Open ports: TCP and UDP listeners with program and PID, filter, "this PC only" vs "all networks"; right-click to open `http://localhost:port`, copy, or show the program file. *Parsing helpers unit-tested*
-- ❌ Public IP lookup: it needs an outside service, against "everything local"
+- 🔧 Public IP: "Show" asks `api.ipify.org` once, only when pressed (D-035); also the "Copy my public IP" command. *Runs in CI; the answer depends on the runner's network*
 
 ## 10 · Quick actions (palette, tray → Quick actions, or any shortcut)
 - ✅ Clear the DNS cache, clean temporary files, copy my IP (run in CI)
@@ -140,7 +140,15 @@ To request a feature, add a line under "Requests".
 - 🔧 Opt-in daily check (off by default); balloon, tray item and About page when a new version exists
 - 🔧 "Update and restart": downloads the single exe, verifies SHA-256 against `SHA256SUMS.txt`, swaps the exe and restarts (D-034). *Needs a public repository and a second release to test end to end*
 
+## 13 · System & network page (Settings)
+- ✅ Renders in CI
+- 🔧 This PC: computer and user name, Windows edition and build, uptime, processor and cores, memory in use, every local drive with free space (network drives are skipped so the page never stalls). Read from the registry and kernel counters, no WMI; click a value to copy it
+- 🔧 Network summary: connected adapters with IPv4 and gateway, public IP on request, count of open ports, buttons for the network window and Windows' network settings
+- 🔧 Every system command listed with its keys and a Run button
+
 ## Settings
+- 🔧 Each page ends with "Shortcuts for this section": its commands with their keys (click to change) and a Run button, so nothing is reachable only by keyboard. Commands that act on the window in front or the selected text show keys only, since from settings they would hit the settings window
+- 🔧 The Shortcuts page has the same Run buttons
 - 🔧 Number fields accept typed values (Enter or leaving the field saves; out-of-range values are clamped) as well as − / + buttons
 
 ## Other actions

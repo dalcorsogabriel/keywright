@@ -1,5 +1,6 @@
-//! Network popup: this PC's addresses and the ports programs listen on.
-//! Everything is read locally; nothing is sent over the network.
+//! Network window: this PC's addresses and the ports programs listen on.
+//! Everything is read locally; the public IP is the one exception, and it
+//! is fetched only when the user presses its button (D-035).
 
 use std::net::IpAddr;
 
@@ -14,7 +15,7 @@ use keywright_core::net::{Adapter, Kind, Listener, matches};
 use super::menus::copy_text;
 use super::{Nav, Navigable, Popup};
 use crate::ui::assets::Lucide;
-use crate::win::app::Keywright;
+use crate::win::app::{self, Keywright, PublicIp};
 use crate::win::{net, shell};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -51,7 +52,6 @@ impl NetworkView {
             super::intercept(window, cx),
         ];
         filter.update(cx, |i, cx| i.focus(window, cx));
-        super::close_on_blur(Popup::Network, window, cx);
         let mut v = NetworkView {
             tab: Tab::Addresses,
             host: net::host_name(),
@@ -143,18 +143,21 @@ impl NetworkView {
             .iter()
             .filter(|a| adapter_text(a).to_lowercase().contains(&q))
             .collect();
+        let mut list = v_flex().gap_2().p_2().child(public_ip_row("net-pub", cx));
         if shown.is_empty() {
-            return div()
-                .p_4()
-                .text_sm()
-                .text_color(theme.muted_foreground)
-                .child(tr(
-                    "No network adapter matches.",
-                    "Nenhum adaptador corresponde.",
-                ))
+            return list
+                .child(
+                    div()
+                        .p_2()
+                        .text_sm()
+                        .text_color(theme.muted_foreground)
+                        .child(tr(
+                            "No network adapter matches.",
+                            "Nenhum adaptador corresponde.",
+                        )),
+                )
                 .into_any_element();
         }
-        let mut list = v_flex().gap_2().p_2();
         for (i, a) in shown.into_iter().enumerate() {
             // One line per value; a click copies it.
             let line = |id: (&'static str, usize), label: &str, value: String| {
@@ -568,9 +571,125 @@ impl Render for NetworkView {
     }
 }
 
+/// A regular window (title bar, resizable, stays open when it loses focus)
+/// so it can sit beside other work.
+fn options(cx: &App) -> WindowOptions {
+    let title = cx
+        .global::<Keywright>()
+        .tr("Keywright: network and ports", "Keywright: rede e portas");
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+            None,
+            size(px(680.), px(560.)),
+            cx,
+        ))),
+        titlebar: Some(TitlebarOptions {
+            title: Some(title.into()),
+            ..Default::default()
+        }),
+        window_min_size: Some(size(px(380.), px(300.))),
+        window_background: WindowBackgroundAppearance::MicaBackdrop,
+        ..WindowOptions::default()
+    }
+}
+
+/// Hotkey: opens the window, brings it forward, or closes it when it is
+/// already in front.
 pub fn toggle(cx: &mut App) {
-    let options = super::popup_options(620., 520., cx);
-    super::toggle(Popup::Network, options, cx, |window, cx| {
+    let front = cx
+        .global::<Keywright>()
+        .windows
+        .get(&Popup::Network)
+        .is_some_and(|h| {
+            cx.active_window()
+                .is_some_and(|a| a.window_id() == h.window_id())
+        });
+    if front {
+        super::close(Popup::Network, cx);
+    } else {
+        show(cx);
+    }
+}
+
+/// Opens the window or brings it forward.
+pub fn show(cx: &mut App) {
+    let options = options(cx);
+    super::show(Popup::Network, options, cx, |window, cx| {
         cx.new(|cx| NetworkView::new(window, cx))
     });
+}
+
+/// "Public IP: 203.0.113.7 [Copy] [Refresh]", or a button to look it up.
+/// Shared by the network window and the System settings page.
+pub fn public_ip_row(id: &'static str, cx: &App) -> impl IntoElement + use<> {
+    let theme = cx.theme().clone();
+    let st = cx.global::<Keywright>();
+    let pt = st.pt();
+    let tr = move |en: &'static str, p: &'static str| if pt { p } else { en };
+    let (value, muted) = match &st.public_ip {
+        PublicIp::Unknown => (
+            tr(
+                "Not looked up: asks api.ipify.org, only when you press the button",
+                "Não consultado: pergunta ao api.ipify.org, só quando você aperta o botão",
+            )
+            .to_string(),
+            true,
+        ),
+        PublicIp::Loading => (tr("Looking up…", "Consultando…").to_string(), true),
+        PublicIp::Known(ip) => (ip.clone(), false),
+        PublicIp::Failed(e) => (format!("{} {e}", tr("Failed:", "Falhou:")), true),
+    };
+    let known = match &st.public_ip {
+        PublicIp::Known(ip) => Some(ip.clone()),
+        _ => None,
+    };
+    let loading = st.public_ip == PublicIp::Loading;
+    let mut row = h_flex()
+        .id(id)
+        .gap_2()
+        .p_2()
+        .rounded(px(6.))
+        .border_1()
+        .border_color(theme.border)
+        .child(Icon::new(Lucide::Globe).text_color(theme.muted_foreground))
+        .child(
+            div()
+                .flex_none()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(tr("Public IP", "IP público")),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .when(muted, |d| d.text_xs().text_color(theme.muted_foreground))
+                .when(!muted, |d| d.text_sm().font_family("Cascadia Mono"))
+                .child(value),
+        );
+    if let Some(ip) = known {
+        row = row.child(
+            Button::new((id, 1usize))
+                .small()
+                .ghost()
+                .icon(Lucide::Copy)
+                .accessibility_label(tr("Copy", "Copiar"))
+                .tooltip(tr("Copy", "Copiar"))
+                .on_click(move |_, _, cx| copy_text(ip.clone(), cx)),
+        );
+    }
+    row.child(
+        Button::new((id, 2usize))
+            .small()
+            .when(st.public_ip == PublicIp::Unknown, |b| b.primary())
+            .when(st.public_ip != PublicIp::Unknown, |b| b.ghost())
+            .loading(loading)
+            .label(if st.public_ip == PublicIp::Unknown {
+                tr("Show", "Mostrar")
+            } else {
+                tr("Refresh", "Atualizar")
+            })
+            .on_click(|_, _, cx| app::fetch_public_ip(false, cx)),
+    )
 }

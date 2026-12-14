@@ -4,14 +4,24 @@ All notable changes to Keywright. Versions follow [Semantic Versioning](https://
 
 ## 0.2.0 — 2026-12-14 (preview)
 
-Network tools, quick actions, right-click menus everywhere, multi-select on
-the shelf, an opt-in update check, and fixes for popups that could get
-stuck on screen.
+Network tools and a System & network page, quick actions, right-click menus
+everywhere, multi-select on the shelf, an opt-in update check, and fixes for
+popups that could get stuck on screen.
 
 ### Added
-- Network popup (Hyper+W): adapters with IP addresses, gateway, DNS and MAC,
+- Network window (Hyper+W): adapters with IP addresses, gateway, DNS and MAC,
   and the TCP/UDP ports programs listen on, with the program behind each.
-  Click a value to copy it. Everything is read locally.
+  Click a value to copy it. A regular window that stays open beside your
+  work. Everything is read locally.
+- Settings → System & network: this PC (Windows build, uptime, processor,
+  memory, drives), connected adapters, open-port count, and every system
+  command with a Run button.
+- Public IP, only on request: "Show" on the System page or in the network
+  window, or the "Copy my public IP" command. One HTTPS request to
+  api.ipify.org (D-035).
+- Every settings page ends with "Shortcuts for this section": that page's
+  commands with their keys and a Run button. The Shortcuts page has Run
+  buttons too.
 - Quick actions, in the palette, the tray menu and bindable to any shortcut:
   copy my IP, clear the DNS cache, clean temporary files (older than a day),
   empty the Recycle Bin, restart Explorer, turn the screen off, lock the PC.

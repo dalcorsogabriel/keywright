@@ -595,6 +595,14 @@ pub const ACTIONS: &[ActionInfo] = &[
         "Copia o endereço IPv4 local do adaptador conectado."
     ),
     a!(
+        "system.public_ip",
+        System,
+        "Copy my public IP address",
+        "Copiar meu IP público",
+        "Asks api.ipify.org for the address the internet sees and copies it. Only runs when you ask.",
+        "Pergunta ao api.ipify.org o endereço que a internet vê e o copia. Só roda quando você pede."
+    ),
+    a!(
         "system.flush_dns",
         System,
         "Clear the DNS cache",
