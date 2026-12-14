@@ -1,0 +1,22 @@
+# Spike S2 (DECISIONS.md D-013): per-user install, "start at login" and clean
+# uninstall with Velopack. Not part of the product build.
+[package]
+name = "s2-velopack"
+version = "0.0.1"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[workspace]
+
+[dependencies]
+# Pinned exactly; the `vpk` packaging tool in CI uses the same version.
+velopack = "=1.3.39-g8d2844f"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Registry"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

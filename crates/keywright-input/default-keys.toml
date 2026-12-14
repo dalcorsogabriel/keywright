@@ -1,0 +1,39 @@
+# Keywright default keymap (keys.toml).
+# Physical keys are named after their US-QWERTY position; see docs for the ABNT2 legend.
+# Commonly used by other apps, never bound here: Alt+Space, Win+V, Win+J, Ctrl+Alt+G.
+schema_version = 1
+tapping_term_ms = 200
+
+[base]
+# CapsLock: tap = Esc, Shift+tap = real Caps Lock, hold = Hyper (a virtual layer:
+# nothing is sent to Windows, so the Office-key shortcuts never fire).
+caps = { tap = "esc", tap_shifted = "caps", hold = "layer:hyper" }
+
+[layers.hyper]
+# Unbound keys are swallowed while Hyper is held, so nothing is typed by accident.
+fallthrough = false
+
+# Navigation (vim-style), usable with Shift for selection.
+h = "left"
+j = "down"
+k = "up"
+l = "right"
+u = "home"
+o = "end"
+backspace = "delete"
+
+# Keywright actions.
+space = "cmd:palette.open"
+v = "cmd:clipboard.open"
+e = "cmd:everything.search"
+m = "cmd:audio.mixer"
+s = "cmd:shelf.toggle"
+r = "cmd:macro.record_toggle"
+p = "cmd:macro.play_last"
+t = "cmd:window.toggle_topmost"
+enter = "cmd:window.maximize_in_zone"
+left = "cmd:window.zone_left"
+right = "cmd:window.zone_right"
+up = "cmd:window.zone_up"
+down = "cmd:window.zone_down"
+esc = "cmd:core.toggle_pause"

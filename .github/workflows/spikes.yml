@@ -1,0 +1,142 @@
+# UI and installer spikes (DECISIONS.md D-007, D-013). They take ~20 Windows
+# minutes, so they run only when a spike changes or on demand.
+name: Spikes
+
+on:
+  push:
+    paths: ['spikes/**']
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  spike-s1:
+    name: Spike S1 (GPUI on Windows)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      # This repository uses SHA-256 git objects, which actions/checkout cannot fetch.
+      - name: Checkout (SHA-256 repository)
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
+          git -c http.extraheader="$auth" fetch -q --depth=1 origin "${{ github.sha }}"
+          git checkout -q --detach FETCH_HEAD
+          git log -1 --oneline
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spikes/s1-gpui
+          cache-on-failure: true
+      - name: Build
+        working-directory: spikes/s1-gpui
+        run: cargo build --release
+      - name: Run (opens and closes 10 windows)
+        working-directory: spikes/s1-gpui
+        shell: pwsh
+        env:
+          S1_OUT: s1-result.json
+        run: |
+          $p = Start-Process -FilePath ./target/release/s1-gpui.exe -PassThru -NoNewWindow
+          if (-not $p.WaitForExit(180000)) { $p.Kill(); throw "S1 timed out" }
+          "Exit code: 0x{0:X8}" -f $p.ExitCode
+          if (-not (Test-Path s1-result.json)) { throw "S1 wrote no result" }
+          Get-Content s1-result.json
+          "### Spike S1 result`n``````json`n$(Get-Content s1-result.json)`n``````" >> $env:GITHUB_STEP_SUMMARY
+          "Binary: {0:N1} MB" -f ((Get-Item ./target/release/s1-gpui.exe).Length / 1MB)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: spike-s1
+          path: |
+            spikes/s1-gpui/s1-result.json
+            spikes/s1-gpui/target/release/s1-gpui.exe
+
+  spike-s2:
+    name: Spike S2 (Velopack per-user install)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      # This repository uses SHA-256 git objects, which actions/checkout cannot fetch.
+      - name: Checkout (SHA-256 repository)
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
+          git -c http.extraheader="$auth" fetch -q --depth=1 origin "${{ github.sha }}"
+          git checkout -q --detach FETCH_HEAD
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: spikes/s2-velopack
+          cache-on-failure: true
+      - name: Build
+        working-directory: spikes/s2-velopack
+        run: cargo build --release
+      - name: Pack with vpk (same version as the crate)
+        working-directory: spikes/s2-velopack
+        shell: pwsh
+        run: |
+          dotnet tool install -g vpk --version 1.3.39-g8d2844f
+          $env:PATH += ";$env:USERPROFILE\.dotnet\tools"
+          New-Item -ItemType Directory pack | Out-Null
+          Copy-Item target/release/s2-velopack.exe pack/
+          vpk pack --packId KeywrightS2 --packVersion 0.0.1 --packTitle "Keywright S2" --packDir pack --mainExe s2-velopack.exe --outputDir releases
+          Get-ChildItem releases | Format-Table Name, Length
+      - name: Install silently, check, uninstall
+        working-directory: spikes/s2-velopack
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-ChildItem releases -Filter *Setup.exe | Select-Object -First 1
+          "Installer: {0} ({1:N1} MB)" -f $setup.Name, ($setup.Length / 1MB)
+          $manifest = Select-String -Path $setup.FullName -Pattern 'requestedExecutionLevel[^/]*' -AllMatches | ForEach-Object { $_.Matches.Value } | Select-Object -First 1
+          "Installer manifest: $manifest"
+
+          $t = Measure-Command { $p = Start-Process $setup.FullName -ArgumentList '--silent' -PassThru -Wait }
+          "Setup exit code $($p.ExitCode) in {0:N1} s" -f $t.TotalSeconds
+          Start-Sleep 3
+
+          $uninstKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\KeywrightS2'
+          if (-not (Test-Path $uninstKey)) { throw "no per-user uninstall entry (HKCU)" }
+          Get-ItemProperty $uninstKey | Select-Object DisplayName, DisplayVersion, InstallLocation, UninstallString, QuietUninstallString, EstimatedSize | Format-List
+          if (Test-Path 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\KeywrightS2') { throw "machine-wide entry found" }
+
+          $root = Join-Path $env:LOCALAPPDATA 'KeywrightS2'
+          $exe = Get-ChildItem $root -Recurse -Filter s2-velopack.exe | Select-Object -First 1
+          if (-not $exe) { throw "app not found under $root" }
+          "Installed exe: $($exe.FullName)"
+          $lnk = Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter *.lnk | Where-Object Name -like '*Keywright*'
+          "Start menu shortcut: $($lnk.FullName)"
+
+          & $exe.FullName --probe probe.txt
+          Start-Sleep 1
+          Get-Content probe.txt
+          if (-not (Select-String probe.txt -Pattern 'autostart=true' -Quiet)) { throw "install hook did not register autostart" }
+
+          $u = (Get-ItemProperty $uninstKey).UninstallString
+          "Uninstalling: $u"
+          $t = Measure-Command { $p = Start-Process cmd -ArgumentList "/c $u --silent" -PassThru -Wait }
+          "Uninstall exit code $($p.ExitCode) in {0:N1} s" -f $t.TotalSeconds
+          Start-Sleep 5
+
+          $left = @()
+          if (Test-Path $uninstKey) { $left += 'uninstall registry entry' }
+          if (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name KeywrightS2 -ErrorAction SilentlyContinue) { $left += 'Run (autostart) value' }
+          if (Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter *.lnk | Where-Object Name -like '*Keywright*') { $left += 'Start menu shortcut' }
+          if (Test-Path $root) { $left += "folder ${root}: $((Get-ChildItem $root -Recurse | Measure-Object).Count) items" }
+          if ($left) { "Left behind: $($left -join '; ')"; throw "uninstall was not clean" } else { "Uninstall clean: nothing left behind" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: spike-s2
+          path: spikes/s2-velopack/releases/

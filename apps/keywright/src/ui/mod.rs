@@ -1,0 +1,427 @@
+//! Keywright's windows, built with GPUI + gpui-component (D-008).
+//! Popups open on demand and are closed (not hidden) when dismissed, so the
+//! idle app holds no UI memory.
+
+pub mod assets;
+pub mod clipboard;
+pub mod mixer;
+pub mod osd;
+pub mod palette;
+pub mod pill;
+pub mod search;
+pub mod settings;
+pub mod sheet;
+pub mod shelf;
+pub mod text;
+pub mod theme;
+pub mod widgets;
+
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+
+use crate::win::app::Keywright;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Popup {
+    Settings,
+    Palette,
+    Clipboard,
+    Mixer,
+    Search,
+    Shelf,
+    Pill,
+    Osd,
+    Sheet,
+}
+
+impl Popup {
+    /// Launcher-style popups that close on blur and exclude each other.
+    pub fn is_transient(self) -> bool {
+        matches!(
+            self,
+            Popup::Palette | Popup::Clipboard | Popup::Mixer | Popup::Search
+        )
+    }
+}
+
+/// Popups whose window is being created (GPUI opens windows
+/// asynchronously). `true` means it was closed meanwhile: the window is
+/// removed as soon as it exists. Without this, two quick requests opened two
+/// windows and one was never closed.
+#[derive(Default)]
+struct Opening(std::collections::HashMap<Popup, bool>);
+
+impl Global for Opening {}
+
+/// The window is still open.
+fn alive(h: AnyWindowHandle, cx: &mut App) -> bool {
+    h.update(cx, |_, _, _| ()).is_ok()
+}
+
+/// Brings an open window forward. Returns false when it is not open.
+pub fn focus(p: Popup, cx: &mut App) -> bool {
+    let Some(h) = cx.global::<Keywright>().windows.get(&p).copied() else {
+        return false;
+    };
+    h.update(cx, |_, window, _| window.activate_window())
+        .is_ok()
+}
+
+pub fn is_open(p: Popup, cx: &mut App) -> bool {
+    if cx
+        .try_global::<Opening>()
+        .is_some_and(|o| o.0.get(&p) == Some(&false))
+    {
+        return true; // on its way
+    }
+    match cx.global::<Keywright>().windows.get(&p).copied() {
+        Some(h) => alive(h, cx),
+        None => false,
+    }
+}
+
+pub fn close(p: Popup, cx: &mut App) {
+    if let Some(cancelled) = cx.default_global::<Opening>().0.get_mut(&p) {
+        *cancelled = true;
+    }
+    if let Some(h) = cx.global_mut::<Keywright>().windows.remove(&p) {
+        let _ = h.update(cx, |_, window, _| window.remove_window());
+    }
+    if p.is_transient() || p == Popup::Shelf {
+        sync_esc(cx);
+    }
+}
+
+const TRANSIENT: [Popup; 4] = [
+    Popup::Palette,
+    Popup::Clipboard,
+    Popup::Mixer,
+    Popup::Search,
+];
+
+/// Closes every launcher-style popup.
+pub fn close_transient(cx: &mut App) {
+    for p in TRANSIENT {
+        close(p, cx);
+    }
+    sheet::hide(cx);
+}
+
+/// Tells the input thread which of our windows Esc should close when they
+/// don't have the keyboard focus.
+pub fn sync_esc(cx: &mut App) {
+    let raw = |p: Popup, cx: &mut App| -> Option<isize> {
+        let h = cx.global::<Keywright>().windows.get(&p).copied()?;
+        h.update(cx, |_, window, _| hwnd_of(window)).ok().flatten()
+    };
+    let popups: Vec<isize> = TRANSIENT.iter().filter_map(|p| raw(*p, cx)).collect();
+    let shelf = raw(Popup::Shelf, cx);
+    cx.global::<Keywright>()
+        .send(keywright_input_win::Request::EscTargets { popups, shelf });
+}
+
+/// The Win32 handle of a GPUI window.
+pub fn hwnd_of(window: &Window) -> Option<isize> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+        RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
+        _ => None,
+    }
+}
+
+/// Brings one of our windows to the front with the keyboard focus, from the
+/// shell worker (Windows only lets a process take the focus in some cases,
+/// and the calls involved must not run on the UI thread).
+pub fn force_focus(window: &Window) {
+    if let Some(h) = hwnd_of(window) {
+        crate::win::shell::run(move || {
+            keywright_input_win::winutil::force_foreground(keywright_input_win::winutil::from_raw(
+                h,
+            ));
+        });
+    }
+}
+
+/// Opens a window, or closes it when it is already open (toggle).
+pub fn toggle<V: Render>(
+    p: Popup,
+    options: WindowOptions,
+    cx: &mut App,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
+) {
+    if is_open(p, cx) {
+        close(p, cx);
+        return;
+    }
+    show(p, options, cx, build);
+}
+
+/// Opens a window, or focuses it when it is already open.
+pub fn show<V: Render>(
+    p: Popup,
+    options: WindowOptions,
+    cx: &mut App,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
+) {
+    if focus(p, cx) {
+        if let Some(h) = cx.global::<Keywright>().windows.get(&p).copied() {
+            let _ = h.update(cx, |_, window, _| force_focus(window));
+        }
+        return;
+    }
+    if let Some(cancelled) = cx.default_global::<Opening>().0.get_mut(&p) {
+        *cancelled = false; // already coming: just keep it
+        return;
+    }
+    let wants_focus = options.focus;
+    // Transient popups are exclusive: opening one dismisses the others.
+    if p.is_transient() {
+        for other in [
+            Popup::Palette,
+            Popup::Clipboard,
+            Popup::Mixer,
+            Popup::Search,
+        ] {
+            if other != p {
+                close(other, cx);
+            }
+        }
+    }
+    cx.default_global::<Opening>().0.insert(p, false);
+    let task = open_window(options, cx, build);
+    cx.spawn(async move |cx| {
+        let result = task.await;
+        let cancelled = cx.update(|cx| cx.default_global::<Opening>().0.remove(&p) == Some(true));
+        if let Ok((handle, _)) = result {
+            cx.update(|cx| {
+                if cancelled {
+                    let _ = handle.update(cx, |_, window, _| window.remove_window());
+                    return;
+                }
+                cx.global_mut::<Keywright>().windows.insert(p, handle);
+                if wants_focus {
+                    let _ = handle.update(cx, |_, window, _| force_focus(window));
+                }
+                if p.is_transient() || p == Popup::Shelf {
+                    sync_esc(cx);
+                }
+            });
+        }
+    })
+    .detach();
+}
+
+/// Where a popup should open.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Anchor {
+    /// Upper third of the primary screen, like the system launchers.
+    Center,
+    /// Next to the mouse pointer.
+    Mouse,
+    /// Next to the text cursor of the active app (falls back to the mouse).
+    Caret,
+}
+
+impl Anchor {
+    pub fn from_setting(s: &str) -> Anchor {
+        match s {
+            "mouse" => Anchor::Mouse,
+            "caret" => Anchor::Caret,
+            _ => Anchor::Center,
+        }
+    }
+}
+
+/// A screen point (physical pixels) and its monitor's work area and scale.
+fn anchor_point(anchor: Anchor) -> Option<(f32, f32, f32, keywright_core::zones::Rect)> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::{
+        ClientToScreen, MONITOR_DEFAULTTONEAREST, MonitorFromPoint,
+    };
+    use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+    use windows::Win32::UI::WindowsAndMessaging::{GUITHREADINFO, GetCursorPos, GetGUIThreadInfo};
+    let mut pt = POINT::default();
+    // SAFETY: plain Win32 queries with local out-parameters.
+    unsafe {
+        let mut got = false;
+        if anchor == Anchor::Caret {
+            let mut gti = GUITHREADINFO {
+                cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+                ..Default::default()
+            };
+            if GetGUIThreadInfo(0, &mut gti).is_ok() && !gti.hwndCaret.0.is_null() {
+                pt = POINT {
+                    x: gti.rcCaret.left,
+                    y: gti.rcCaret.bottom,
+                };
+                got = ClientToScreen(gti.hwndCaret, &mut pt).as_bool();
+            }
+        }
+        if !got && GetCursorPos(&mut pt).is_err() {
+            return None;
+        }
+        let mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+        let (mut dx, mut dy) = (96u32, 96u32);
+        let _ = GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
+        let work = keywright_input_win::winutil::work_area_at(pt.x, pt.y);
+        Some((pt.x as f32, pt.y as f32, dx as f32 / 96.0, work))
+    }
+}
+
+/// Like [`popup_options`], placed at the mouse or the text cursor.
+pub fn popup_options_at(w: f32, h: f32, anchor: Anchor, cx: &App) -> WindowOptions {
+    let mut o = popup_options(w, h, cx);
+    if anchor == Anchor::Center {
+        return o;
+    }
+    if let Some((x, y, scale, work)) = anchor_point(anchor) {
+        let s = scale.max(0.5);
+        // Logical pixels; keep the whole popup on the monitor.
+        let (wx, wy) = (work.x as f32 / s, work.y as f32 / s);
+        let (ww, wh) = (work.w as f32 / s, work.h as f32 / s);
+        let mut left = x / s + 4.0;
+        let mut top = y / s + 8.0;
+        if left + w > wx + ww {
+            left = (wx + ww - w).max(wx);
+        }
+        if top + h > wy + wh {
+            top = (y / s - h - 12.0).max(wy);
+        }
+        o.window_bounds = Some(WindowBounds::Windowed(Bounds {
+            origin: point(px(left), px(top)),
+            size: size(px(w), px(h)),
+        }));
+    }
+    o
+}
+
+/// Options for a transient popup: borderless, acrylic, above other windows,
+/// in the upper third of the screen like the system's own launchers.
+pub fn popup_options(w: f32, h: f32, cx: &App) -> WindowOptions {
+    let size = size(px(w), px(h));
+    let mut bounds = Bounds::centered(None, size, cx);
+    if let Some(d) = cx.primary_display() {
+        let db = d.bounds();
+        let top = db.origin.y + (db.size.height - size.height) * 0.28;
+        bounds.origin.y = top.max(db.origin.y);
+    }
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: None,
+        focus: true,
+        show: true,
+        kind: WindowKind::PopUp,
+        is_movable: false,
+        is_resizable: false,
+        is_minimizable: false,
+        window_background: WindowBackgroundAppearance::Blurred,
+        ..WindowOptions::default()
+    }
+}
+
+/// Closes a popup when it loses focus (clicking elsewhere dismisses it).
+pub fn close_on_blur<T: 'static>(p: Popup, window: &mut Window, cx: &mut Context<T>) {
+    cx.observe_window_activation(window, move |_, window, cx| {
+        if !window.is_window_active() {
+            cx.defer(move |cx| close(p, cx));
+        }
+    })
+    .detach();
+}
+
+/// Navigation keys a popup handles before its text field sees them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Nav {
+    Up,
+    Down,
+    Enter {
+        ctrl: bool,
+        shift: bool,
+    },
+    Tab {
+        shift: bool,
+    },
+    Escape,
+    Delete,
+    /// Ctrl + a letter.
+    Ctrl(char),
+}
+
+pub trait Navigable: Sized + 'static {
+    /// Returns true when the key was used.
+    fn nav(&mut self, nav: Nav, window: &mut Window, cx: &mut Context<Self>) -> bool;
+}
+
+/// Routes navigation keys pressed in this view's window to [`Navigable::nav`].
+/// Keep the returned subscription in the view.
+pub fn intercept<T: Navigable>(window: &mut Window, cx: &mut Context<T>) -> Subscription {
+    let me = window.window_handle();
+    let view = cx.weak_entity();
+    cx.intercept_keystrokes(move |ev, window, cx| {
+        if window.window_handle() != me {
+            return;
+        }
+        let k = &ev.keystroke;
+        let ctrl = k.modifiers.control;
+        let shift = k.modifiers.shift;
+        let nav = match k.key.as_str() {
+            "up" => Some(Nav::Up),
+            "down" => Some(Nav::Down),
+            "enter" => Some(Nav::Enter { ctrl, shift }),
+            "tab" => Some(Nav::Tab { shift }),
+            "escape" => Some(Nav::Escape),
+            "delete" => Some(Nav::Delete),
+            s if ctrl && !k.modifiers.alt && s.chars().count() == 1 => {
+                s.chars().next().map(Nav::Ctrl)
+            }
+            _ => None,
+        };
+        let Some(nav) = nav else { return };
+        if view
+            .update(cx, |v, cx| v.nav(nav, window, cx))
+            .unwrap_or(false)
+        {
+            cx.stop_propagation();
+        }
+    })
+}
+
+/// Moves a selection index inside `0..len`.
+pub fn step(sel: usize, len: usize, down: bool) -> usize {
+    if len == 0 {
+        0
+    } else if down {
+        (sel + 1).min(len - 1)
+    } else {
+        sel.saturating_sub(1)
+    }
+}
+
+/// Common popup frame: rounded surface, header row, body, footer hint.
+pub fn frame(cx: &App) -> Div {
+    use gpui_kit::component::ActiveTheme as _;
+    let t = cx.theme();
+    v_flex()
+        .size_full()
+        .bg(t.popover.opacity(0.94))
+        .text_color(t.foreground)
+        .border_1()
+        .border_color(t.border)
+        .rounded(px(8.))
+        .overflow_hidden()
+}
+
+pub fn hint(text: &str, cx: &App) -> Div {
+    use gpui_kit::component::ActiveTheme as _;
+    let t = cx.theme();
+    h_flex()
+        .w_full()
+        .px_3()
+        .py_1p5()
+        .border_t_1()
+        .border_color(t.border)
+        .text_xs()
+        .text_color(t.muted_foreground)
+        .child(text.to_string())
+}

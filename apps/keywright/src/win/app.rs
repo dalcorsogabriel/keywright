@@ -1,0 +1,2319 @@
+//! The running app. GPUI owns the UI thread and its message loop; the
+//! hidden window, the input thread, the workers, the local API and the file
+//! watcher feed one channel that a GPUI task drains with `&mut App`. All
+//! state lives in the [`Keywright`] global. Nothing here runs inside the
+//! input hooks, and nothing here may block or pump messages (D-023): shell
+//! calls, clipboard access and bringing windows forward run on workers.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use futures::StreamExt;
+use futures::channel::mpsc::{UnboundedSender, unbounded};
+use gpui_kit::*;
+use keywright_core::actions;
+use keywright_core::clip::{Content, History};
+use keywright_core::i18n::{Lang, Strings, strings};
+use keywright_core::ipc::{Response, Status, code, method};
+use keywright_core::keyboard::{self, Chord};
+use keywright_core::log::Log;
+use keywright_core::macros::{Library, Macro};
+use keywright_core::paths::Dirs;
+use keywright_core::settings::{self, Launcher, Settings, Shortcut};
+use keywright_core::snippets::{self, Snippet, SnippetFile};
+use keywright_core::zones::{self, Dir};
+use keywright_input::Keymap;
+use keywright_input::config::DEFAULT_KEYS_TOML;
+use keywright_input::engine::PAUSE_COMMAND;
+use keywright_input_win::{ExpansionOptions, InputThread, Notice, Request, WindowOptions, winutil};
+use serde_json::{Value, json};
+use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND};
+use windows::Win32::Globalization::GetUserDefaultUILanguage;
+use windows::Win32::System::Power::{
+    ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState,
+};
+use windows::Win32::System::Threading::CreateMutexW;
+use windows::core::HSTRING;
+
+use super::everything::Hit;
+use super::hotkeys::Hotkeys;
+use super::launch::{self, AppEntry};
+use super::pipe::{self, Call};
+use super::store::{self, Store};
+use super::tray::{Balloon, MenuItem, Tray};
+use super::{audio, autostart, clip, crash, everything, hidden, shell};
+use crate::ui::{self, Popup, text::Text};
+
+const RELOAD_DEBOUNCE: Duration = Duration::from_millis(150);
+const SAVE_DEBOUNCE: Duration = Duration::from_millis(800);
+const LATENCY_REPORT: Duration = Duration::from_secs(5 * 60);
+const HOUSEKEEPING: Duration = Duration::from_secs(60 * 60);
+const APPS_MAX_AGE: Duration = Duration::from_secs(10 * 60);
+
+/// Everything that reaches the app task.
+pub enum Event {
+    Notice(Notice),
+    Call(Call),
+    FileChanged(Cfg),
+    Action(String),
+    ClipboardChanged,
+    Clipboard(clip::Read),
+    ClipboardWritten(bool),
+    SearchResults(Vec<Hit>),
+    Hotkey(i32),
+    Apps(Vec<AppEntry>),
+    ShellFailed(String),
+    /// A short message for the on-screen display.
+    Toast(String),
+    Resumed,
+    TaskbarCreated,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Cfg {
+    Keys,
+    Settings,
+    Snippets,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Saved {
+    History,
+    Macros,
+    Shelf,
+}
+
+type CaptureCallback = Box<dyn FnOnce(Option<String>, &mut App)>;
+
+pub struct Keywright {
+    pub dirs: Dirs,
+    pub log: Log,
+    pub lang: Lang,
+    pub t: &'static Text,
+    tray_text: &'static Strings,
+    pub settings: Settings,
+    settings_written: Option<String>,
+    snippets_written: Option<String>,
+    keys_path: PathBuf,
+    keys_explicit: bool,
+    pub config_error: Option<String>,
+    pub snippets: Vec<Snippet>,
+    input: Option<InputThread>,
+    pub paused: bool,
+    pub recording: bool,
+    pub playing: bool,
+    tray: Tray,
+    pub hwnd: HWND,
+    pub store: Store,
+    pub history: History,
+    pub macros: Library,
+    pub last_macro: Option<String>,
+    pub shelf: Vec<String>,
+    pub search_results: Vec<Hit>,
+    pub everything_running: bool,
+    /// Window that had focus before a popup opened.
+    pub prev_foreground: Option<isize>,
+    pub windows: HashMap<Popup, AnyWindowHandle>,
+    generation: HashMap<String, u64>,
+    denied_shown: HashSet<String>,
+    _watcher: Option<notify::RecommendedWatcher>,
+    pub events: UnboundedSender<Event>,
+    clip: clip::Worker,
+    hotkeys: Hotkeys,
+    /// Shortcuts that could not be set up, for the Keyboard page.
+    pub keyboard_problems: Vec<String>,
+    pub apps: Vec<AppEntry>,
+    apps_loaded: Option<Instant>,
+    /// (unix time, what happened) of the last clipboard change.
+    pub last_capture: Option<(u64, String)>,
+    pub capture_paused: bool,
+    capture_cb: Option<CaptureCallback>,
+    pub focused_app: Option<String>,
+    pub awake: bool,
+    pub crashed_before: bool,
+    /// Settings page to show when the window opens.
+    pub settings_page: Option<String>,
+}
+
+impl Global for Keywright {}
+
+impl Keywright {
+    pub fn send(&self, r: Request) {
+        if let Some(i) = &self.input {
+            i.send(r);
+        }
+    }
+
+    pub fn input_running(&self) -> bool {
+        self.input.is_some()
+    }
+
+    pub fn settings_path(&self) -> PathBuf {
+        self.dirs.config.join(settings::FILE)
+    }
+
+    pub fn snippets_path(&self) -> PathBuf {
+        self.dirs.config.join(snippets::FILE)
+    }
+
+    pub fn keys_path(&self) -> &Path {
+        &self.keys_path
+    }
+
+    fn keys_label(&self) -> String {
+        if self.settings.keyboard.advanced_file && (self.keys_explicit || self.keys_path.exists()) {
+            self.keys_path.display().to_string()
+        } else {
+            "settings (in-app)".into()
+        }
+    }
+
+    fn bump(&mut self, key: &str) -> u64 {
+        let g = self.generation.entry(key.to_string()).or_insert(0);
+        *g += 1;
+        *g
+    }
+
+    fn current(&self, key: &str) -> u64 {
+        self.generation.get(key).copied().unwrap_or(0)
+    }
+
+    pub fn balloon_info(&self, title: &str, body: &str) {
+        self.tray.balloon(Balloon::Info, title, body);
+    }
+
+    pub fn pt(&self) -> bool {
+        self.lang == Lang::Pt
+    }
+
+    /// Picks the English or Portuguese text.
+    pub fn tr(&self, en: &'static str, pt: &'static str) -> &'static str {
+        if self.lang == Lang::Pt { pt } else { en }
+    }
+
+    /// Readable name of an action id (including `launch:` and macros).
+    pub fn action_label(&self, id: &str) -> String {
+        actions::label(id, self.lang, |l| {
+            self.settings
+                .launchers
+                .iter()
+                .find(|x| x.id == l)
+                .map(|x| x.name.clone())
+        })
+    }
+
+    /// The keys of the first shortcut bound to an action, for display.
+    pub fn keys_label_for(&self, action: &str) -> Option<String> {
+        let sc = self
+            .settings
+            .shortcuts
+            .iter()
+            .find(|s| s.action == action)?;
+        let label = Chord::parse(&sc.keys).ok()?.label();
+        Some(if sc.app.is_empty() {
+            label
+        } else {
+            format!("{label} · {}", sc.app)
+        })
+    }
+}
+
+pub fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+pub fn run(keys: Option<PathBuf>) -> ExitCode {
+    let Some(dirs) = Dirs::from_env() else {
+        return ExitCode::FAILURE;
+    };
+    let sid = pipe::user_sid().unwrap_or_else(|_| "unknown".into());
+
+    // Single instance (D-011): a second launch asks the first to show itself.
+    let mutex_name = HSTRING::from(format!("Local\\Keywright-{sid}"));
+    // SAFETY: named mutex; the handle is kept for the life of the process.
+    let mutex: HANDLE = unsafe { CreateMutexW(None, false, &mutex_name) }.unwrap_or_default();
+    // SAFETY: reads the thread's last error, set by CreateMutexW.
+    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        let _ = pipe::call(&sid, method::SHOW, Value::Null);
+        return ExitCode::SUCCESS;
+    }
+    let _keep = mutex;
+    let crashed_before = crash::install(&dirs.data);
+    super::dragout::clean_temp();
+    migrate_from_tramela(&dirs);
+
+    application()
+        .with_assets(ui::assets::Assets)
+        .with_quit_mode(QuitMode::Explicit)
+        .run(move |cx| {
+            init(cx);
+            start(cx, dirs, sid, keys, crashed_before);
+        });
+    ExitCode::SUCCESS
+}
+
+/// The app was called Tramela before 0.2. Copies its configuration and
+/// encrypted data (same Windows user, so the DPAPI key still opens) the
+/// first time Keywright starts. Nothing is deleted.
+fn migrate_from_tramela(dirs: &Dirs) {
+    if dirs.portable {
+        return;
+    }
+    let pairs = [
+        (
+            dirs.config.parent().map(|p| p.join("Tramela")),
+            &dirs.config,
+        ),
+        (dirs.data.parent().map(|p| p.join("Tramela")), &dirs.data),
+    ];
+    for (old, new) in pairs {
+        let Some(old) = old else { continue };
+        if !old.is_dir() || new.join(settings::FILE).exists() || new.join(store::KEY).exists() {
+            continue;
+        }
+        let _ = std::fs::create_dir_all(new);
+        let Ok(rd) = std::fs::read_dir(&old) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            let name = e.file_name().to_string_lossy().to_string();
+            if p.is_file() && !name.ends_with(".log") && !new.join(&name).exists() {
+                let _ = std::fs::copy(&p, new.join(&name));
+            }
+        }
+    }
+}
+
+fn system_lang() -> Lang {
+    // SAFETY: no arguments.
+    if unsafe { GetUserDefaultUILanguage() } & 0x3ff == 0x16 {
+        Lang::Pt
+    } else {
+        Lang::En
+    }
+}
+
+fn pick_lang(setting: &str) -> Lang {
+    match setting {
+        "pt" => Lang::Pt,
+        "en" => Lang::En,
+        _ => system_lang(),
+    }
+}
+
+fn load_settings(path: &Path) -> (Settings, Option<String>) {
+    match std::fs::read_to_string(path) {
+        Ok(text) => match Settings::from_toml(&text) {
+            Ok(s) => (s.normalized(), None),
+            Err(e) => (
+                Settings::default(),
+                Some(format!("{}: {e}", path.display())),
+            ),
+        },
+        Err(_) => (Settings::default(), None),
+    }
+}
+
+fn load_snippets(path: &Path) -> Result<Vec<Snippet>, String> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(_) => snippets::DEFAULT_SNIPPETS_TOML.to_string(),
+    };
+    SnippetFile::from_toml(&text)
+        .map(|f| f.snippets)
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+pub fn window_options(s: &Settings) -> WindowOptions {
+    let w = &s.windows;
+    WindowOptions {
+        enabled: w.enabled,
+        use_alt: w.modifier.contains("alt"),
+        use_win: w.modifier.contains("win"),
+        click_through: w.click_through,
+        edge_snap: w.edge_snap,
+        snap_distance: w.snap_distance as i32,
+        magnet: w.magnet,
+        magnet_windows: w.magnet_windows,
+        magnet_distance: w.magnet_distance as i32,
+        zones: w.zones.clone(),
+        zone_gap: w.zone_gap as i32,
+        transparency_step: w.transparency_step,
+        middle_action: w.middle_action.clone(),
+        wheel_action: w.wheel_action.clone(),
+        double_click_maximize: w.double_click_maximize,
+        skip_fullscreen: w.skip_fullscreen,
+        topmost_border: w.topmost_border,
+        exclude: w.exclude.clone(),
+        accent: ui::theme::ACCENT_RGB,
+    }
+}
+
+fn expansion_options(s: &Settings, snippets: &[Snippet]) -> ExpansionOptions {
+    let e = &s.expansion;
+    ExpansionOptions {
+        enabled: e.enabled,
+        snippets: snippets.to_vec(),
+        ignore_apps: e.ignore_apps.clone(),
+        undo_with_backspace: e.undo_with_backspace,
+        date_format: e.date_format.clone(),
+    }
+}
+
+fn clip_limits(s: &Settings) -> clip::Limits {
+    let c = &s.clipboard;
+    clip::Limits {
+        images: c.images,
+        files: c.files,
+        rich_text: c.rich_text,
+        skip_sensitive: c.skip_sensitive,
+        max_image_bytes: c.max_image_mb as usize * 1024 * 1024,
+        ignore_apps: c.ignore_apps.clone(),
+    }
+}
+
+/// The keymap and the Windows-registered shortcuts for the settings, plus
+/// the problems found on the way.
+fn keyboard_profile(st: &Keywright) -> (Option<Keymap>, Vec<(Chord, String)>, Vec<String>) {
+    let kb = &st.settings.keyboard;
+    if kb.advanced_file {
+        if !st.keys_explicit && !st.keys_path.exists() {
+            return (Some(Keymap::default_keymap()), Vec::new(), Vec::new());
+        }
+        // A broken file keeps the keymap that is running (D-009).
+        return match crate::load_keys(&st.keys_path) {
+            Ok(km) => (Some(km), Vec::new(), Vec::new()),
+            Err(e) => (None, Vec::new(), vec![e]),
+        };
+    }
+    let c = keyboard::compile(kb, &st.settings.shortcuts);
+    (Some(c.keymap), c.global, c.problems)
+}
+
+fn start(cx: &mut App, dirs: Dirs, sid: String, keys: Option<PathBuf>, crashed_before: bool) {
+    audio::init_com();
+    let mut log = Log::open(&dirs.log_file());
+    log.line(&format!(
+        "start: Keywright {}{}",
+        keywright_core::VERSION,
+        if dirs.portable { " (portable)" } else { "" }
+    ));
+    if crashed_before {
+        log.line("the previous run did not end cleanly");
+    }
+    let (mut settings, settings_error) = load_settings(&dirs.config.join(settings::FILE));
+    // An explicit `--keys` file means the advanced keymap.
+    let keys_explicit = keys.is_some();
+    if keys_explicit {
+        settings.keyboard.advanced_file = true;
+    }
+    let lang = pick_lang(&settings.general.language);
+    let tray_text = strings(lang);
+    let t = ui::text::text(lang);
+
+    let (tx, rx) = unbounded::<Event>();
+    shell::init(tx.clone());
+    let hwnd = match hidden::create(tx.clone()) {
+        Ok(h) => h,
+        Err(e) => {
+            log.line(&format!("error: could not create the tray window: {e}"));
+            cx.quit();
+            return;
+        }
+    };
+    let mut tray = Tray::new(hwnd, hidden::WM_TRAY);
+    tray.show(false, tray_text);
+
+    let keys_path = keys.unwrap_or_else(|| dirs.keys_file());
+    let snippets_path = dirs.config.join(snippets::FILE);
+    let (snips, snip_error) = match load_snippets(&snippets_path) {
+        Ok(s) => (s, None),
+        Err(e) => (Vec::new(), Some(e)),
+    };
+    let config_error = settings_error.or(snip_error);
+    if let Some(e) = &config_error {
+        log.line(&format!("config error: {e}"));
+        tray.balloon(Balloon::Error, tray_text.config_error_title, e);
+    }
+
+    // Input thread (D-004).
+    let (notice_tx, notice_rx) = crossbeam_channel::unbounded::<Notice>();
+    forward(notice_rx, tx.clone(), Event::Notice);
+    let input = match InputThread::spawn(Keymap::default_keymap(), notice_tx) {
+        Ok(i) => Some(i),
+        Err(e) => {
+            log.line(&format!("error: keyboard engine did not start: {e}"));
+            tray.balloon(Balloon::Error, "Keywright", tray_text.hook_failed);
+            None
+        }
+    };
+
+    // Local API.
+    let (call_tx, call_rx) = crossbeam_channel::unbounded::<Call>();
+    match pipe::serve(&sid, call_tx, || {}) {
+        Ok(()) => forward(call_rx, tx.clone(), Event::Call),
+        Err(e) => log.line(&format!("error: local API not available: {e}")),
+    }
+
+    // Hot reload (D-009) of settings.toml, snippets.toml and keys.toml.
+    let mut watched = vec![
+        (
+            dirs.config.clone(),
+            settings::FILE.to_string(),
+            Cfg::Settings,
+        ),
+        (
+            dirs.config.clone(),
+            snippets::FILE.to_string(),
+            Cfg::Snippets,
+        ),
+    ];
+    if let (Some(dir), Some(name)) = (keys_path.parent(), keys_path.file_name()) {
+        watched.push((
+            dir.to_path_buf(),
+            name.to_string_lossy().to_string(),
+            Cfg::Keys,
+        ));
+    }
+    let watcher = watch(watched, tx.clone(), &mut log);
+
+    let mut store = Store::open(&dirs.data);
+    if let Some(e) = &store.error {
+        log.line(&format!("vault: {e}"));
+    }
+    let mut history: History = store.load(store::HISTORY);
+    let macros: Library = store.load(store::MACROS);
+    let shelf: Vec<String> = store.load(store::SHELF);
+    if let Some(e) = store.error.take() {
+        log.line(&format!("vault: {e}"));
+    }
+    for b in history.expire(now_secs(), settings.clipboard.max_days) {
+        store.delete_blob(&b);
+    }
+    store.sweep_blobs(&history.blobs());
+    if settings.clipboard.enabled {
+        hidden::listen_clipboard(hwnd, true);
+    }
+    let last_macro = macros.macros.last().map(|m| m.name.clone());
+    let clip_worker = clip::Worker::start(hwnd, tx.clone());
+
+    ui::theme::apply(&settings.general.theme, cx);
+    cx.set_global(Keywright {
+        dirs,
+        log,
+        lang,
+        t,
+        tray_text,
+        settings,
+        settings_written: None,
+        snippets_written: None,
+        keys_path,
+        keys_explicit,
+        config_error,
+        snippets: snips,
+        input,
+        paused: false,
+        recording: false,
+        playing: false,
+        tray,
+        hwnd,
+        store,
+        history,
+        macros,
+        last_macro,
+        shelf,
+        search_results: Vec::new(),
+        everything_running: false,
+        prev_foreground: None,
+        windows: HashMap::new(),
+        generation: HashMap::new(),
+        denied_shown: HashSet::new(),
+        _watcher: watcher,
+        events: tx.clone(),
+        clip: clip_worker,
+        hotkeys: Hotkeys::default(),
+        keyboard_problems: Vec::new(),
+        apps: Vec::new(),
+        apps_loaded: None,
+        last_capture: None,
+        capture_paused: false,
+        capture_cb: None,
+        focused_app: None,
+        awake: false,
+        crashed_before,
+        settings_page: None,
+    });
+    apply_keyboard(cx);
+    {
+        let st = cx.global::<Keywright>();
+        st.send(Request::SetWindows(window_options(&st.settings)));
+        st.send(Request::SetExpansion(expansion_options(
+            &st.settings,
+            &st.snippets,
+        )));
+    }
+    refresh_menu(cx);
+    if crashed_before {
+        let st = cx.global::<Keywright>();
+        let body = st.tr(
+            "Keywright closed unexpectedly last time. A short report is in Settings → About.",
+            "O Keywright fechou inesperadamente da última vez. Há um relatório em Configurações → Sobre.",
+        );
+        st.balloon_info("Keywright", body);
+    }
+    if !cx.global::<Keywright>().settings.general.welcome_done {
+        ui::settings::open(cx);
+    }
+
+    cx.spawn(async move |cx| {
+        let mut rx = rx;
+        while let Some(ev) = rx.next().await {
+            cx.update(|cx| handle(ev, cx));
+        }
+    })
+    .detach();
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(LATENCY_REPORT).await;
+            cx.update(|cx| cx.global::<Keywright>().send(Request::ReportLatency));
+        }
+    })
+    .detach();
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(HOUSEKEEPING).await;
+            cx.update(housekeeping);
+        }
+    })
+    .detach();
+}
+
+/// Hourly: drop clipboard items older than the limit.
+fn housekeeping(cx: &mut App) {
+    let st = cx.global_mut::<Keywright>();
+    let days = st.settings.clipboard.max_days;
+    let gone = st.history.expire(now_secs(), days);
+    if !gone.is_empty() {
+        for b in &gone {
+            st.store.delete_blob(b);
+        }
+    }
+    schedule_save(Saved::History, cx);
+}
+
+/// Moves messages from a worker channel into the app channel.
+fn forward<T: Send + 'static>(
+    from: crossbeam_channel::Receiver<T>,
+    to: UnboundedSender<Event>,
+    wrap: fn(T) -> Event,
+) {
+    let _ = std::thread::Builder::new()
+        .name("keywright-forward".into())
+        .spawn(move || {
+            for item in from {
+                if to.unbounded_send(wrap(item)).is_err() {
+                    break;
+                }
+            }
+        });
+}
+
+fn watch(
+    files: Vec<(PathBuf, String, Cfg)>,
+    tx: UnboundedSender<Event>,
+    log: &mut Log,
+) -> Option<notify::RecommendedWatcher> {
+    let names: Vec<(String, Cfg)> = files
+        .iter()
+        .map(|(_, n, c)| (n.to_lowercase(), *c))
+        .collect();
+    let handler = move |res: notify::Result<notify::Event>| {
+        let Ok(ev) = res else { return };
+        for p in &ev.paths {
+            let Some(f) = p.file_name() else { continue };
+            let f = f.to_string_lossy().to_lowercase();
+            if let Some((_, c)) = names.iter().find(|(n, _)| *n == f) {
+                let _ = tx.unbounded_send(Event::FileChanged(*c));
+            }
+        }
+    };
+    let mut w = match notify::recommended_watcher(handler) {
+        Ok(w) => w,
+        Err(e) => {
+            log.line(&format!("warning: config watcher off: {e}"));
+            return None;
+        }
+    };
+    let mut dirs: Vec<PathBuf> = files.into_iter().map(|(d, _, _)| d).collect();
+    dirs.sort();
+    dirs.dedup();
+    for d in dirs {
+        let _ = std::fs::create_dir_all(&d);
+        if let Err(e) = w.watch(&d, RecursiveMode::NonRecursive) {
+            log.line(&format!("warning: not watching {}: {e}", d.display()));
+        }
+    }
+    Some(w)
+}
+
+use notify::{RecursiveMode, Watcher};
+
+/// Compiles the keyboard settings and hands them to the engine and Windows.
+pub fn apply_keyboard(cx: &mut App) {
+    let st = cx.global_mut::<Keywright>();
+    let (keymap, global, mut problems) = keyboard_profile(st);
+    if let Some(keymap) = keymap {
+        st.send(Request::SetKeymap(keymap));
+    }
+    st.send(Request::SetCheatSheet(st.settings.keyboard.cheat_sheet));
+    let hwnd = st.hwnd;
+    problems.extend(st.hotkeys.set(hwnd, &global));
+    if !problems.is_empty() {
+        st.log
+            .line(&format!("keyboard: {} problem(s)", problems.len()));
+    }
+    st.keyboard_problems = problems;
+}
+
+/// Rebuilds the tray menu from the current state.
+pub fn refresh_menu(cx: &mut App) {
+    let st = cx.global::<Keywright>();
+    let mut items = Vec::new();
+    let mut actions = Vec::new();
+    let header = match &st.config_error {
+        Some(_) => format!("Keywright {} — ⚠ config", keywright_core::VERSION),
+        None => format!("Keywright {}", keywright_core::VERSION),
+    };
+    items.push(MenuItem::Header(header));
+    items.push(MenuItem::Separator);
+    let mut add = |items: &mut Vec<MenuItem>, id: &str, text: String, checked: bool| {
+        actions.push(id.to_string());
+        items.push(MenuItem::Item {
+            id: actions.len() as u32,
+            text,
+            checked,
+        });
+    };
+    let with_keys = |id: &str, label: String| match st.keys_label_for(id) {
+        Some(k) => format!("{label}\t{k}"),
+        None => label,
+    };
+    for id in [
+        "palette.open",
+        "clipboard.open",
+        "everything.search",
+        "audio.mixer",
+        "shelf.toggle",
+    ] {
+        add(&mut items, id, with_keys(id, st.action_label(id)), false);
+    }
+    let rec = if st.recording {
+        st.tr("Stop recording", "Parar gravação")
+    } else {
+        st.tr("Record macro", "Gravar macro")
+    };
+    add(
+        &mut items,
+        "macro.record_toggle",
+        with_keys("macro.record_toggle", rec.to_string()),
+        st.recording,
+    );
+    add(
+        &mut items,
+        "awake.toggle",
+        st.action_label("awake.toggle"),
+        st.awake,
+    );
+    items.push(MenuItem::Separator);
+    add(
+        &mut items,
+        "core.toggle_pause",
+        if st.paused {
+            st.tray_text.resume
+        } else {
+            st.tray_text.pause
+        }
+        .to_string(),
+        st.paused,
+    );
+    add(
+        &mut items,
+        "settings.open",
+        st.action_label("settings.open"),
+        false,
+    );
+    add(
+        &mut items,
+        "autostart.toggle",
+        st.tray_text.start_at_login.to_string(),
+        autostart::is_on(),
+    );
+    items.push(MenuItem::Separator);
+    add(
+        &mut items,
+        "core.quit",
+        st.tray_text.quit.to_string(),
+        false,
+    );
+    hidden::set_menu(items, actions);
+}
+
+fn handle(ev: Event, cx: &mut App) {
+    match ev {
+        Event::Notice(n) => notice(n, cx),
+        Event::Call(c) => {
+            let quit = c.request.method == method::QUIT;
+            let response = call(
+                &c.request.method,
+                c.request.action_name(),
+                c.request.id.clone(),
+                cx,
+            );
+            let _ = c.reply.send(response);
+            if quit {
+                quit_app(cx);
+            }
+        }
+        Event::FileChanged(which) => {
+            let key = format!("cfg:{which:?}");
+            let g = cx.global_mut::<Keywright>().bump(&key);
+            cx.spawn(async move |cx| {
+                cx.background_executor().timer(RELOAD_DEBOUNCE).await;
+                cx.update(|cx| {
+                    if cx.global::<Keywright>().current(&key) == g {
+                        let _ = reload(which, true, cx);
+                    }
+                });
+            })
+            .detach();
+        }
+        Event::Action(a) => {
+            if let Err(e) = run_action(&a, cx) {
+                report_action_error(&a, &e, cx);
+            }
+        }
+        Event::ClipboardChanged => {
+            let st = cx.global::<Keywright>();
+            if st.settings.clipboard.enabled && !st.capture_paused && !st.paused {
+                st.clip.read(clip_limits(&st.settings));
+            }
+        }
+        Event::Clipboard(r) => on_clipboard(r, cx),
+        Event::ClipboardWritten(ok) => {
+            if !ok {
+                cx.global_mut::<Keywright>()
+                    .log
+                    .line("clipboard busy; item not placed");
+            }
+        }
+        Event::SearchResults(hits) => {
+            let st = cx.global_mut::<Keywright>();
+            st.search_results = hits;
+            st.everything_running = true;
+            cx.refresh_windows();
+        }
+        Event::Hotkey(id) => {
+            let action = cx
+                .global::<Keywright>()
+                .hotkeys
+                .action(id)
+                .map(str::to_string);
+            if let Some(a) = action
+                && let Err(e) = run_action(&a, cx)
+            {
+                report_action_error(&a, &e, cx);
+            }
+        }
+        Event::Apps(apps) => {
+            let st = cx.global_mut::<Keywright>();
+            st.apps = apps;
+            st.apps_loaded = Some(Instant::now());
+            cx.refresh_windows();
+        }
+        Event::ShellFailed(msg) => {
+            let st = cx.global_mut::<Keywright>();
+            st.log.line(&format!("shell: {msg}"));
+            st.tray.balloon(Balloon::Error, "Keywright", &msg);
+        }
+        Event::Toast(msg) => ui::osd::show(&msg, cx),
+        Event::Resumed => {
+            cx.global::<Keywright>().send(Request::Reinstall);
+        }
+        Event::TaskbarCreated => {
+            let st = cx.global_mut::<Keywright>();
+            let (p, s) = (st.paused, st.tray_text);
+            st.tray.show(p, s);
+        }
+    }
+}
+
+fn report_action_error(action: &str, e: &ActionError, cx: &mut App) {
+    cx.global_mut::<Keywright>()
+        .log
+        .line(&format!("action {action}: {e}"));
+    if let ActionError::Failed(msg) = e {
+        ui::osd::show(msg, cx);
+    }
+}
+
+fn notice(n: Notice, cx: &mut App) {
+    match n {
+        Notice::Ready => cx
+            .global_mut::<Keywright>()
+            .log
+            .line("input hooks installed"),
+        Notice::Paused(p) => {
+            let st = cx.global_mut::<Keywright>();
+            st.paused = p;
+            let s = st.tray_text;
+            st.tray.update(p, s);
+            st.log.line(if p { "paused" } else { "resumed" });
+            if p {
+                st.tray
+                    .balloon(Balloon::Info, s.paused_title, s.paused_body);
+            }
+            refresh_menu(cx);
+            cx.refresh_windows();
+        }
+        Notice::Command(c) if c == PAUSE_COMMAND => {}
+        Notice::Command(c) => {
+            if let Err(e) = run_action(&c, cx) {
+                report_action_error(&c, &e, cx);
+            }
+        }
+        Notice::HookLatency { max_us, events } => {
+            if events > 0 {
+                cx.global_mut::<Keywright>()
+                    .log
+                    .line(&format!("hooks: {events} events, slowest {max_us} µs"));
+            }
+        }
+        Notice::Error(e) => cx
+            .global_mut::<Keywright>()
+            .log
+            .line(&format!("input: {e}")),
+        Notice::Recording(on) => {
+            let st = cx.global_mut::<Keywright>();
+            st.recording = on;
+            st.log.line(if on {
+                "macro recording started"
+            } else {
+                "macro recording stopped"
+            });
+            refresh_menu(cx);
+            ui::pill::sync(cx);
+        }
+        Notice::Recorded(steps) => {
+            let st = cx.global_mut::<Keywright>();
+            if steps.is_empty() {
+                return;
+            }
+            let name = st.macros.next_name();
+            let n = steps.len();
+            st.macros.put(Macro {
+                name: name.clone(),
+                steps,
+                created: now_secs(),
+                speed: st.settings.macros.speed,
+                repeat: 1,
+            });
+            st.last_macro = Some(name.clone());
+            // Count only: the content of a macro is never written to the log.
+            st.log.line(&format!("macro saved: {name} ({n} steps)"));
+            let msg = format!("{} {name} ({n})", st.tr("Macro saved:", "Macro salva:"));
+            schedule_save(Saved::Macros, cx);
+            ui::osd::show(&msg, cx);
+            cx.refresh_windows();
+        }
+        Notice::PlaybackDone { aborted } => {
+            let st = cx.global_mut::<Keywright>();
+            st.playing = false;
+            st.log.line(if aborted {
+                "macro playback stopped"
+            } else {
+                "macro playback done"
+            });
+            ui::pill::sync(cx);
+        }
+        Notice::WindowDenied(exe) => {
+            let st = cx.global_mut::<Keywright>();
+            if st.denied_shown.insert(exe.clone()) {
+                let body = format!("{} ({exe})", st.t.denied_elevated);
+                st.tray.balloon(Balloon::Info, "Keywright", &body);
+            }
+        }
+        Notice::Expanded(_) => {}
+        Notice::Captured(chord) => {
+            let cb = cx.global_mut::<Keywright>().capture_cb.take();
+            cx.global::<Keywright>().send(Request::Capture(false));
+            if let Some(cb) = cb {
+                let value = (chord != "esc").then_some(chord);
+                cb(value, cx);
+            }
+            cx.refresh_windows();
+        }
+        Notice::HyperHeld(on) => {
+            if on {
+                ui::sheet::show(false, cx);
+            } else {
+                ui::sheet::hide_auto(cx);
+            }
+        }
+        Notice::Foreground(app) => {
+            cx.global_mut::<Keywright>().focused_app = app;
+        }
+        Notice::Volume(dir) => {
+            let _ = run_action(
+                if dir > 0 {
+                    "audio.volume_up"
+                } else {
+                    "audio.volume_down"
+                },
+                cx,
+            );
+        }
+    }
+}
+
+/// Starts recording one shortcut; `done` gets it (None = cancelled).
+pub fn capture_shortcut(cx: &mut App, done: impl FnOnce(Option<String>, &mut App) + 'static) {
+    let st = cx.global_mut::<Keywright>();
+    if let Some(old) = st.capture_cb.take() {
+        old(None, cx);
+    }
+    let st = cx.global_mut::<Keywright>();
+    st.capture_cb = Some(Box::new(done));
+    st.send(Request::Capture(true));
+}
+
+pub fn cancel_capture(cx: &mut App) {
+    let cb = cx.global_mut::<Keywright>().capture_cb.take();
+    cx.global::<Keywright>().send(Request::Capture(false));
+    if let Some(cb) = cb {
+        cb(None, cx);
+    }
+}
+
+pub fn is_capturing(cx: &App) -> bool {
+    cx.global::<Keywright>().capture_cb.is_some()
+}
+
+fn call(m: &str, name: Option<&str>, id: Value, cx: &mut App) -> Response {
+    match m {
+        method::STATUS => {
+            let st = cx.global::<Keywright>();
+            let status = Status {
+                version: keywright_core::VERSION.into(),
+                paused: st.paused,
+                keys: st.keys_label(),
+                config_error: st.config_error.clone(),
+                portable: st.dirs.portable,
+            };
+            Response::ok(id, serde_json::to_value(status).unwrap_or(Value::Null))
+        }
+        method::PAUSE | method::RESUME => {
+            let pause = m == method::PAUSE;
+            cx.global::<Keywright>().send(Request::SetPaused(pause));
+            Response::ok(id, json!(if pause { "paused" } else { "resumed" }))
+        }
+        method::RELOAD => {
+            let mut errors = Vec::new();
+            for c in [Cfg::Settings, Cfg::Snippets, Cfg::Keys] {
+                if let Err(e) = reload(c, false, cx) {
+                    errors.push(e);
+                }
+            }
+            if errors.is_empty() {
+                Response::ok(id, json!("configuration reloaded"))
+            } else {
+                Response::error(
+                    id,
+                    code::FAILED,
+                    &format!(
+                        "{}\n(previous configuration still active)",
+                        errors.join("\n")
+                    ),
+                )
+            }
+        }
+        method::QUIT => Response::ok(id, json!("stopping")),
+        method::SHOW => {
+            ui::settings::open(cx);
+            Response::ok(id, Value::Null)
+        }
+        method::RUN_ACTION => match name {
+            Some(a) => match run_action(a, cx) {
+                Ok(msg) => Response::ok(id, json!(msg)),
+                Err(ActionError::Unknown) => {
+                    Response::error(id, code::NOT_AVAILABLE, &format!("unknown action `{a}`"))
+                }
+                Err(ActionError::Failed(e)) => Response::error(id, code::FAILED, &e),
+            },
+            None => Response::error(id, code::INVALID_PARAMS, "missing `name`"),
+        },
+        _ => Response::error(id, code::METHOD_NOT_FOUND, &format!("unknown method `{m}`")),
+    }
+}
+
+#[derive(Debug)]
+pub enum ActionError {
+    Unknown,
+    Failed(String),
+}
+
+impl std::fmt::Display for ActionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ActionError::Unknown => f.write_str("unknown action"),
+            ActionError::Failed(e) => f.write_str(e),
+        }
+    }
+}
+
+fn fail<T>(msg: impl Into<String>) -> Result<T, ActionError> {
+    Err(ActionError::Failed(msg.into()))
+}
+
+/// Remembers the active window before a popup takes the focus.
+fn remember_foreground(cx: &mut App) {
+    let fg = winutil::foreground().filter(|h| winutil::pid(*h) != std::process::id());
+    if let Some(h) = fg {
+        cx.global_mut::<Keywright>().prev_foreground = Some(winutil::to_raw(h));
+    }
+}
+
+/// Runs a named action (from a shortcut, the palette, the tray, a macro or
+/// `keywright run`). Returns a short message for the CLI.
+pub fn run_action(name: &str, cx: &mut App) -> Result<String, ActionError> {
+    match actions::split(name) {
+        ("launch", Some(id)) => {
+            let l = cx
+                .global::<Keywright>()
+                .settings
+                .launchers
+                .iter()
+                .find(|l| l.id == id)
+                .cloned();
+            return match l {
+                Some(l) => {
+                    launch::run(&l);
+                    Ok(format!("opening {}", l.name))
+                }
+                None => fail(format!("no launcher `{id}`")),
+            };
+        }
+        ("macro.play", Some(m)) => return play_macro(m, cx),
+        ("profile.load", Some(name)) => return load_profile(name, cx).map_err(ActionError::Failed),
+        ("snippet.insert", Some(t)) => {
+            let st = cx.global::<Keywright>();
+            let Some(s) = st.snippets.iter().find(|s| s.trigger == t).cloned() else {
+                return fail(format!("no snippet `{t}`"));
+            };
+            let target = st.prev_foreground;
+            insert_text(&s.replace, target, cx);
+            return Ok("inserted".into());
+        }
+        ("app.open", Some(target)) => {
+            shell::launch(target, target, "", "", false);
+            return Ok("opening".into());
+        }
+        ("settings.page", Some(p)) => {
+            cx.global_mut::<Keywright>().settings_page = Some(p.to_string());
+            ui::settings::open(cx);
+            return Ok("settings".into());
+        }
+        ("text", Some(t)) => {
+            cx.global::<Keywright>().clip.transform(t);
+            return Ok(format!("text {t}"));
+        }
+        _ => {}
+    }
+    if let Some(t) = name.strip_prefix("text.") {
+        cx.global::<Keywright>().clip.transform(t);
+        return Ok(format!("text {t}"));
+    }
+    match name {
+        "core.toggle_pause" => {
+            let st = cx.global::<Keywright>();
+            let p = !st.paused;
+            st.send(Request::SetPaused(p));
+            Ok(if p { "paused" } else { "resumed" }.into())
+        }
+        "core.pause" | "core.resume" => {
+            cx.global::<Keywright>()
+                .send(Request::SetPaused(name == "core.pause"));
+            Ok("ok".into())
+        }
+        "core.reload" => {
+            for c in [Cfg::Settings, Cfg::Snippets, Cfg::Keys] {
+                reload(c, true, cx).map_err(ActionError::Failed)?;
+            }
+            Ok("configuration reloaded".into())
+        }
+        "core.quit" => {
+            cx.defer(quit_app);
+            Ok("stopping".into())
+        }
+        "settings.open" => {
+            ui::settings::open(cx);
+            Ok("settings opened".into())
+        }
+        "popup.close" => {
+            ui::close_transient(cx);
+            Ok("closed".into())
+        }
+        "shelf.close" => {
+            ui::close(ui::Popup::Shelf, cx);
+            Ok("closed".into())
+        }
+        "help.cheatsheet" => {
+            ui::sheet::toggle(cx);
+            Ok("sheet".into())
+        }
+        "palette.open" => {
+            remember_foreground(cx);
+            refresh_apps(cx);
+            ui::palette::toggle(cx);
+            Ok("palette".into())
+        }
+        "clipboard.open" => {
+            remember_foreground(cx);
+            ui::clipboard::toggle(cx);
+            Ok("clipboard".into())
+        }
+        "clipboard.clear" => {
+            let st = cx.global_mut::<Keywright>();
+            for b in st.history.clear() {
+                st.store.delete_blob(&b);
+            }
+            schedule_save(Saved::History, cx);
+            cx.refresh_windows();
+            Ok("clipboard history cleared (pinned items kept)".into())
+        }
+        "clipboard.toggle_capture" => {
+            let st = cx.global_mut::<Keywright>();
+            st.capture_paused = !st.capture_paused;
+            let msg = if st.capture_paused {
+                st.tr("Clipboard history paused", "Histórico pausado")
+            } else {
+                st.tr("Clipboard history on", "Histórico ligado")
+            };
+            ui::osd::show(msg, cx);
+            cx.refresh_windows();
+            Ok(msg.into())
+        }
+        "clipboard.paste_plain" => {
+            let st = cx.global::<Keywright>();
+            let Some(item) = st.history.items.iter().find(|i| i.content.text().is_some()) else {
+                return fail(st.tr("Nothing to paste yet", "Nada para colar ainda"));
+            };
+            let target = winutil::foreground()
+                .filter(|h| winutil::pid(*h) != std::process::id())
+                .map(winutil::to_raw);
+            st.clip.write(item.content.clone(), None, true, target);
+            Ok("pasted as plain text".into())
+        }
+        "everything.search" => {
+            remember_foreground(cx);
+            cx.global_mut::<Keywright>().everything_running = everything::available();
+            ui::search::toggle(cx);
+            Ok("search".into())
+        }
+        "audio.mixer" => {
+            ui::mixer::toggle(cx);
+            Ok("mixer".into())
+        }
+        "audio.volume_up" | "audio.volume_down" => {
+            let step = f32::from(cx.global::<Keywright>().settings.audio.step.max(1)) / 100.0;
+            let (v, _) = audio::master();
+            let nv = if name.ends_with("up") {
+                v + step
+            } else {
+                v - step
+            }
+            .clamp(0.0, 1.0);
+            audio::set_master(nv);
+            let pct = (nv * 100.0).round();
+            ui::osd::level(pct / 100.0, &format!("{pct}%"), cx);
+            Ok(format!("volume {pct}%"))
+        }
+        "audio.mute" => {
+            let (_, m) = audio::master();
+            audio::set_master_mute(!m);
+            let st = cx.global::<Keywright>();
+            let msg = if m {
+                st.tr("Sound on", "Som ligado")
+            } else {
+                st.tr("Sound muted", "Som silenciado")
+            };
+            ui::osd::show(msg, cx);
+            Ok(msg.into())
+        }
+        "audio.mic_mute" => {
+            let muted = audio::toggle_mic().map_err(ActionError::Failed)?;
+            let st = cx.global::<Keywright>();
+            let msg = if muted {
+                st.tr("Microphone muted", "Microfone silenciado")
+            } else {
+                st.tr("Microphone on", "Microfone ligado")
+            };
+            ui::osd::show(msg, cx);
+            Ok(msg.into())
+        }
+        "audio.next_output" => {
+            let dev = audio::next_output().map_err(ActionError::Failed)?;
+            ui::osd::show(&dev, cx);
+            Ok(dev)
+        }
+        "audio.next_input" => {
+            let dev = audio::next_input().map_err(ActionError::Failed)?;
+            ui::osd::show(&dev, cx);
+            Ok(dev)
+        }
+        "audio.app_up" | "audio.app_down" | "audio.app_mute" => {
+            let st = cx.global::<Keywright>();
+            let exe = front_app(st).ok_or_else(|| {
+                ActionError::Failed(
+                    st.tr("No app in front", "Nenhum app em primeiro plano")
+                        .into(),
+                )
+            })?;
+            let step = f32::from(st.settings.audio.step.max(1)) / 100.0;
+            let (delta, mute) = match name {
+                "audio.app_up" => (step, false),
+                "audio.app_down" => (-step, false),
+                _ => (0.0, true),
+            };
+            let label = exe.strip_suffix(".exe").unwrap_or(&exe).to_string();
+            let Some((v, muted)) = audio::app_volume(&exe, delta, mute) else {
+                let msg = format!(
+                    "{label}: {}",
+                    st.tr("not playing sound", "não está tocando som")
+                );
+                ui::osd::show(&msg, cx);
+                return Ok(msg);
+            };
+            let pct = (v * 100.0).round();
+            if muted {
+                let msg = format!("{label}: {}", st.tr("muted", "silenciado"));
+                ui::osd::show(&msg, cx);
+                Ok(msg)
+            } else {
+                ui::osd::level(pct / 100.0, &format!("{label} {pct}%"), cx);
+                Ok(format!("{label} {pct}%"))
+            }
+        }
+        "audio.solo" => {
+            let undo = cx.default_global::<SoloMuted>().0.take();
+            let st = cx.global::<Keywright>();
+            if let Some(ids) = undo {
+                audio::unmute_sessions(&ids);
+                let msg = st.tr(
+                    "All apps can be heard again",
+                    "Todos os apps voltaram a tocar",
+                );
+                ui::osd::show(msg, cx);
+                return Ok(msg.into());
+            }
+            let exe = front_app(st).ok_or_else(|| {
+                ActionError::Failed(
+                    st.tr("No app in front", "Nenhum app em primeiro plano")
+                        .into(),
+                )
+            })?;
+            let label = exe.strip_suffix(".exe").unwrap_or(&exe).to_string();
+            let msg = format!("{} {label}", st.tr("Only hearing", "Ouvindo só"));
+            let ids = audio::solo(&exe);
+            cx.default_global::<SoloMuted>().0 = Some(ids);
+            ui::osd::show(&msg, cx);
+            Ok(msg)
+        }
+        "media.play_pause" | "media.next" | "media.previous" => {
+            let vk = match name {
+                "media.next" => 0xB0,     // VK_MEDIA_NEXT_TRACK
+                "media.previous" => 0xB1, // VK_MEDIA_PREV_TRACK
+                _ => 0xB3,                // VK_MEDIA_PLAY_PAUSE
+            };
+            keywright_input_win::send::tap_vk(vk, 1);
+            Ok(name.into())
+        }
+        "shelf.toggle" => {
+            ui::shelf::toggle(cx);
+            Ok("shelf".into())
+        }
+        "awake.toggle" => {
+            let st = cx.global_mut::<Keywright>();
+            st.awake = !st.awake;
+            let flags = if st.awake {
+                ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
+            } else {
+                ES_CONTINUOUS
+            };
+            // SAFETY: plain call on the UI thread, which lives as long as
+            // the app.
+            unsafe {
+                SetThreadExecutionState(flags);
+            }
+            let msg = if st.awake {
+                st.tr("Keeping the PC awake", "Mantendo o PC acordado")
+            } else {
+                st.tr("The PC can sleep again", "O PC pode dormir de novo")
+            };
+            refresh_menu(cx);
+            ui::osd::show(msg, cx);
+            Ok(msg.into())
+        }
+        "macro.record_toggle" => {
+            let st = cx.global::<Keywright>();
+            if !st.settings.macros.enabled {
+                return fail(st.tr(
+                    "Macros are turned off in Settings",
+                    "As macros estão desligadas nas Configurações",
+                ));
+            }
+            if st.recording {
+                st.send(Request::StopRecording);
+                Ok("recording stopped".into())
+            } else {
+                st.send(Request::StartRecording {
+                    record_moves: st.settings.macros.record_moves,
+                    max_seconds: st.settings.macros.max_seconds,
+                });
+                Ok("recording started".into())
+            }
+        }
+        "macro.play_last" => {
+            let st = cx.global::<Keywright>();
+            let name = st.last_macro.clone();
+            match name {
+                Some(n) => play_macro(&n, cx),
+                None => fail(st.tr("No macro recorded yet", "Nenhuma macro gravada ainda")),
+            }
+        }
+        "macro.stop" => {
+            cx.global::<Keywright>().send(Request::AbortPlayback);
+            Ok("stopped".into())
+        }
+        "window.toggle_topmost" => {
+            let h = active_window(cx)?;
+            let on = winutil::toggle_topmost(h);
+            let st = cx.global::<Keywright>();
+            if st.settings.windows.topmost_border {
+                winutil::set_border_color(h, on.then_some(ui::theme::ACCENT_RGB));
+            }
+            let msg = if on {
+                st.tr("Always on top", "Sempre visível")
+            } else {
+                st.tr("Normal window", "Janela normal")
+            };
+            ui::osd::show(msg, cx);
+            Ok(msg.into())
+        }
+        "window.maximize_in_zone" => {
+            let h = active_window(cx)?;
+            if winutil::is_maximized(h) {
+                winutil::restore(h);
+                Ok("restored".into())
+            } else {
+                winutil::maximize(h);
+                Ok("maximized".into())
+            }
+        }
+        "window.minimize" => {
+            let h = active_window(cx)?;
+            winutil::minimize(h);
+            Ok("minimized".into())
+        }
+        "window.center" | "window.almost_maximize" => {
+            let h = active_window(cx)?;
+            if winutil::is_maximized(h) {
+                winutil::restore(h);
+            }
+            let work = winutil::work_area_of(h);
+            let target = if name == "window.center" {
+                zones::centered(winutil::visible_rect(h), work)
+            } else {
+                zones::almost_maximized(work)
+            };
+            winutil::place_visible(h, target, winutil::frame_margins(h), true);
+            Ok("placed".into())
+        }
+        "window.monitor_next" | "window.monitor_prev" => {
+            let h = active_window(cx)?;
+            let mons = winutil::monitors();
+            if mons.len() < 2 {
+                return fail(
+                    cx.global::<Keywright>()
+                        .tr("Only one screen", "Só há uma tela"),
+                );
+            }
+            let from = winutil::work_area_of(h);
+            let i = mons.iter().position(|m| *m == from).unwrap_or(0);
+            let n = mons.len();
+            let j = if name.ends_with("next") {
+                (i + 1) % n
+            } else {
+                (i + n - 1) % n
+            };
+            let was_max = winutil::is_maximized(h);
+            if was_max {
+                winutil::restore(h);
+            }
+            let r = zones::to_monitor(winutil::visible_rect(h), from, mons[j]);
+            winutil::place_visible(h, r, winutil::frame_margins(h), true);
+            if was_max {
+                winutil::maximize(h);
+            }
+            Ok(format!("monitor {}", j + 1))
+        }
+        "window.zone_left" | "window.zone_right" | "window.zone_up" | "window.zone_down" => {
+            let dir = match name {
+                "window.zone_left" => Dir::Left,
+                "window.zone_right" => Dir::Right,
+                "window.zone_up" => Dir::Up,
+                _ => Dir::Down,
+            };
+            let h = active_window(cx)?;
+            let w = &cx.global::<Keywright>().settings.windows;
+            let work = winutil::work_area_of(h);
+            let zs = zones::layout(&w.zones, work, w.zone_gap as i32);
+            let cur = winutil::visible_rect(h);
+            let Some(i) = zones::neighbor_zone(&zs, cur, dir) else {
+                return fail("no zone in that direction");
+            };
+            if winutil::is_maximized(h) {
+                winutil::restore(h);
+            }
+            winutil::place_visible(h, zs[i], winutil::frame_margins(h), true);
+            Ok(format!("zone {}", i + 1))
+        }
+        "expansion.toggle" => {
+            let on = {
+                let st = cx.global_mut::<Keywright>();
+                st.settings.expansion.enabled = !st.settings.expansion.enabled;
+                st.settings.expansion.enabled
+            };
+            save_settings(cx);
+            let st = cx.global::<Keywright>();
+            let msg = if on {
+                st.tr("Text expansion on", "Expansão de texto ligada")
+            } else {
+                st.tr("Text expansion off", "Expansão de texto desligada")
+            };
+            ui::osd::show(msg, cx);
+            Ok(msg.into())
+        }
+        "keys.open" => {
+            let p = cx.global::<Keywright>().keys_path.clone();
+            if !p.exists() {
+                if let Some(d) = p.parent() {
+                    let _ = std::fs::create_dir_all(d);
+                }
+                let _ = std::fs::write(&p, DEFAULT_KEYS_TOML);
+            }
+            shell::open(&p);
+            Ok(p.display().to_string())
+        }
+        "snippets.open" => {
+            let p = cx.global::<Keywright>().snippets_path();
+            if !p.exists() {
+                save_snippets(cx);
+            }
+            shell::open(&p);
+            Ok(p.display().to_string())
+        }
+        "config.open" => {
+            let d = cx.global::<Keywright>().dirs.config.clone();
+            let _ = std::fs::create_dir_all(&d);
+            shell::open(&d);
+            Ok(d.display().to_string())
+        }
+        "data.open" => {
+            let d = cx.global::<Keywright>().dirs.data.clone();
+            let _ = std::fs::create_dir_all(&d);
+            shell::open(&d);
+            Ok(d.display().to_string())
+        }
+        "log.open" => {
+            let p = cx.global::<Keywright>().log.path().to_path_buf();
+            shell::open(&p);
+            Ok(p.display().to_string())
+        }
+        "autostart.toggle" => {
+            let on = autostart::is_on();
+            autostart::set(!on).map_err(ActionError::Failed)?;
+            refresh_menu(cx);
+            Ok(if on { "autostart off" } else { "autostart on" }.into())
+        }
+        _ => Err(ActionError::Unknown),
+    }
+}
+
+/// Types text into the window that was active before a popup.
+pub fn insert_text(text: &str, target: Option<isize>, cx: &mut App) {
+    let st = cx.global::<Keywright>();
+    st.clip
+        .write(Content::Text(text.to_string()), None, true, target);
+}
+
+/// The active window, if Keywright may move it.
+fn active_window(cx: &App) -> Result<HWND, ActionError> {
+    let st = cx.global::<Keywright>();
+    match winutil::foreground() {
+        Some(h) if !winutil::is_shell(h) && winutil::is_usable(h) => {
+            if winutil::pid(h) == std::process::id() {
+                return fail(st.tr("No active window", "Nenhuma janela ativa"));
+            }
+            if !winutil::can_control(h) {
+                return fail(st.tr(
+                    "That window runs as administrator",
+                    "Essa janela roda como administrador",
+                ));
+            }
+            Ok(h)
+        }
+        _ => fail(st.tr("No active window", "Nenhuma janela ativa")),
+    }
+}
+
+/// Reloads the Start menu app list when it is missing or old.
+pub fn refresh_apps(cx: &mut App) {
+    let st = cx.global_mut::<Keywright>();
+    if st.apps_loaded.is_none_or(|t| t.elapsed() > APPS_MAX_AGE) {
+        st.apps_loaded = Some(Instant::now());
+        launch::load_apps(st.events.clone());
+    }
+}
+
+pub fn play_macro(name: &str, cx: &mut App) -> Result<String, ActionError> {
+    let st = cx.global_mut::<Keywright>();
+    let Some(m) = st.macros.get(name).cloned() else {
+        return fail(format!("no macro named `{name}`"));
+    };
+    if st.recording {
+        return fail(st.tr("Stop the recording first", "Pare a gravação primeiro"));
+    }
+    st.playing = true;
+    st.last_macro = Some(name.to_string());
+    st.send(Request::Play(m));
+    ui::pill::sync(cx);
+    Ok(format!("playing {name}"))
+}
+
+pub fn delete_macro(name: &str, cx: &mut App) {
+    let st = cx.global_mut::<Keywright>();
+    st.macros.remove(name);
+    if st.last_macro.as_deref() == Some(name) {
+        st.last_macro = st.macros.macros.last().map(|m| m.name.clone());
+    }
+    let action = format!("macro.play:{name}");
+    let had = st.settings.shortcuts.len();
+    st.settings.shortcuts.retain(|s| s.action != action);
+    let changed = st.settings.shortcuts.len() != had;
+    schedule_save(Saved::Macros, cx);
+    if changed {
+        save_settings(cx);
+    }
+}
+
+/// Renames a macro (and its shortcut). Returns false when the name is taken.
+pub fn rename_macro(old: &str, new: &str, cx: &mut App) -> bool {
+    let new = new.trim();
+    let st = cx.global_mut::<Keywright>();
+    if new.is_empty() || st.macros.get(new).is_some() {
+        return false;
+    }
+    let Some(mut m) = st.macros.get(old).cloned() else {
+        return false;
+    };
+    st.macros.remove(old);
+    m.name = new.to_string();
+    st.macros.put(m);
+    if st.last_macro.as_deref() == Some(old) {
+        st.last_macro = Some(new.to_string());
+    }
+    let (from, to) = (format!("macro.play:{old}"), format!("macro.play:{new}"));
+    let mut changed = false;
+    for s in &mut st.settings.shortcuts {
+        if s.action == from {
+            s.action = to.clone();
+            changed = true;
+        }
+    }
+    schedule_save(Saved::Macros, cx);
+    if changed {
+        save_settings(cx);
+    }
+    true
+}
+
+/// Changes a macro in place (speed, repeat, steps).
+pub fn update_macro(name: &str, cx: &mut App, f: impl FnOnce(&mut Macro)) {
+    let st = cx.global_mut::<Keywright>();
+    if let Some(mut m) = st.macros.get(name).cloned() {
+        f(&mut m);
+        st.macros.put(m);
+        schedule_save(Saved::Macros, cx);
+    }
+}
+
+/// Sets (or clears, with None) the shortcut of an action.
+pub fn set_shortcut(action: &str, keys: Option<String>, cx: &mut App) {
+    update_settings(cx, |s| {
+        // A new combination keeps the app it was limited to, if it can.
+        let app = s
+            .shortcuts
+            .iter()
+            .find(|x| x.action == action)
+            .map(|x| x.app.clone())
+            .unwrap_or_default();
+        s.shortcuts.retain(|x| x.action != action);
+        if let Some(k) = keys {
+            let hyper = keywright_core::keyboard::Chord::parse(&k).is_ok_and(|c| c.is_hyper());
+            let app = if hyper { app } else { String::new() };
+            // One action per chord (in the same app): the new binding wins.
+            s.shortcuts.retain(|x| !(x.keys == k && x.app == app));
+            s.shortcuts.push(Shortcut {
+                app,
+                ..Shortcut::new(&k, action)
+            });
+        }
+    });
+}
+
+/// Limits an action's shortcut to one app (exe name), or "" for everywhere.
+pub fn set_shortcut_app(action: &str, app: &str, cx: &mut App) {
+    let app = app.trim().to_lowercase();
+    update_settings(cx, move |s| {
+        for x in s.shortcuts.iter_mut().filter(|x| x.action == action) {
+            x.app = app.clone();
+        }
+    });
+}
+
+/// Adds or replaces a launcher. Returns its id.
+pub fn save_launcher(mut l: Launcher, cx: &mut App) -> String {
+    let st = cx.global_mut::<Keywright>();
+    if l.id.is_empty() {
+        let mut n = st.settings.launchers.len() + 1;
+        while st
+            .settings
+            .launchers
+            .iter()
+            .any(|x| x.id == format!("app{n}"))
+        {
+            n += 1;
+        }
+        l.id = format!("app{n}");
+    }
+    let id = l.id.clone();
+    update_settings(cx, move |s| {
+        match s.launchers.iter_mut().find(|x| x.id == l.id) {
+            Some(x) => *x = l,
+            None => s.launchers.push(l),
+        }
+    });
+    id
+}
+
+pub fn delete_launcher(id: &str, cx: &mut App) {
+    let action = format!("launch:{id}");
+    let id = id.to_string();
+    update_settings(cx, move |s| {
+        s.launchers.retain(|l| l.id != id);
+        s.shortcuts.retain(|x| x.action != action);
+    });
+}
+
+/// Re-reads one config file. On error the running config stays (D-009).
+fn reload(which: Cfg, announce: bool, cx: &mut App) -> Result<(), String> {
+    let st = cx.global_mut::<Keywright>();
+    let result = match which {
+        Cfg::Keys => {
+            if st.settings.keyboard.advanced_file {
+                apply_keyboard(cx);
+                let st = cx.global::<Keywright>();
+                match st.keyboard_problems.first() {
+                    Some(e) => Err(e.clone()),
+                    None => Ok(()),
+                }
+            } else {
+                Ok(())
+            }
+        }
+        Cfg::Settings => {
+            let path = st.settings_path();
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            if st.settings_written.as_deref() == Some(text.as_str()) {
+                return Ok(()); // our own save
+            }
+            let parsed = if text.is_empty() {
+                Ok(Settings::default())
+            } else {
+                Settings::from_toml(&text).map_err(|e| format!("{}: {e}", path.display()))
+            };
+            match parsed {
+                Ok(s) => {
+                    st.settings = s.normalized();
+                    apply_settings(cx);
+                    Ok(())
+                }
+                Err(e) => Err(e),
+            }
+        }
+        Cfg::Snippets => {
+            let path = st.snippets_path();
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            if st.snippets_written.as_deref() == Some(text.as_str()) {
+                return Ok(());
+            }
+            load_snippets(&path).map(|s| {
+                st.snippets = s;
+                let opts = expansion_options(&st.settings, &st.snippets);
+                st.send(Request::SetExpansion(opts));
+            })
+        }
+    };
+    let st = cx.global_mut::<Keywright>();
+    match &result {
+        Ok(()) => {
+            st.config_error = None;
+            st.log.line(&format!("config reloaded: {which:?}"));
+            if announce && st.settings.general.notify_reload {
+                st.tray
+                    .balloon(Balloon::Info, "Keywright", st.tray_text.config_reloaded);
+            }
+        }
+        Err(e) => {
+            st.log.line(&format!("config error (previous kept): {e}"));
+            st.tray
+                .balloon(Balloon::Error, st.tray_text.config_error_title, e);
+            st.config_error = Some(e.clone());
+        }
+    }
+    refresh_menu(cx);
+    cx.refresh_windows();
+    result
+}
+
+/// Pushes the current settings to every part of the app.
+fn apply_settings(cx: &mut App) {
+    let st = cx.global_mut::<Keywright>();
+    st.send(Request::SetWindows(window_options(&st.settings)));
+    st.send(Request::SetExpansion(expansion_options(
+        &st.settings,
+        &st.snippets,
+    )));
+    hidden::listen_clipboard(st.hwnd, st.settings.clipboard.enabled);
+    let max = st.settings.clipboard.max_items as usize;
+    for b in st.history.trim(max) {
+        st.store.delete_blob(&b);
+    }
+    let lang = pick_lang(&st.settings.general.language);
+    if lang != st.lang {
+        st.lang = lang;
+        st.t = ui::text::text(lang);
+        st.tray_text = strings(lang);
+        let (p, s) = (st.paused, st.tray_text);
+        st.tray.update(p, s);
+    }
+    let theme = st.settings.general.theme.clone();
+    apply_keyboard(cx);
+    ui::theme::apply(&theme, cx);
+    refresh_menu(cx);
+    cx.refresh_windows();
+}
+
+/// Writes settings.toml and applies it.
+pub fn save_settings(cx: &mut App) {
+    let st = cx.global_mut::<Keywright>();
+    st.settings = std::mem::take(&mut st.settings).normalized();
+    let text = st.settings.to_toml();
+    let path = st.settings_path();
+    if let Some(d) = path.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    match write_atomic(&path, &text) {
+        Ok(()) => st.settings_written = Some(text),
+        Err(e) => st.log.line(&format!("could not save settings: {e}")),
+    }
+    apply_settings(cx);
+}
+
+/// Writes through a temporary file, so a crash never leaves half a file.
+fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, path)
+}
+
+/// Writes the current keyboard profile to keys.toml so it can be edited by
+/// hand (advanced mode). An existing file is kept as keys.toml.bak.
+pub fn export_keys(cx: &mut App) -> Result<PathBuf, String> {
+    let st = cx.global::<Keywright>();
+    let (text, _, _) = keyboard::keys_toml(&st.settings.keyboard, &st.settings.shortcuts);
+    let p = st.keys_path.clone();
+    if let Some(d) = p.parent() {
+        std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+    }
+    if p.exists() {
+        std::fs::copy(&p, p.with_extension("toml.bak")).map_err(|e| e.to_string())?;
+    }
+    write_atomic(&p, &text).map_err(|e| e.to_string())?;
+    Ok(p)
+}
+
+/// Makes an output device the default one, off the UI thread.
+pub fn set_default_output(id: String, name: String, cx: &mut App) {
+    let events = cx.global::<Keywright>().events.clone();
+    shell::run(move || {
+        let msg = match audio::set_default_output(&id) {
+            Ok(()) => name,
+            Err(e) => format!("{name}: {e}"),
+        };
+        let _ = events.unbounded_send(Event::Toast(msg));
+    });
+}
+
+/// Changes settings through a closure, then saves and applies them.
+pub fn update_settings(cx: &mut App, f: impl FnOnce(&mut Settings)) {
+    f(&mut cx.global_mut::<Keywright>().settings);
+    save_settings(cx);
+}
+
+/// Writes snippets.toml from the in-app list and applies it.
+pub fn save_snippets(cx: &mut App) {
+    let st = cx.global_mut::<Keywright>();
+    let file = SnippetFile {
+        schema_version: 1,
+        snippets: st.snippets.clone(),
+    };
+    let text = file.to_toml();
+    let p = st.snippets_path();
+    if let Some(d) = p.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    match write_atomic(&p, &text) {
+        Ok(()) => st.snippets_written = Some(text),
+        Err(e) => st.log.line(&format!("could not save snippets: {e}")),
+    }
+    let opts = expansion_options(&st.settings, &st.snippets);
+    st.send(Request::SetExpansion(opts));
+    cx.refresh_windows();
+}
+
+/// Changes the snippet list through a closure, then saves it.
+pub fn update_snippets(cx: &mut App, f: impl FnOnce(&mut Vec<Snippet>)) {
+    f(&mut cx.global_mut::<Keywright>().snippets);
+    save_snippets(cx);
+}
+
+/// Imports an Espanso match file into snippets.toml. Returns (added, skipped).
+pub fn import_espanso(path: &Path, cx: &mut App) -> Result<(usize, usize), String> {
+    let files = yaml_files(path);
+    if files.is_empty() {
+        return Err(format!("no .yml files in {}", path.display()));
+    }
+    let st = cx.global_mut::<Keywright>();
+    let (mut added, mut skipped) = (0, 0);
+    for f in files {
+        let yaml = std::fs::read_to_string(&f).map_err(|e| format!("{}: {e}", f.display()))?;
+        let (found, s) = snippets::import_espanso(&yaml);
+        skipped += s;
+        for s in found {
+            if st.snippets.iter().any(|e| e.trigger == s.trigger) {
+                skipped += 1;
+            } else {
+                st.snippets.push(s);
+                added += 1;
+            }
+        }
+    }
+    st.log
+        .line(&format!("espanso import: {added} added, {skipped} skipped"));
+    save_snippets(cx);
+    Ok((added, skipped))
+}
+
+/// The .yml/.yaml files of a file or folder (folders up to 4 levels deep).
+fn yaml_files(path: &Path) -> Vec<PathBuf> {
+    fn walk(dir: &Path, depth: u8, out: &mut Vec<PathBuf>) {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                if depth < 4 {
+                    walk(&p, depth + 1, out);
+                }
+            } else if p
+                .extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("yml") || x.eq_ignore_ascii_case("yaml"))
+            {
+                out.push(p);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if path.is_dir() {
+        walk(path, 0, &mut out);
+        out.sort();
+    } else if path.is_file() {
+        out.push(path.to_path_buf());
+    }
+    out
+}
+
+/// Espanso's match folder for this user, when it exists.
+pub fn espanso_dir() -> Option<PathBuf> {
+    let appdata = std::env::var_os("APPDATA")?;
+    let dir = PathBuf::from(appdata).join("espanso").join("match");
+    dir.is_dir().then_some(dir)
+}
+
+fn on_clipboard(r: clip::Read, cx: &mut App) {
+    let st = cx.global_mut::<Keywright>();
+    let now = now_secs();
+    match r {
+        clip::Read::Got(mut c) => {
+            if let Some(png) = c.png.take() {
+                match st.store.save_blob(&png) {
+                    Ok(id) => {
+                        if let Content::Image { blob, .. } = &mut c.content {
+                            *blob = id;
+                        }
+                    }
+                    Err(e) => {
+                        st.last_capture = Some((now, format!("image not saved: {e}")));
+                        return;
+                    }
+                }
+            }
+            let what = format!(
+                "{}{}",
+                c.content.kind(),
+                c.source
+                    .as_ref()
+                    .map(|s| format!(" from {s}"))
+                    .unwrap_or_default()
+            );
+            let max = st.settings.clipboard.max_items as usize;
+            let (_, gone) = st.history.push(c.content, now, c.source, max);
+            for b in gone {
+                st.store.delete_blob(&b);
+            }
+            st.last_capture = Some((now, format!("kept: {what}")));
+            schedule_save(Saved::History, cx);
+            cx.refresh_windows();
+        }
+        clip::Read::Skipped(why) => {
+            st.last_capture = Some((now, format!("not kept: {why}")));
+        }
+        clip::Read::Nothing => {}
+    }
+}
+
+/// Puts an item back on the clipboard and, if enabled, pastes it into the
+/// window that was active before the popup.
+pub fn pick_clip(id: u64, plain: bool, cx: &mut App) {
+    let st = cx.global_mut::<Keywright>();
+    let Some(item) = st.history.get(id).cloned() else {
+        return;
+    };
+    let png = match &item.content {
+        Content::Image { blob, .. } => match st.store.load_blob(blob) {
+            Some(p) => Some(p),
+            None => {
+                st.log.line("image is missing from the vault");
+                return;
+            }
+        },
+        _ => None,
+    };
+    let max = st.settings.clipboard.max_items as usize;
+    let paste = st.settings.clipboard.paste_on_pick;
+    let target = st.prev_foreground.take();
+    let _ = st
+        .history
+        .push(item.content.clone(), now_secs(), item.source, max);
+    st.clip
+        .write(item.content, png, plain, if paste { target } else { None });
+    schedule_save(Saved::History, cx);
+    ui::close(Popup::Clipboard, cx);
+}
+
+/// Puts transformed text of an item on the clipboard and pastes it.
+pub fn pick_clip_transformed(id: u64, transform: &str, cx: &mut App) {
+    let st = cx.global_mut::<Keywright>();
+    let Some(text) = st
+        .history
+        .get(id)
+        .and_then(|i| i.content.text())
+        .map(str::to_string)
+    else {
+        return;
+    };
+    let out = keywright_core::text::transform(transform, &text);
+    let target = st.prev_foreground.take();
+    let paste = st.settings.clipboard.paste_on_pick;
+    st.clip.write(
+        Content::Text(out),
+        None,
+        true,
+        if paste { target } else { None },
+    );
+    ui::close(Popup::Clipboard, cx);
+}
+
+/// Copies arbitrary content (shelf files, search paths).
+pub fn copy_content(content: Content, cx: &mut App) {
+    cx.global::<Keywright>()
+        .clip
+        .write(content, None, false, None);
+}
+
+pub fn toggle_pin(id: u64, cx: &mut App) {
+    cx.global_mut::<Keywright>().history.toggle_pin(id);
+    schedule_save(Saved::History, cx);
+}
+
+pub fn remove_clip(id: u64, cx: &mut App) {
+    let st = cx.global_mut::<Keywright>();
+    for b in st.history.remove(id) {
+        st.store.delete_blob(&b);
+    }
+    schedule_save(Saved::History, cx);
+}
+
+pub fn shelf_add(paths: Vec<String>, cx: &mut App) {
+    let st = cx.global_mut::<Keywright>();
+    for p in paths {
+        if !st.shelf.contains(&p) {
+            st.shelf.push(p);
+        }
+    }
+    schedule_save(Saved::Shelf, cx);
+}
+
+pub fn shelf_remove(path: &str, cx: &mut App) {
+    cx.global_mut::<Keywright>().shelf.retain(|p| p != path);
+    schedule_save(Saved::Shelf, cx);
+}
+
+pub fn shelf_clear(cx: &mut App) {
+    cx.global_mut::<Keywright>().shelf.clear();
+    schedule_save(Saved::Shelf, cx);
+}
+
+pub fn search(query: &str, cx: &mut App) {
+    let st = cx.global_mut::<Keywright>();
+    if query.trim().is_empty() {
+        st.search_results.clear();
+        return;
+    }
+    let max = st.settings.everything.max_results;
+    let q = if st.settings.everything.match_path && !query.contains("path:") {
+        format!("path:{query}")
+    } else {
+        query.to_string()
+    };
+    st.everything_running = everything::query(st.hwnd, &q, max);
+}
+
+/// Exports settings, snippets and macros to one file (no clipboard data).
+pub fn export_backup(path: &Path, cx: &mut App) -> Result<(), String> {
+    let st = cx.global::<Keywright>();
+    let backup = json!({
+        "keywright_backup": 1,
+        "version": keywright_core::VERSION,
+        "settings": st.settings.to_toml(),
+        "snippets": SnippetFile { schema_version: 1, snippets: st.snippets.clone() }.to_toml(),
+        "macros": serde_json::to_value(&st.macros).unwrap_or(Value::Null),
+    });
+    let text = serde_json::to_string_pretty(&backup).map_err(|e| e.to_string())?;
+    std::fs::write(path, text).map_err(|e| e.to_string())
+}
+
+fn profiles_dir(cx: &App) -> PathBuf {
+    cx.global::<Keywright>().dirs.config.join("profiles")
+}
+
+/// Saved profile names, sorted.
+pub fn list_profiles(cx: &App) -> Vec<String> {
+    let files = std::fs::read_dir(profiles_dir(cx))
+        .map(|rd| {
+            rd.filter_map(Result::ok)
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    keywright_core::profiles::names(files)
+}
+
+/// Saves the current settings as a profile (replacing one with that name).
+pub fn save_profile(name: &str, cx: &mut App) -> Result<(), String> {
+    let file = keywright_core::profiles::file_name(name)?;
+    let name = name.trim().to_string();
+    let dir = profiles_dir(cx);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    // Reuse the spelling of an existing profile with the same name.
+    let name = list_profiles(cx)
+        .into_iter()
+        .find(|n| n.eq_ignore_ascii_case(&name))
+        .unwrap_or(name);
+    let file = keywright_core::profiles::file_name(&name).unwrap_or(file);
+    cx.global_mut::<Keywright>().settings.general.profile = name;
+    save_settings(cx);
+    let text = cx.global::<Keywright>().settings.to_toml();
+    write_atomic(&dir.join(file), &text).map_err(|e| e.to_string())
+}
+
+/// Switches to a saved profile.
+pub fn load_profile(name: &str, cx: &mut App) -> Result<String, String> {
+    let file = keywright_core::profiles::file_name(name)?;
+    let path = profiles_dir(cx).join(file);
+    let text = std::fs::read_to_string(&path).map_err(|_| format!("no profile \"{name}\""))?;
+    let mut s = Settings::from_toml(&text).map_err(|e| format!("profile \"{name}\": {e}"))?;
+    s.general.profile = name.trim().to_string();
+    cx.global_mut::<Keywright>().settings = s;
+    save_settings(cx);
+    let msg = format!(
+        "{} {}",
+        if cx.global::<Keywright>().lang == Lang::Pt {
+            "Perfil:"
+        } else {
+            "Profile:"
+        },
+        name.trim()
+    );
+    ui::osd::show(&msg, cx);
+    Ok(msg)
+}
+
+/// Deletes a saved profile file. The current settings stay as they are.
+pub fn delete_profile(name: &str, cx: &mut App) -> Result<(), String> {
+    let file = keywright_core::profiles::file_name(name)?;
+    std::fs::remove_file(profiles_dir(cx).join(file)).map_err(|e| e.to_string())?;
+    if cx
+        .global::<Keywright>()
+        .settings
+        .general
+        .profile
+        .eq_ignore_ascii_case(name.trim())
+    {
+        update_settings(cx, |s| s.general.profile.clear());
+    }
+    Ok(())
+}
+
+/// Restores a backup made by [`export_backup`].
+pub fn import_backup(path: &Path, cx: &mut App) -> Result<(), String> {
+    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let v: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    if v.get("keywright_backup").is_none() {
+        return Err("this is not a Keywright backup".into());
+    }
+    let settings = v
+        .get("settings")
+        .and_then(Value::as_str)
+        .map(Settings::from_toml)
+        .transpose()?;
+    let snips = v
+        .get("snippets")
+        .and_then(Value::as_str)
+        .map(SnippetFile::from_toml)
+        .transpose()?;
+    let macros: Option<Library> = v
+        .get("macros")
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    let st = cx.global_mut::<Keywright>();
+    if let Some(m) = macros {
+        st.macros = m;
+        schedule_save(Saved::Macros, cx);
+    }
+    if let Some(f) = snips {
+        cx.global_mut::<Keywright>().snippets = f.snippets;
+        save_snippets(cx);
+    }
+    if let Some(s) = settings {
+        cx.global_mut::<Keywright>().settings = s;
+        save_settings(cx);
+    }
+    Ok(())
+}
+
+/// Writes a vault file a moment after the last change.
+pub fn schedule_save(what: Saved, cx: &mut App) {
+    let key = format!("save:{what:?}");
+    let g = cx.global_mut::<Keywright>().bump(&key);
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(SAVE_DEBOUNCE).await;
+        cx.update(|cx| {
+            let st = cx.global_mut::<Keywright>();
+            if st.current(&key) == g {
+                save_now(what, st);
+            }
+        });
+    })
+    .detach();
+}
+
+fn save_now(what: Saved, st: &mut Keywright) {
+    let r = match what {
+        Saved::History => st.store.save(store::HISTORY, &st.history),
+        Saved::Macros => st.store.save(store::MACROS, &st.macros),
+        Saved::Shelf => st.store.save(store::SHELF, &st.shelf),
+    };
+    if let Err(e) = r {
+        st.log.line(&format!("could not save {what:?}: {e}"));
+    }
+}
+
+/// Sessions muted by `audio.solo`, to unmute them on the next run.
+#[derive(Default)]
+struct SoloMuted(Option<Vec<String>>);
+
+impl Global for SoloMuted {}
+
+/// Exe of the app the user is working in: the foreground window, or the
+/// one that was in front before our palette opened.
+fn front_app(st: &Keywright) -> Option<String> {
+    let me = std::process::id();
+    let fg = winutil::foreground()
+        .filter(|h| winutil::pid(*h) != me)
+        .or_else(|| st.prev_foreground.map(winutil::from_raw))?;
+    winutil::exe_of(fg)
+}
+
+fn quit_app(cx: &mut App) {
+    super::dragout::clean_temp();
+    let st = cx.global_mut::<Keywright>();
+    for w in [Saved::History, Saved::Macros, Saved::Shelf] {
+        save_now(w, st);
+    }
+    if st.awake {
+        // SAFETY: plain call.
+        unsafe {
+            SetThreadExecutionState(ES_CONTINUOUS);
+        }
+    }
+    let hwnd = st.hwnd;
+    st.hotkeys.clear(hwnd);
+    if let Some(input) = st.input.take() {
+        input.stop();
+    }
+    st.log.line("stop");
+    st.tray.remove();
+    crash::clean_exit(&st.dirs.data);
+    hidden::destroy(st.hwnd);
+    cx.quit();
+}

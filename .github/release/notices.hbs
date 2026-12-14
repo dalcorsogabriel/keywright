@@ -1,0 +1,25 @@
+# Third-party notices
+
+Keywright is licensed under GPL-3.0-or-later. It is built with the open-source
+Rust crates listed below. Their licenses and copyright notices are reproduced
+here as those licenses require.
+
+## Overview
+
+{{#each overview}}
+- {{{name}}}: {{count}} crate(s)
+{{/each}}
+
+{{#each licenses}}
+## {{{name}}}
+
+Used by:
+{{#each used_by}}
+- {{crate.name}} {{crate.version}}{{#if crate.repository}} — {{crate.repository}}{{/if}}
+{{/each}}
+
+```text
+{{{text}}}
+```
+
+{{/each}}

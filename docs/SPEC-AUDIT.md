@@ -1,0 +1,92 @@
+# Requirements audit
+
+Each product requirement, where it stands, and how we know.
+Updated 2026-12-14. Numbers come from the Windows CI runner (Windows Server 2025, 2 vCPU); a laptop will differ.
+
+Status: ✅ done and checked in CI · 🔧 done, needs a real device or a human look ·
+🟡 partly done · 📋 not done yet · ❌ not done on purpose (reason given)
+
+"Real device" means a physical keyboard, mouse or audio device. CI can't
+provide those: Windows marks injected input and Keywright ignores injected
+input by design, so its own output never triggers it again.
+
+## Core
+
+| Requirement | Status | Evidence / note |
+|---|---|---|
+| Tray app | ✅ | CI starts it, checks the pipe answers, single instance, clean quit |
+| Global hotkeys | ✅ / 🔧 | Non-Hyper shortcuts: CI presses one and sees the popup. Hyper shortcuts: engine unit tests; physical key needed |
+| Config (TOML, hot reload) | ✅ | CI breaks and fixes each file and checks the reported state |
+| Settings window, GUI for everything | 🔧 | 12 pages; CI screenshots each page and a narrow window. Every option has an explanation |
+| Modules architecture | ✅ | Actions catalog, one event loop (D-012, D-022) |
+| Reported bugs | ✅ | Opening `snippets.toml` froze the PC: Windows 11 showed its modal "Select an app" dialog; now Notepad opens (CI: editor found, app answered in 32 ms). Esc closes the clipboard popup, an image reaches the history, the window shows the Keywright icon: all checked in CI |
+
+## Modules
+
+| # | Requirement | Status | Evidence / note |
+|---|---|---|---|
+| 1 | CapsLock = Esc on tap, Hyper on hold | 🔧 | Engine tests on Linux and Windows. Hyper key is selectable |
+| 1 | Layers | 🔧 | Navigation layer; engine supports momentary/toggle layers (advanced file) |
+| 1 | Double-tap | 🔧 | Shift/Ctrl/Alt ×2 as a shortcut for any action; engine unit-tested; needs a physical keyboard |
+| 1 | Remaps | 🔧 | In-app editor with validation |
+| 1 | Per-app rules | ✅ | Remaps and Hyper shortcuts can be limited to one app (D-029). Shortcuts without Hyper are global: Windows can't register them per app |
+| 2 | Macro recorder | 🔧 | Record/stop checked in CI; capture needs real input. Editor, speed, repeat, shortcut per macro |
+| 3 | AltSnap-style move/resize/snap/zones, no DLL injection | 🔧 | Low-level mouse hook + `SetWindowPos`; zone actions checked on Notepad in CI. Magnet to edges and windows, Ctrl for free placement |
+| 4 | Clipboard: fuzzy search, pins | 🔧 | Popup checked in CI (opens, Esc closes, also after a click inside). Drag-out to other apps needs a real mouse |
+| 4 | Text, image, files, HTML | ✅ / 🔧 | Text and image capture checked in CI; files and HTML need a manual check |
+| 4 | Encrypted | ✅ | CI checks a copied secret is not readable in the vault |
+| 4 | Ignore password managers | ✅ | Standard "do not record" clipboard formats + app list + sensitive-data filter (unit-tested) |
+| 4 | Win+V takeover with fallback | ❌ | D-021. Win+V stays with Windows' own history; overriding a Win+ shortcut needs a hook trick that breaks with updates. Hyper+V opens ours |
+| 5 | Espanso-style expansion | 🔧 | Needs physical typing; variables unit-tested |
+| 5 | Importer | 🔧 | Espanso YAML subset (trigger/replace/word), unit-tested parser |
+| 6 | EarTrumpet-style mixer | 🔧 | CI runner has no audio device. Master volume actions checked; per-app volume, solo, mic switch and media actions only smoke-run (exit code) |
+| 7 | Floating shelf | ✅ / 🔧 | Opens in CI; Esc over it closes it (CI); drag-and-drop needs a mouse |
+| 8 | Everything over IPC, never bundled | ✅ / 🔧 | Detection checked; live query needs Everything installed |
+
+## Quality targets
+
+| Target | Status | Measured |
+|---|---|---|
+| Idle memory < 40 MB | ✅ | 8.7 MB private bytes idle with no window open; 34.9 MB with every window open at once; 28–33 MB after closing them (CI, 2026-12-14). Earlier runs measured 21–24 MB because the welcome window was open |
+| Idle CPU < 0.3 % | ✅ | 0.026–0.052 % of the machine over 30 s across runs (CI runner, 2 cores) |
+| Popups < 100 ms | ✅ | Median 29–38 ms (max 47 ms) from command to visible window over 5 runs each, *including* starting the CLI process (a hotkey skips that step). Painting of the first frame is not timed separately |
+| Fluent look with Mica | 🔧 | Mica on settings; screenshots in CI artifacts |
+| DPI aware | 🔧 | GPUI is per-monitor DPI aware; sizes are in logical pixels |
+| Works at 1366×768 | 🔧 | Default window fits; at 560 and 460 px wide the sidebar becomes icons and rows stack (CI screenshots) |
+| Keyboard-first | 🔧 | Popups are driven entirely by keys (arrows, Enter, Esc, Tab, Ctrl+1…9). Tab order in the settings window not yet verified |
+| Accessible | 🟡 | GPUI exposes UI Automation via AccessKit. Icon-only buttons, switches (named after their setting), steppers and sidebar tabs have names; CI found 26 UI Automation elements on the home page, all named (12 tabs, 7 module switches, 7 buttons). Not tested with Narrator/NVDA yet |
+| No admin / portable | ✅ | Per-user paths; `keywright.portable` |
+| TOML + GUI + hot reload | ✅ | See Core |
+| Importers | 🟡 | Espanso only. Kanata/AHK importers are ideas |
+| Profiles | 🔧 | Named profiles in General; switch from the palette or a shortcut; CI switches one via the CLI |
+| Export / import | 🔧 | One-file backup in General |
+| winget / Scoop | 🟡 | Scoop manifest template (portable zip, persist, autoupdate from `SHA256SUMS.txt`) and winget steps in `packaging/`. Publishing needs a public release |
+| Conflict detection | 🔧 | Duplicate shortcuts, Windows-reserved keys, `RegisterHotKey` failures, overlapping tools (D-028) |
+| CLI and named pipe | ✅ | CI drives the whole smoke test through it |
+
+## Security and privacy
+
+| Requirement | Status | Note |
+|---|---|---|
+| No telemetry, all local | ✅ | No network code in the app. `cargo tree` shows no HTTP or TLS library linked (GPUI's HTTP interface is present, with no implementation behind it) |
+| Clipboard and macros encrypted | ✅ | XChaCha20-Poly1305, key wrapped by DPAPI |
+| Sensitive-data filters | ✅ | Unit-tested (cards with valid checksum, IBAN, private keys, tokens) |
+| Visible recording indicator | ✅ | Red pill, checked in CI |
+| Backup file | ⚠️ | The exported backup is plain JSON so another PC can import it; it contains macros. The General page says so |
+| Never record keys outside a recording you started | ✅ / ⚠️ | Macros: yes. **Text expansion must look at what you type** to spot triggers: it keeps at most the last trigger-length characters in memory only, never on disk or in the log, clears them when the focused window changes, and does not look at all inside password managers or apps you exclude. Turn Snippets off to stop even that |
+| Code signing (SignPath) | 📋 | SignPath's free program needs a public repo (D-014) |
+| Reproducible builds | 🟡 | Pinned toolchain, `--locked`, CI-only release builds, SHA-256 sums. Bit-for-bit reproducibility not verified |
+| VirusTotal | 📋 | Per release, once releases exist |
+
+## Legal
+
+| Point | Status |
+|---|---|
+| No copied code, assets, text, icons or names | ✅ Icons drawn in code or from Lucide (ISC). Clean-room policy D-016 |
+| GPL projects (AltSnap, Espanso, Ditto, CopyQ) reimplemented from behavior | ✅ No source read for implementation |
+| No decompiling, no DRM/licence circumvention | ✅ |
+| Third-party names | ✅ Used only to describe compatibility and credit ideas (nominative use) |
+| Undocumented audio interface (D-026) | ⚖️ Flagged: unsupported OS interface; not a licence issue on our reading |
+| Name "Keywright" | ⚖️ No formal trademark search yet (docs/NAMING.md) |
+
+⚖️ marks points that need legal review before a commercial release.

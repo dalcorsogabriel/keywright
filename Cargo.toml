@@ -1,0 +1,36 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "apps/*"]
+# The S1 UI spike pulls in GPUI; it is built on its own so the core stays light.
+exclude = ["spikes/s1-gpui", "spikes/s2-velopack"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/dalcorsogabriel/keywright"
+rust-version = "1.90"
+
+[workspace.dependencies]
+keywright-input = { path = "crates/keywright-input" }
+keywright-input-win = { path = "crates/keywright-input-win" }
+keywright-core = { path = "crates/keywright-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1"
+thiserror = "2"
+crossbeam-channel = "0.5"
+windows = "0.62"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+opt-level = 3

@@ -1,0 +1,133 @@
+# FEATURES — living list
+
+Legend:
+- ✅ built and checked automatically on Windows in CI
+- 🔧 built and compiles; needs a real keyboard/mouse/audio device or a human look to confirm
+- 📋 planned
+- 💡 idea for later
+- ❌ out of scope (with the reason)
+
+CI cannot press physical keys: Windows marks injected input, and Keywright's
+hook ignores injected input on purpose (so its own output never loops). Any
+feature that starts from a physical key press is therefore 🔧 until tested on
+real hardware.
+
+To request a feature, add a line under "Requests".
+
+## Core
+- ✅ Tray icon (grey when paused); left click opens settings, right click opens the menu
+- ✅ Single instance; CLI (`keywright status|pause|resume|reload|run|quit`) over a user-only named pipe
+- ✅ Local log (`%LOCALAPPDATA%\Keywright\keywright.log`) that never contains typed keys; portable mode (`keywright.portable`)
+- ✅ Hot reload of `settings.toml`, `snippets.toml` and (advanced mode) `keys.toml`; a broken file keeps the previous config and shows the error
+- ✅ Crash safety: a panic or crash writes `crash-report.txt` and exits cleanly; the next start offers to open it
+- ✅ Encrypted local storage (XChaCha20-Poly1305, key wrapped by DPAPI); CI checks a secret is not readable in the vault
+- ✅ Window icon and tray icon from one embedded resource
+- 🔧 Settings window: 12 pages (Home, Shortcuts, Keyboard, Launchers, Windows, Clipboard, Snippets, Macros, Audio, Search, General, About), Mica, light/dark/system, English/Portuguese, an explanation under every option. CI opens every page and takes screenshots
+- 🔧 Responsive layout: icon-only sidebar under 760 px, rows stack instead of cutting text; works at 1366×768 and down to 440×380
+- 🔧 Home: status alerts (engine not running, crash report, config error, keyboard problems, paused), "Try these" tiles with your real keys, module switches
+- 🔧 Coexistence hints: warns when AltSnap, Espanso, PowerToys Keyboard Manager, Kanata or KMonad run alongside the module that overlaps them; informs about AutoHotkey, Ditto, CopyQ, FancyZones (process names only, read locally)
+- 🔧 Command palette (Hyper+Space): launchers, actions with their keys, macros, snippets, settings pages, Start-menu apps; inline calculator (Enter copies the result)
+- 🔧 Backup export/import (one file, not encrypted so another PC can read it; the page says so), reset settings, open config folder, copy diagnostic info
+- 🔧 On-screen notices (OSD) for volume, pause, copy and errors; cheat sheet overlay (Hyper+/)
+- 📋 First-run tour
+- 🔧 Profiles: save the current settings under a name (Work, Home…) and switch from General, the palette or a shortcut; snippets, macros and history are shared. CI switches to a profile file and checks it applied
+- 📋 Input inspector (live keys, matched rules, latency)
+- 💡 External plugins via the pipe API
+
+## 1 · Keyboard, Hyper, shortcuts, launchers
+- 🔧 Hyper key: CapsLock by default, or Tab, Right Ctrl, Right Alt, Right Shift, Menu, Scroll Lock, F13–F20, or none (Settings → Hyper & keys; the Shortcuts page links there). Every choice is unit-tested to compile with the default shortcuts. Tap does Esc / its normal key / nothing; Shift+CapsLock toggles Caps Lock; hold time 100–600 ms
+- ✅ Engine logic for tap/hold, layers and remaps (unit-tested on Linux and Windows)
+- 🔧 Navigation layer option (Hyper + IJKL / HJKL as arrows)
+- 🔧 Key remaps edited in the app, global or for one app (e.g. only in `code.exe`); invalid names rejected before saving
+- 🔧 Shortcut recorder for every action: click, press the keys, Esc cancels, Backspace removes. Warns about duplicates and keys Windows already uses (Win+V, Alt+Tab, Win+Shift+S…), and names the action that lost its keys
+- ✅ Non-Hyper shortcuts registered with Windows (`RegisterHotKey`); CI presses Ctrl+Alt+Shift+F9 and checks the popup opens
+- 🔧 Launchers: open apps, folders, files, URLs or commands with a shortcut; pick from the Start menu or browse; arguments, start folder; if the app is already open, start another, switch to it, or toggle it
+- 🔧 Restore default shortcuts (keeps your custom ones)
+- 🔧 Per-app Hyper shortcuts: the app button next to a shortcut limits it to one app (e.g. Hyper+G opens Git only while VS Code is in front; elsewhere Hyper+G does its normal job). Engine and compiler unit-tested; needs a physical keyboard to try
+- ✅ Advanced mode: export the profile to `keys.toml` and edit it by hand
+- 🔧 Double-tap shortcuts: tap Shift, Ctrl or Alt twice (e.g. Shift ×2 → palette). Recorded like any shortcut; the taps still reach Windows. Engine logic unit-tested; PowerToys Find My Mouse overlap (Ctrl ×2) is flagged on Home
+- 💡 One-shot keys
+- 💡 Leader sequences, chords, per-device rules
+- 💡 Accent layer for PT/ES/IT (¿ ¡ ñ à …)
+- 💡 Importers: Kanata `.kbd` subset, simple AutoHotkey remaps
+
+## 2 · Macros
+- 🔧 Record keys, clicks, scroll and (optionally) mouse moves, only after you start it (Hyper+R, palette, tray, settings). *CI checks start/stop; real capture needs a physical keyboard.*
+- ✅ Visible recording pill (top centre, red, Stop button) while recording
+- 🔧 Time cap, release of held keys at the end, Stop playback action
+- 🔧 Window-relative clicks (replay follows the window if it moved)
+- 🔧 Editor: rename, speed (0.25×–10×), repeat, remove mouse moves, shorten pauses, add text or Run steps, delete steps
+- 🔧 Bind any macro to a shortcut; play from the palette or CLI (`keywright run "macro.play:<name>"`)
+- ✅ Encrypted storage (`macros.vault`)
+- 💡 Wait-for-window, loops, variables, image conditions
+
+## 3 · Windows (behavior inspired by AltSnap; no DLL injection)
+- 🔧 Alt (or Win, or Alt+Win) + left-drag anywhere moves a window; right-drag resizes from the nearest corner/edge
+- 🔧 Magnet: windows stick to screen edges and to other windows' edges while you drag or resize; hold Ctrl to place freely; pull distance setting
+- 🔧 Drag to a screen edge to snap (halves, quarters, top = maximize) with a preview overlay
+- 🔧 Shift while dragging drops into a zone; layouts: halves, thirds, 60/40, 40/60, quarters, focus, 3×2 and 4×2 grids, rows; gap setting
+- ✅ Keyboard zones (Hyper+arrows), maximize in zone, center, almost-maximize, move to next/previous monitor (zone moves tested on Notepad in CI)
+- 🔧 Gestures also work on Keywright's own windows (settings, mixer, shelf…); our windows are moved asynchronously so the gesture never waits on our own UI thread
+- ✅ Always-on-top toggle (tested in CI) with coloured border on Windows 11
+- 🔧 Modifier + middle click (topmost, maximize, minimize, lower, close, center), modifier + wheel (opacity or volume), modifier + double click maximizes
+- 🔧 Alt+click without dragging still reaches the app; gestures off in full-screen apps; excluded apps list with a running-app picker
+- 💡 Zone editor, per-monitor layouts, dock/undock profiles
+- ❌ Auto-tiling window manager (different product)
+
+## 4 · Clipboard
+- ✅ Encrypted history of text; CI copies a secret and checks it is not readable on disk
+- 🔧 Images (screenshots included) stored as encrypted PNG; CI copies an image and checks a new blob appears
+- 🔧 Files and rich text (HTML/RTF kept for pasting back)
+- 🔧 Popup (Hyper+V): fuzzy search, filter chips (All/Text/Images/Files/Pinned, Tab cycles), image preview, Ctrl+1…9 quick paste, Shift+Enter plain paste, Ctrl+P pin, Delete removes, Esc closes (checked in CI, also after a click inside the popup). Clicking anywhere in the popup puts typing back in the search box
+- 🔧 Drag an item out to another app: text as text, files as files, images as a PNG file plus bitmap (so Explorer, chat apps and editors all accept it). The temporary PNG lives in `%TEMP%\Keywright\drag` and is deleted at start and exit. *Needs a real mouse: Windows' drag loop cannot be driven from CI.*
+- 🔧 Transforms on paste (upper, lower, title, sentence, trim, one line, sort/dedupe lines, camel/snake/kebab)
+- ✅ Skips content marked private by password managers (`ExcludeClipboardContentFromMonitorProcessing` and related formats) plus a built-in list of password-manager apps and your own list
+- 🔧 Sensitive-data filter (card numbers with a valid checksum, IBANs, private keys, access tokens and API keys), size limits, max items, max age, pause capture, clear history
+- ❌ Win+V takeover. Windows reserves Win+V; overriding it needs a keyboard hook trick that breaks when Windows updates. Keywright uses Hyper+V and leaves Win+V to Windows (D-021). Revisit only if a supported way appears.
+- 💡 Ditto/CopyQ importers, sync between PCs (would break "everything local"; not planned)
+
+## 5 · Snippets (text expansion)
+- 🔧 Type a trigger anywhere → replacement; whole-word option; case-aware option (`:Sig` → capitalised); Backspace right after undoes. *Needs a physical keyboard: CI input is injected and ignored by design.*
+- ✅ Variables `{{date}}`, `{{time}}`, `{{clipboard}}`, `{{cursor}}` (unit-tested)
+- 🔧 Editor in the app: trigger, multi-line replacement, label, group, only-in-apps, enable switch; validation (≥ 2 characters, no spaces, unique)
+- 🔧 Import from Espanso (finds `%APPDATA%\espanso\match` or asks for a file/folder; duplicates skipped). Format support is a subset: trigger(s), replace, word
+- ✅ `snippets.toml` with hot reload
+- ✅ "Open file" works on a PC with no app for `.toml`: it opens Notepad instead of the Windows "Select an app" dialog (that dialog was the freeze reported earlier; CI checks the file opens and the app keeps answering)
+- 💡 Forms, regex triggers
+
+## 6 · Audio
+- ✅ Master volume up/down/mute actions with OSD (tested in CI)
+- 🔧 Per-app volume and mute popup (Hyper+M). *The CI machine has no audio device.*
+- 🔧 Volume of the app in front: Hyper+Shift+= / - / 0 (up, down, mute). Every audio session of that app's exe counts, so a browser's separate audio process is included
+- 🔧 Solo: mute every other app; run it again to bring them back
+- 🔧 Mixer footer: pick the output device; microphone mute and microphone device
+- 🔧 Media keys as actions (play/pause, next, previous), so they can be bound to Hyper shortcuts
+- 🔧 Microphone mute (Hyper+X), cycle default output or microphone, "Make default" in settings. Switching the default device uses an undocumented Windows interface (D-026); it may stop working after a Windows update, and Keywright then reports an error instead of crashing
+- 💡 Move one app to another device
+
+## 7 · Shelf
+- ✅ Floating shelf window (opens in CI)
+- 🔧 Drop files in, open, show in folder, copy paths, clear; contents encrypted
+- ✅ Esc closes it when the pointer is over it, even if another app has focus (CI clicks inside and presses Esc)
+- 💡 Text and image items, drag out
+
+## 8 · Search (Everything)
+- ✅ Detects whether Everything runs; otherwise shows a link to voidtools.com (never bundled)
+- 🔧 Search popup over Everything's IPC: open, show in folder, copy path. *Reply parser unit-tested; live search needs Everything installed.*
+
+## Settings
+- 🔧 Number fields accept typed values (Enter or leaving the field saves; out-of-range values are clamped) as well as − / + buttons
+
+## Other actions
+- 🔧 Keep the PC awake (Hyper+A)
+- 🔧 Text transforms on the selected text (Hyper+Shift+U/L/T and more in the palette)
+
+## Distribution
+- ✅ Portable single exe; per-user, no admin
+- ✅ Release workflow (`release.yml`): portable zip (exe, `keywright.portable`, LICENSE, third-party notices for 174 crates) + standalone exe + `SHA256SUMS.txt`; a dry run on 2026-12-14 built and verified all three. A `v*` tag publishes a pre-release (not done yet)
+- 📋 winget and Scoop: Scoop manifest template and steps are in `packaging/`; publishing needs the first public release
+- 📋 Code signing via SignPath Foundation (needs a public repo) — D-014
+- 📋 VirusTotal scan of each release; reproducible build notes
+
+## Requests
+*(empty: add yours here)*

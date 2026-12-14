@@ -1,0 +1,377 @@
+# Architecture & product decisions
+
+Format: each decision has **Context → Decision → Alternatives rejected → Consequences**.
+Status values: `Accepted`, `Provisional` (must be confirmed by a measured spike before Phase E builds on it), `Superseded`.
+
+Research inputs: [Phase A](docs/research/01-phase-a-modules-1-3.md), [Phase B](docs/research/02-phase-b-synthesis-modules-1-3.md).
+
+---
+
+## D-001 · Product name: **Keywright** — `Accepted`
+
+- **Context.** We need an original name with no trademark or project conflict.
+- **Decision.** *Keywright*: a *wright* is a maker (shipwright, playwright); a keywright builds with keys. Short, English, easy to say in PT, IT, ES and EN.
+  - Checks run on 2026-12-13: GitHub repository search and a general web search found no software named Keywright.
+  - Not done: a formal trademark search (EUIPO, INPI, USPTO). See [docs/NAMING.md](docs/NAMING.md).
+- **Alternatives.** See [docs/NAMING.md](docs/NAMING.md).
+- **Consequences.** The binary, crates, AppData folder and GitHub repository are all `keywright`.
+
+## D-002 · Project license: **GPL-3.0-or-later** — `Accepted`
+
+- **Context.**
+  - Most reference projects are GPL: AltSnap, AltDrag, Espanso, Ditto, CopyQ, GlazeWM, keymapper, Actiona.
+  - Rule: no copying, but we want zero legal ambiguity if a GPL crate ever becomes the best dependency (for example, parts of the Espanso ecosystem published as crates).
+  - We also want to keep the work from being closed by third parties.
+- **Decision.** GPL-3.0-or-later for all first-party code. `LICENSE` holds the GPLv3 text.
+- **Alternatives rejected.**
+  - MIT/Apache-2.0: more permissive, but it would forbid ever linking GPL crates and lets others ship closed forks.
+  - MPL-2.0: file-level copyleft, same GPL-dependency problem.
+  - LGPL: no benefit for an end-user application.
+- **Compatibility of expected dependencies.**
+  - MIT, Apache-2.0 (compatible with GPLv3), BSD, ISC, Zlib, Unicode, MPL-2.0 and LGPL are all compatible.
+  - The UI toolkit is GPUI (Apache-2.0, D-007), so binaries stay GPL-3.0-or-later. (Slint would have forced GPL-3.0-only; see docs/LICENSING.md.)
+  - Never reusable: AutoHotkey code (GPL-2.0-only is incompatible with GPLv3).
+  - Enforced by `cargo-deny` (D-015). Full review: [docs/LICENSING.md](docs/LICENSING.md).
+- **Consequences.**
+  - Anyone redistributing modified binaries must publish source.
+  - The copyright holder can still re-license their own code later. Outside contributions would then need a CLA or DCO-based agreement; to be decided when the first external PR arrives.
+- ⚖️ *Not legal advice.* The GPL-3.0-only ↔ GPL-3.0-or-later combination is standard practice, but this should be confirmed if the project is ever commercialized.
+
+## D-003 · Language, toolchain and build — `Accepted`
+
+- **Decision.**
+  - Rust stable, pinned with `rust-toolchain.toml`. Target `x86_64-pc-windows-msvc`; `aarch64-pc-windows-msvc` later.
+  - Win32 access through Microsoft's `windows` crate (MIT/Apache-2.0).
+  - **CI on GitHub Actions `windows-latest`** builds, tests and packages every push. Contributors do not need Rust installed to get binaries.
+  - The README documents the local install path anyway: `rustup` plus *Visual Studio Build Tools* with the "Desktop development with C++" workload.
+- **No async runtime** (no tokio). Std threads plus `crossbeam-channel`, which keeps idle memory and thread count low. Async can be added inside a single module if a real need appears.
+- **Alternatives rejected.**
+  - `winapi` (unmaintained).
+  - `windows-sys` alone: we use it where binary size matters, but the COM-heavy modules (audio, clipboard OLE) need `windows`.
+
+## D-004 · Keyboard & mouse capture — `Accepted`
+
+- **Context.**
+  - Modules 1, 2, 3 and 5 all need to observe, and sometimes swallow or replace, input. No admin, no driver, no DLL injection.
+  - Windows silently removes a low-level hook whose callback exceeds `LowLevelHooksTimeout`.
+- **Decision.**
+  - One dedicated **input thread** (`THREAD_PRIORITY_TIME_CRITICAL`) installs `WH_KEYBOARD_LL` and `WH_MOUSE_LL` and runs its own message loop.
+  - The callback does only O(1) work. It normalizes the event, runs the pure state-machine pipeline (Phase B §1) and returns PASS, SWALLOW or REPLACE.
+  - All side effects (launch app, show UI, write DB) are posted to worker threads.
+  - Our own `SendInput` events carry a signature in `dwExtraInfo` and are ignored by the pipeline, which prevents feedback loops.
+  - A **watchdog** tracks callback duration (p50/p99 exported to the inspector). It re-installs the hooks after a timeout, sleep/resume or session unlock.
+  - **Menu masking.** A lone Alt or Win release after we consumed a gesture is followed by an unassigned VK so menus and Start don't open.
+  - Simple global shortcuts that need no layer logic use `RegisterHotKey`. It is more robust (works even if hooks are dropped) and gives free conflict detection (D-006).
+- **Alternatives rejected.**
+  - **Interception driver**: admin install and reboot, commercial use needs a paid license, unmaintained since 2021, unsigned kernel driver risk.
+  - **Raw Input only**: can observe but cannot block or replace keys.
+  - **DLL injection / `SetWindowsHookEx` global non-LL hooks**: forbidden by project rules; AV-hostile; breaks with 32/64-bit mixes.
+  - **`rdev` crate**: generic, limited grab support on Windows, does not expose the hook-thread control we need. Writing the ~300 lines ourselves is safer.
+  - **Kernel driver**: requires EV signing and attestation; out of scope.
+- **Consequences.** The pipeline core is platform-independent and fully unit-tested (deterministic event scripts with virtual time). Only `keywright-input-win` touches Win32.
+
+## D-005 · Elevated windows (UIPI) — `Accepted (no elevation by default)`
+
+- **Context.** A medium-integrity process cannot receive input from, inject into, or move windows of elevated processes. `uiAccess=true` bypasses this, but it requires an Authenticode-signed binary installed in a secure location (Program Files), which means admin.
+- **Decision.**
+  - The MVP runs non-elevated and **detects** when the target is elevated, then shows a one-time notice.
+  - Post-MVP option: an opt-in elevated helper registered as a Task Scheduler task ("run with highest privileges") that handles only window moves and input for elevated targets over the same IPC.
+- **Rejected.** Always running elevated: security and UX cost, and it breaks the "no admin" goal.
+- ⚠️ **Flag:** `uiAccess` would need signing plus an admin install. Not planned.
+
+## D-006 · Hotkey conflict detection — `Accepted`
+
+- **Decision.** Three sources, merged in the UI:
+  1. `RegisterHotKey` probe: a combo already registered by Windows or another app fails to register.
+  2. Known Windows shortcuts table (maintained in-repo, Windows 11 24H2/25H2).
+  3. Known tools: PowerToys (parse its settings JSON in `%LOCALAPPDATA%\Microsoft\PowerToys` when present), AutoHotkey (running `AutoHotkey*.exe` plus loaded script paths, flagged as "may intercept"), Espanso (its toggle key), AltSnap (read `AltSnap.ini`).
+- **Limits.** Hook-based tools cannot be enumerated reliably. Detection for them is best-effort and labelled as such.
+
+## D-007 · UI stack: **GPUI** (`gpui-pre` + `gpui-component`) — `Provisional (spike S1)` · revised 2026-12-13
+
+**Requirements:**
+- idle < 40 MB with no windows open
+- popup time-to-first-frame < 100 ms
+- Fluent look with Mica/Acrylic
+- light/dark
+- 60 fps animations
+- Per-Monitor-V2 DPI
+- screen reader support
+- keyboard-first
+- works well at 1366×768
+
+| | GPUI | Slint | egui | iced | Tauri |
+|---|---|---|---|---|---|
+| License | **Apache-2.0** | GPL-3.0-only / royalty-free (badge) / commercial | MIT/Apache | MIT | MIT/Apache |
+| Model | Retained, GPU (D3D11 on Windows; WARP software fallback) | Declarative `.slint` + Rust | Immediate mode | Elm-style | WebView2 |
+| Widget kit | `gpui-component` / `gpui-kit` (Longbridge, Apache-2.0, ~1.2M downloads) | Built-in incl. `fluent` style | Built-in, tool-like | Built-in | Any web kit |
+| Accessibility | AccessKit → UI Automation **upstream** (`accesskit_windows` is a dependency of `gpui-pre-windows` 0.3.16) | AccessKit | AccessKit (eframe) | Not upstream (#552) | Browser a11y |
+| Proven on Windows desktop | **Zed; rustyfiles** (file manager: Mica, 52 ms folder open, ~32 MB per window) | Many apps | Many tools | Some | Many |
+| Popup cold start | Fast | Fast | Fast | Fast | Slow (WebView2 init) |
+| API stability | `gpui` 0.3.0 standalone since 2026-12-09; `gpui-pre` 0.3.x churns | 1.x stable | Stable-ish | Breaking releases | Stable |
+
+- **Decision.** GPUI through `gpui-pre` 0.3.x plus `gpui-component` (pinned exact versions, like rustyfiles does).
+  - Mica/Acrylic come from `DwmSetWindowAttribute(DWMWA_SYSTEMBACKDROP_TYPE)` on the window HWND, the approach rustyfiles ships.
+  - Our design tokens (Phase D) are mapped onto gpui-component's theme.
+- **Why it changed from Slint** (see [docs/LICENSING.md](docs/LICENSING.md) §1):
+  1. Slint under GPL makes every binary GPL-3.0-only, and its commercial dual licensing creates an ambiguity with SignPath's "no commercial dual-licensing for all components" condition. Signing is essential for a hooks-based app.
+  2. GPUI now ships AccessKit/UIA support upstream, which removes our main objection.
+  3. GPUI is the visual and performance reference we target (Zed, rustyfiles).
+- **Risks.**
+  - API churn: pin exact versions and wrap GPUI behind our own `keywright-ui` crate.
+  - Idle memory with no window open is **unknown**; measured in S1.
+  - The GPU device costs memory. GPUI's WARP path, as used by the rustyfiles fork, is an option for tiny popups.
+- **Fallback.** Slint (accepting GPL-3.0-only binaries), then egui. Tauri and iced stay rejected (latency/memory; accessibility).
+- **Spike S1 (gate before Phase E UI work).** A minimal GPUI app on Windows 11 measures:
+  - (a) private bytes with tray only, and after opening/closing a window ×10
+  - (b) hotkey → first frame of a popup
+  - (c) Mica behind the window
+  - (d) Narrator reads a form
+  - (e) 60 fps list scroll at 1366×768
+  - If (a) fails, try the two-process split (D-008) before switching toolkit.
+- **S1 result (CI VM, 2026-12-13; [bench/results/s1-gpui.md](bench/results/s1-gpui.md)).**
+  - Idle with no window: **7.9 MB** private, **0.000 %** CPU.
+  - First frame: **~36 ms** warm median; **112 ms** for the very first window (cold D3D11 device), so pre-warming is needed.
+  - After 10 windows: 16.4 MB private.
+  - Must set `QuitMode::Explicit` (GPUI quits on last window close by default on Windows).
+  - Still open: (c) Mica on real Windows 11, (d) Narrator, (e) 60 fps scroll, and a re-run on a physical laptop. Status stays `Provisional` until then, but the memory/CPU risk is retired.
+
+## D-008 · Process model — `Accepted` (S1, 2026-12-13)
+
+- **Decision.**
+  - Single process `keywright.exe` with a core thread (tray, module host, IPC), the input thread (D-004), a worker pool (2 threads) and a UI thread that creates windows lazily.
+  - With no windows open, UI resources are released (software renderer, no GPU context).
+- **Alternative kept for S1.** `keywright.exe` (core, no UI libraries loaded) plus `keywright-ui.exe` launched on demand. Chosen only if S1 shows the single process cannot meet the idle target.
+- **S1 outcome.** The single process idles at 7.9 MB private with GPUI loaded, far under 40 MB, so the two-process split is **not needed**. Keep single process.
+- **C1 outcome.** The tray app with the keyboard hook idles at 2.0 MB private (CI VM; [bench/results/core-c1.md](bench/results/core-c1.md)).
+
+## D-009 · Configuration — `Accepted`
+
+- **Decision.**
+  - Human-editable **TOML** files in `%APPDATA%\Keywright\` (one file per module plus `core.toml`).
+  - Parsed with `toml_edit`, so GUI writes **preserve user comments and ordering**.
+  - Every file has `schema_version`; migrations run on load.
+  - `notify` watches the folder with a 150 ms debounce for hot reload.
+  - An invalid file keeps the last good config active and shows the error with line and column in the UI and a toast.
+- **Portable mode**: if `keywright.portable` exists next to the exe, all config and data live beside it.
+- **Profiles** are folders under `profiles/`; export/import is a zip of config plus optional data.
+- **Rejected.**
+  - JSON: no comments.
+  - YAML: ambiguous typing.
+  - Registry: not diffable or portable.
+
+## D-010 · Data storage & encryption — `Accepted` · revised 2026-12-13
+
+- **Decision (revised).**
+  - One encrypted **vault file** per kind of data in `%LOCALAPPDATA%\Keywright`: `clipboard.vault`, `macros.vault`, `shelf.vault`. Each file is JSON sealed with **XChaCha20-Poly1305** (RustCrypto) and written atomically (temp file + rename).
+  - The 32-byte key is random and stored only wrapped with **DPAPI** (`CryptProtectData`, user scope) in `vault.key`. Copying the files to another user or PC does not open them.
+  - A damaged or undecryptable file is renamed to `*.damaged`, logged and never overwritten silently.
+  - Writes are debounced (0.8 s) and flushed on quit.
+  - Search runs in memory over the decrypted list (300 items by default), so no plaintext index exists on disk.
+- **Why the change from SQLite.** The data is small (hundreds of items). Whole-file sealing avoids per-row schemes, a C dependency (bundled SQLite) and any plaintext index. If history ever needs thousands of items with full-text search, SQLite returns as an option.
+- **Not done yet.** Optional passphrase (Argon2id second wrap).
+- ⚠️ DPAPI protects against offline disk theft and other users, **not** against malware running as the same user. Documented as such.
+
+## D-011 · Local API, CLI and single instance — `Accepted`
+
+- **Decision.**
+  - Named pipe `\\.\pipe\keywright-<user-SID>` with a DACL limited to the current user, speaking **JSON-RPC 2.0**, newline-delimited.
+  - The same `keywright.exe` acts as the CLI (`keywright run palette`, `keywright clip list`, `keywright macro play <name>`, `keywright config reload`).
+  - Single instance: a named mutex; a second launch forwards its arguments over the pipe and exits.
+- **Rejected.**
+  - Localhost TCP (Kanata-style): reachable by any local process and exposed to browser DNS-rebinding mistakes.
+  - COM server: heavy.
+  - WM_COPYDATA: used *only* as a client for Everything 1.4 compatibility.
+
+## D-012 · Module / plugin architecture — `Accepted`
+
+- **Decision.**
+  - Cargo workspace layout:
+    - `keywright-core`: module host, config, event bus, action registry, IPC
+    - `keywright-input`: pure pipeline
+    - `keywright-input-win`: hooks and SendInput
+    - `keywright-ui`
+    - one crate per module: `mod-keys`, `mod-windows`, `mod-macros`, `mod-clipboard`, …
+  - A module implements `trait Module` with:
+    - `manifest()`: id, name, version, config schema, default bindings
+    - `start(ctx)` / `stop()`
+    - `on_event(&Event)` for bus events
+    - `actions()`: named **verbs** (e.g., `windows.maximize_in_zone`) that hotkeys, the palette, the CLI and macros can all invoke
+    - `settings_page()`: GPUI view built on our `keywright-ui` components
+    - and, for input modules, a pipeline stage.
+  - Modules never call each other directly. They talk through the bus and actions.
+  - Each module is behind a cargo feature and a runtime on/off switch.
+  - **Adding a feature = adding an action (and optionally a setting).** This is the main extension point.
+- **External plugins**: out-of-process over the named-pipe API (any language). In-process WASM plugins are reconsidered after MVP.
+- **Rejected.**
+  - Rust `dylib` plugins: no stable ABI.
+  - WASM now: `wasmtime` adds memory and binary size before there is any demand.
+  - Embedded scripting now (Rhai/Lua): deferred; Rhai is the candidate for macro conditions later.
+
+## D-013 · Installer & distribution — `Accepted` (S2, 2026-12-13)
+
+- **Decision.** No admin, ever, for the default install. Two artifacts per release:
+  1. **Portable zip** (also the Scoop manifest source).
+  2. **Per-user installer** into `%LOCALAPPDATA%\Keywright.App` (Velopack installs to `%LOCALAPPDATA%\<packId>`), with Start-menu entry, "start at login" option and clean uninstall.
+     - The packId must **not** be `Keywright`: uninstall deletes the whole install folder, and user data lives in `%LOCALAPPDATA%\Keywright` (D-010). Uninstall keeps user data unless the user ticks "also delete my data".
+     - Candidate: **Velopack** (MIT, has a Rust SDK, per-user install, delta updates).
+     - Fallback: Inno Setup with `PrivilegesRequired=lowest`.
+- **Updates**: the check is **off by default** (privacy); the first-run wizard asks.
+- **winget**: manifest pointing at the per-user installer with silent switches. **Scoop**: manifest for the portable zip.
+- **Rejected.**
+  - MSIX: requires a trusted signing certificate even to install locally, so unsigned early builds are painful.
+  - WiX MSI: per-user MSI is fragile and the toolchain is heavy.
+- **Spike S2**: verify Velopack per-user install, uninstall, "start at login" and winget silent install on a clean Windows 11 VM (GitHub `windows-latest` runner).
+- **S2 result ([bench/results/s2-velopack.md](bench/results/s2-velopack.md)).** Velopack chosen.
+  - 10.8 MB installer, `asInvoker` (no admin prompt), HKCU-only entries, Start-menu shortcut.
+  - Install hook registered "start at login"; silent uninstall in 5.2 s left nothing behind.
+  - The crate links an HTTPS client (permissive licences); it is used only if the user enables update checks.
+  - Not yet tested: winget, a non-admin account, SmartScreen on the unsigned installer, updates.
+
+## D-014 · Code signing & antivirus false positives — `Provisional (blocked by repo visibility)`
+
+- **Context.** Low-level hooks plus SendInput are classic AV heuristics (dual-key-remap #72).
+- **Decision.**
+  - Reproducible builds: pinned toolchain, `cargo build --locked`, `cargo-auditable` metadata, CI-only release builds, SHA-256 sums published.
+  - VirusTotal report link per release; false positives submitted to Microsoft Defender.
+  - **Signing**: SignPath Foundation (free for OSS).
+- ⚠️ **Blocking condition:** SignPath's free program requires a **public** open-source repository. While the repo stays private, releases are unsigned. Alternatives:
+  - Azure Trusted Signing (paid, monthly; individual-developer eligibility by country must be checked)
+  - stay unsigned until going public.
+- No SmartScreen reputation is possible without signing. The README will warn users.
+- SignPath conditions checked against our plan in [docs/LICENSING.md §6](docs/LICENSING.md). Besides the public repo, we need MFA, a code-signing policy page and team roles.
+
+## D-015 · Dependency hygiene & notices — `Accepted`
+
+- **Decision.**
+  - `cargo-deny` in CI with a license allowlist (MIT, Apache-2.0, BSD-2/3-Clause, ISC, Zlib, Unicode-3.0, MPL-2.0, LGPL-2.1+/3.0, GPL-3.0) and advisory checks.
+  - `THIRD_PARTY_NOTICES.md` generated by `cargo-about` on every release.
+  - New dependencies must be justified in the PR (size, maintenance, license).
+
+## D-016 · Clean-room policy — `Accepted`
+
+- **Decision.**
+  - We study **behavior** (docs, UI, release notes, issue titles, public file formats such as `AltSnap.ini`, Espanso YAML and Ditto's DB schema as documented or observed in the user's own files).
+  - We do **not** read or transcribe source code of GPL or closed reference projects, and we do not decompile anything.
+  - Komorebi is source-available with restrictive terms: behavior-only inspiration.
+  - **Permissively licensed projects** (MIT/Apache: PowerToys, EarTrumpet, rustyfiles, Whim) **may** be read. Small reused parts keep their license notice at the reuse site and in THIRD_PARTY_NOTICES.
+  - Any exception (e.g., using a GPL crate as a dependency) is recorded here with its license.
+- **Importers** parse the user's own config files. File formats are not copyrightable expression, but ⚖️ flag: importer test fixtures must be written by us, not copied from upstream repositories.
+
+## D-017 · Privacy — `Accepted`
+
+- **Decision.**
+  - No telemetry, no analytics, no network calls by default.
+  - The only optional network feature is the update check (opt-in).
+  - Crash reports are written locally, and the user chooses to share them.
+  - The recorder runs **only** inside a user-started recording with a visible indicator.
+  - Clipboard and macro capture skip apps on a deny-list (password managers: KeePass/KeePassXC, Bitwarden, 1Password, Windows Credential UI). They also skip clipboard formats flagged as sensitive (`ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory=0`).
+
+## D-018 · Default keybinding policy — `Accepted`
+
+- **Decision.**
+  - Hyper-first defaults (see the Phase B §6 table).
+  - Only **left** Alt for window gestures (right Alt = AltGr on ABNT2/IT).
+  - No defaults on `Ctrl+Alt+<char>` or on the real Office-key chord.
+  - Combos commonly taken by other tools are reserved: `Alt+Space`, `Win+V`, `Win+J`, `Ctrl+Alt+G`.
+  - Win+V takeover is opt-in.
+
+## D-019 · Testing & benchmarks — `Accepted`
+
+- **Decision.**
+  - **Unit tests**: pure pipeline with scripted events and virtual time (tap-hold edges, roll-over, menu masking, click-through). Runs on Linux and Windows CI.
+  - **Windows integration tests**: hooks plus SendInput on `windows-latest` (interactive desktop session available on GitHub runners; to verify in S1).
+  - **Benchmarks** (`keywright-bench`, results as JSON in `bench/results/`, reproducible command in README):
+    - idle private working set after 10 min
+    - idle CPU % over 10 min (`GetProcessTimes`)
+    - hook callback latency p50/p99
+    - hotkey → popup first frame
+    - config reload time
+  - Numbers are **targets to validate**, never claims, until measured.
+
+## D-021 · Win+V and other system hotkeys are not taken over — `Accepted`
+
+- **Decision.** Win+V belongs to Windows. Keywright's clipboard history opens with **Hyper+V** and leaves Windows' own history untouched. Keywright never registers or swallows Win+V, Win+J, Alt+Space or Ctrl+Alt+G.
+- **Why.** Win+key system hotkeys cannot be re-registered by apps; intercepting them in the hook would fight Windows and other tools.
+
+## D-022 · App architecture on GPUI — `Accepted`
+
+- GPUI owns the UI thread and its message loop. A hidden Win32 window on that same thread holds the tray icon, the clipboard listener (`AddClipboardFormatListener`), power/session notifications and Everything IPC replies.
+- The input thread, the pipe server and the file watcher send events into one channel. A GPUI task drains it with `&mut App`. All state is one GPUI global (`Keywright`).
+- Popups (palette, clipboard, mixer, search) are created on demand and **closed**, not hidden, when dismissed, so an idle Keywright holds no UI memory.
+- Navigation keys in popups are intercepted per window before the text field sees them.
+
+## D-020 · Everything integration (preview for module 8) — `Accepted`
+
+- **Decision.**
+  - Detect a running Everything and query it with the documented IPC (`WM_COPYDATA`, QUERY2, full path + folder flag). `es.exe` uses the same IPC, so it adds nothing when Everything is not running and is not used.
+  - **Never bundle or redistribute** Everything or `es.exe`.
+  - If it is missing, show install guidance and a link.
+
+## D-023 · Crash safety: no blocking Win32 calls on the UI thread — `Accepted` (2026-12-14)
+
+- **Problem.** Opening `snippets.toml` from settings froze the PC and then crashed the app. `ShellExecute` on the UI thread can pump messages and re-enter GPUI while it is mid-update; with the low-level hook on the same process, a stalled UI thread also stalls everyone's keyboard.
+- **Decision.**
+  - Shell calls (open file/folder/URL, launchers), clipboard writes, focus changes and the audio default-device switch run on a dedicated worker thread (`win/shell.rs`). Results come back as events.
+  - A panic hook and an unhandled-exception filter write `crash-report.txt` and call `TerminateProcess`, so a crash never leaves a hook installed in a half-dead process. A `running.marker` file tells the next start that the last exit was not clean.
+  - GPUI entities are never updated from inside their own update; such work goes through `cx.defer`.
+  - Text files (`.toml`, `.txt`, `.log`…) open in Notepad directly when Windows has no app for the extension. CI showed that Windows 11 does not fail in that case: it opens the modal "Select an app to open this .toml file" dialog, which takes focus over everything. `shell::has_handler` asks the registry first (`AssocQueryStringW`) and treats `OpenWith.exe` as "no app".
+- **Rejected.** Catching panics and continuing: state may be inconsistent and the hook would stay live.
+
+## D-024 · Keyboard profile lives in settings; `keys.toml` is advanced mode — `Accepted` (2026-12-14)
+
+- **Decision.** Hyper key, tap behaviour, timing, remaps and shortcuts are stored in `settings.toml` and edited in the app. `keyboard::compile` turns them into the engine keymap.
+  - Shortcuts that use Hyper go through the input engine. Shortcuts without Hyper use `RegisterHotKey`, so they work even if the hook is paused.
+  - Hyper combines with Shift only (Ctrl/Alt/Win with Hyper add little and collide with apps).
+  - **Advanced mode** exports the profile to `keys.toml`; from then on that file is the source and the app only shows it. A broken `keys.toml` keeps the running keymap and shows the error (D-009).
+  - Before saving, the recorder warns about duplicates and about combos Windows already uses (`keyboard::reserved`).
+- **Why.** Everything should be configurable in the app without editing files, with a power-user escape hatch.
+
+## D-025 · One icon resource for window, tray and exe — `Accepted` (2026-12-14)
+
+- **Decision.** `build.rs` draws the icon in code (`keywright-core::icon`) and embeds it as a Win32 `.ico` resource. Windows, the tray and Explorer read it by resource id. No image files, no third-party icon sets.
+- **Why.** The settings window showed the default icon. One source means the three places can't drift.
+
+## D-026 · Default audio output via an undocumented interface — `Accepted with risk` (2026-12-14)
+
+- **Decision.** "Make default" and `audio.next_output` use `IPolicyConfig`, a COM interface Windows itself uses but does not document. It is called on the shell worker (D-023); any failure is reported in a notice, never a crash.
+- **Risk.** Microsoft may change it in an update. Many volume tools rely on the same interface.
+- **Legal note.** ⚖️ We did not disassemble Windows. Our code only uses two GUIDs and one method slot that have been publicly known for over a decade; it is a minimal declaration written by us, not copied from another project. Calling an undocumented OS interface is unsupported but not, on our reading, a licence breach. To be reviewed by counsel before a commercial release.
+- **Fallback.** If it fails, the settings page links to Windows' Sound settings.
+
+## D-027 · Settings window layout — `Accepted` (2026-12-14)
+
+- **Decision.**
+  - 12 pages in a sidebar. Under 760 px the sidebar shows icons only (with tooltips); when the content is under 620 px, rows stack label-above-control so text wraps instead of being cut.
+  - Every option has a one-line explanation in the user's language.
+  - Content is capped at 920 px wide for reading comfort; minimum window 440×380; default size fits 1366×768 with the taskbar.
+  - Custom title bar with Mica. Destructive buttons ask for a second click instead of a modal dialog (keyboard-friendly, no focus trap).
+  - Editors (shortcuts, remaps, launchers, snippets, macros, app lists) live in the window; files are an optional power-user path.
+
+## D-028 · Coexistence with other tools — `Accepted` (2026-12-14)
+
+- **Decision.** The Home page lists running processes (Toolhelp snapshot, names only, never sent anywhere) and warns when a tool overlaps an enabled module: AltSnap ↔ Windows; Espanso ↔ Snippets; PowerToys Keyboard Manager, Kanata, KMonad ↔ Hyper key. AutoHotkey, Ditto, CopyQ and FancyZones get an informational note.
+- **Why.** Many users already run Espanso, AltSnap, PowerToys or EarTrumpet. Two hooks reacting to the same key or gesture cause double actions that look like Keywright bugs. Warning is better than silently disabling either tool.
+- **Rejected.** Auto-disabling our module, or closing the other tool: surprising and intrusive.
+
+## D-029 · Per-app shortcuts are Hyper-only — `Accepted` (2026-12-14)
+
+- **Decision.** A shortcut can carry an `app` (exe name). Hyper shortcuts with an app go to `[layers.hyper.apps."<exe>"]` in the compiled keymap; the engine looks there first while that app has focus (Shift still beats plain, the app beats everywhere). The settings page sets it per action from a menu of running apps, read only when the menu opens.
+- **Why not every shortcut.** Shortcuts without Hyper use `RegisterHotKey`, which is global: limiting one to an app would mean swallowing the keys everywhere else and re-sending them, which breaks other apps' own shortcuts. The compiler reports such entries instead of silently ignoring the app.
+- **Rejected.** Profiles that switch automatically with the focused app: heavier, and surprising when settings change under you.
+
+## D-030 · Esc targets are sent to the hook — `Accepted` (2026-12-14)
+
+- **Decision.** The UI tells the hook which windows Esc should close: the open transient popups and the shelf. The hook only acts on Esc when the window in front is *not* one of them (then GPUI gets the key itself): it sends `popup.close` while a popup is open, or `shelf.close` when the pointer is over the shelf. The Esc release is swallowed with it.
+- **Why.** Before, the hook guessed from "is another process in front"; a click inside the popup (or on the shelf) could leave Esc with nobody to handle it.
+
+## D-031 · Drag out of the clipboard with the shell's data object — `Accepted` (2026-12-14)
+
+- **Decision.** `SHCreateDataObject` + `SetData` (HGLOBAL) + `SHDoDragDrop` with the shell's default drop source; images also go out as a PNG file in a temp folder we clean. The drag runs from a spawned task, never inside a GPUI event handler, because the OLE drag loop pumps window messages (D-023).
+- **Why.** No custom `IDropSource` / `IDataObject` COM classes to maintain; the shell's objects already handle formats and cursors.
+
+## D-032 · Gestures on our own windows are asynchronous — `Accepted` (2026-12-14)
+
+- **Decision.** Window gestures no longer skip `keywright.exe`. When the target belongs to our process, `SetWindowPos` gets `SWP_ASYNCWINDOWPOS`.
+- **Why.** The hook thread and our UI thread are in the same process; a synchronous move would make the hook wait for a UI thread that may be busy, and Windows drops slow hooks.
+

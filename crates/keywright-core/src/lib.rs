@@ -1,0 +1,30 @@
+//! Platform-independent core of Keywright (DECISIONS.md D-009, D-011, D-012).
+//!
+//! Everything here is pure logic with unit tests: where files live, how the
+//! command line is read, the local JSON-RPC protocol, the hot-reload debounce,
+//! UI strings and the local log. The Windows shell in `apps/keywright` wires it
+//! to the tray, the named pipe and the file watcher.
+
+pub mod actions;
+pub mod calc;
+pub mod cli;
+pub mod clip;
+pub mod coexist;
+pub mod debounce;
+pub mod fuzzy;
+pub mod i18n;
+pub mod icon;
+pub mod ipc;
+pub mod keyboard;
+pub mod log;
+pub mod macros;
+pub mod paths;
+pub mod profiles;
+pub mod settings;
+pub mod snippets;
+pub mod text;
+pub mod vault;
+pub mod zones;
+
+/// Version shown in the tray menu and `keywright status`.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

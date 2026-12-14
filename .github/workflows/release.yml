@@ -1,0 +1,102 @@
+name: Release
+
+# A tag like v0.1.0 builds, packs and publishes a GitHub pre-release.
+# Running it by hand (workflow_dispatch) is a dry run that uploads the same
+# files as a workflow artifact instead.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      # This repository uses SHA-256 git objects, which actions/checkout cannot fetch.
+      - name: Checkout (SHA-256 repository)
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
+          git -c http.extraheader="$auth" fetch -q --depth=1 origin "${{ github.sha }}"
+          git checkout -q --detach FETCH_HEAD
+          git log -1 --oneline
+      - run: rustup show active-toolchain || rustup toolchain install
+      - name: Version
+        id: v
+        shell: pwsh
+        run: |
+          $crate = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          $ref = '${{ github.ref }}'
+          if ($ref.StartsWith('refs/tags/v')) {
+            $tag = $ref.Substring(11)
+            if ($tag -ne $crate) { throw "tag v$tag does not match Cargo.toml version $crate" }
+          }
+          "version=$crate" >> $env:GITHUB_OUTPUT
+          "Version $crate"
+      - name: Build (locked, release)
+        run: cargo build --release --locked -p keywright
+      - name: Third-party notices
+        shell: pwsh
+        run: |
+          cargo install cargo-about --locked --version 0.9.3 --features cli
+          if ($LASTEXITCODE -ne 0) { throw 'cargo-about did not install' }
+          cargo about generate --workspace -c about.toml -o THIRD_PARTY_NOTICES.md .github/release/notices.hbs
+          if ($LASTEXITCODE -ne 0) { throw 'cargo about generate failed' }
+          if ((Get-Item THIRD_PARTY_NOTICES.md).Length -lt 2000) { throw 'notices look empty' }
+      - name: Pack
+        shell: pwsh
+        run: |
+          $v = '${{ steps.v.outputs.version }}'
+          $dir = "Keywright-$v-portable-x64"
+          New-Item -ItemType Directory -Force "dist/$dir" | Out-Null
+          Copy-Item target/release/keywright.exe "dist/$dir/"
+          New-Item -ItemType File "dist/$dir/keywright.portable" | Out-Null
+          Copy-Item LICENSE, THIRD_PARTY_NOTICES.md, .github/release/README.txt "dist/$dir/"
+          Compress-Archive -Path "dist/$dir/*" -DestinationPath "dist/$dir.zip"
+          Copy-Item target/release/keywright.exe "dist/keywright-$v-x64.exe"
+          Copy-Item THIRD_PARTY_NOTICES.md dist/
+          Push-Location dist
+          Get-ChildItem -File | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.Name -Algorithm SHA256).Hash.ToLower(), $_.Name } | Set-Content SHA256SUMS.txt
+          Get-Content SHA256SUMS.txt
+          Pop-Location
+          Remove-Item -Recurse "dist/$dir"
+      - name: Smoke-test the packed exe
+        shell: pwsh
+        run: |
+          $v = '${{ steps.v.outputs.version }}'
+          $exe = (Resolve-Path "dist/keywright-$v-x64.exe").Path
+          $out = & $exe --version 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0 -or $out -notmatch [regex]::Escape($v)) { throw "--version printed '$out'" }
+          "ok: $out"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: keywright-release-${{ steps.v.outputs.version }}
+          path: dist/
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = '${{ steps.v.outputs.version }}'
+          $notes = @"
+          Keywright $v for Windows 11 (x64). No administrator rights needed.
+
+          - **Portable:** ``Keywright-$v-portable-x64.zip`` — unzip anywhere and run ``keywright.exe``; data stays in that folder.
+          - **Single exe:** ``keywright-$v-x64.exe`` — data goes to your user profile.
+
+          Not code-signed yet: SmartScreen may warn on first run. Verify downloads with ``SHA256SUMS.txt``.
+          What works and what still needs real-hardware testing: see FEATURES.md.
+          "@
+          gh release create "v$v" dist/* --repo "${{ github.repository }}" --title "Keywright $v" --notes $notes --prerelease

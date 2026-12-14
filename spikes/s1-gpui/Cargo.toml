@@ -1,0 +1,27 @@
+# Spike S1 (DECISIONS.md D-007/D-008): measures GPUI's idle memory, idle CPU and
+# time-to-first-frame on Windows. Not part of the product build.
+[package]
+name = "s1-gpui"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[workspace]
+
+[dependencies]
+# Pinned exactly: gpui-kit pins the matching gpui-pre release (=0.3.16).
+gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
+futures = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

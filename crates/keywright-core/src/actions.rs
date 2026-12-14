@@ -1,0 +1,649 @@
+//! The catalog of actions a shortcut, the palette, the tray or
+//! `keywright run` can start. One place for ids, names and explanations, in
+//! English and Portuguese.
+//!
+//! Dynamic actions carry an argument after a colon:
+//! `launch:<launcher id>`, `macro.play:<macro name>`,
+//! `snippet.insert:<trigger>`, `settings.page:<page>`, `profile.load:<name>`.
+
+use crate::i18n::Lang;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Group {
+    General,
+    Clipboard,
+    Windows,
+    Text,
+    Audio,
+    Macros,
+    Tools,
+}
+
+impl Group {
+    pub fn label(self, lang: Lang) -> &'static str {
+        let pt = lang == Lang::Pt;
+        match self {
+            Group::General => {
+                if pt {
+                    "Geral"
+                } else {
+                    "General"
+                }
+            }
+            Group::Clipboard => {
+                if pt {
+                    "Área de transferência"
+                } else {
+                    "Clipboard"
+                }
+            }
+            Group::Windows => {
+                if pt {
+                    "Janelas"
+                } else {
+                    "Windows"
+                }
+            }
+            Group::Text => {
+                if pt {
+                    "Texto"
+                } else {
+                    "Text"
+                }
+            }
+            Group::Audio => {
+                if pt {
+                    "Som"
+                } else {
+                    "Sound"
+                }
+            }
+            Group::Macros => "Macros",
+            Group::Tools => {
+                if pt {
+                    "Ferramentas"
+                } else {
+                    "Tools"
+                }
+            }
+        }
+    }
+}
+
+pub struct ActionInfo {
+    pub id: &'static str,
+    pub group: Group,
+    pub en: &'static str,
+    pub pt: &'static str,
+    pub help_en: &'static str,
+    pub help_pt: &'static str,
+}
+
+impl ActionInfo {
+    pub fn label(&self, lang: Lang) -> &'static str {
+        if lang == Lang::Pt { self.pt } else { self.en }
+    }
+    pub fn help(&self, lang: Lang) -> &'static str {
+        if lang == Lang::Pt {
+            self.help_pt
+        } else {
+            self.help_en
+        }
+    }
+}
+
+macro_rules! a {
+    ($id:expr, $g:ident, $en:expr, $pt:expr, $hen:expr, $hpt:expr) => {
+        ActionInfo {
+            id: $id,
+            group: Group::$g,
+            en: $en,
+            pt: $pt,
+            help_en: $hen,
+            help_pt: $hpt,
+        }
+    };
+}
+
+pub const ACTIONS: &[ActionInfo] = &[
+    // General
+    a!(
+        "palette.open",
+        General,
+        "Command palette",
+        "Paleta de comandos",
+        "Search and run anything: actions, apps, snippets, macros, settings, a calculator.",
+        "Busque e execute qualquer coisa: ações, apps, snippets, macros, configurações, calculadora."
+    ),
+    a!(
+        "settings.open",
+        General,
+        "Settings",
+        "Configurações",
+        "Open this window.",
+        "Abre esta janela."
+    ),
+    a!(
+        "help.cheatsheet",
+        General,
+        "Shortcut sheet",
+        "Folha de atalhos",
+        "Show every Hyper shortcut on screen (also shown when you hold Hyper alone).",
+        "Mostra todos os atalhos Hyper na tela (também aparece ao segurar o Hyper sozinho)."
+    ),
+    a!(
+        "core.toggle_pause",
+        General,
+        "Pause or resume Keywright",
+        "Pausar ou retomar o Keywright",
+        "Turns every shortcut, remap, gesture and expansion off until you resume.",
+        "Desliga atalhos, remapeamentos, gestos e expansões até você retomar."
+    ),
+    a!(
+        "core.reload",
+        General,
+        "Reload configuration",
+        "Recarregar configuração",
+        "Read the configuration files again.",
+        "Lê os arquivos de configuração de novo."
+    ),
+    a!(
+        "core.quit",
+        General,
+        "Quit Keywright",
+        "Sair do Keywright",
+        "Close Keywright completely.",
+        "Fecha o Keywright por completo."
+    ),
+    // Clipboard
+    a!(
+        "clipboard.open",
+        Clipboard,
+        "Clipboard history",
+        "Histórico da área de transferência",
+        "Everything you copied: search, pin, paste again. Images and files too.",
+        "Tudo o que você copiou: busque, fixe, cole de novo. Imagens e arquivos também."
+    ),
+    a!(
+        "clipboard.paste_plain",
+        Clipboard,
+        "Paste as plain text",
+        "Colar como texto simples",
+        "Paste the last copied text without its formatting (fonts, colours, links).",
+        "Cola o último texto copiado sem formatação (fontes, cores, links)."
+    ),
+    a!(
+        "clipboard.toggle_capture",
+        Clipboard,
+        "Pause clipboard history",
+        "Pausar histórico",
+        "Stop or restart keeping what you copy (for a moment of private work).",
+        "Para ou volta a guardar o que você copia (para um momento de trabalho privado)."
+    ),
+    a!(
+        "clipboard.clear",
+        Clipboard,
+        "Clear clipboard history",
+        "Limpar histórico",
+        "Delete every item that is not pinned.",
+        "Apaga todos os itens não fixados."
+    ),
+    // Windows
+    a!(
+        "window.toggle_topmost",
+        Windows,
+        "Always on top",
+        "Sempre visível",
+        "Keep the active window above all others (press again to undo).",
+        "Mantém a janela ativa acima das outras (aperte de novo para desfazer)."
+    ),
+    a!(
+        "window.maximize_in_zone",
+        Windows,
+        "Maximize or restore",
+        "Maximizar ou restaurar",
+        "Maximize the active window, or restore it.",
+        "Maximiza a janela ativa, ou restaura."
+    ),
+    a!(
+        "window.almost_maximize",
+        Windows,
+        "Almost maximize",
+        "Quase maximizar",
+        "Fill the screen but keep a small margin around the window.",
+        "Ocupa a tela, mas com uma pequena margem em volta."
+    ),
+    a!(
+        "window.center",
+        Windows,
+        "Center window",
+        "Centralizar janela",
+        "Move the active window to the middle of its screen.",
+        "Move a janela ativa para o meio da tela."
+    ),
+    a!(
+        "window.minimize",
+        Windows,
+        "Minimize window",
+        "Minimizar janela",
+        "Minimize the active window.",
+        "Minimiza a janela ativa."
+    ),
+    a!(
+        "window.zone_left",
+        Windows,
+        "Zone to the left",
+        "Zona à esquerda",
+        "Move the active window into the zone on its left (repeat to keep going).",
+        "Move a janela ativa para a zona à esquerda (repita para continuar)."
+    ),
+    a!(
+        "window.zone_right",
+        Windows,
+        "Zone to the right",
+        "Zona à direita",
+        "Move the active window into the zone on its right.",
+        "Move a janela ativa para a zona à direita."
+    ),
+    a!(
+        "window.zone_up",
+        Windows,
+        "Zone above",
+        "Zona acima",
+        "Move the active window into the zone above.",
+        "Move a janela ativa para a zona acima."
+    ),
+    a!(
+        "window.zone_down",
+        Windows,
+        "Zone below",
+        "Zona abaixo",
+        "Move the active window into the zone below.",
+        "Move a janela ativa para a zona abaixo."
+    ),
+    a!(
+        "window.monitor_next",
+        Windows,
+        "Next monitor",
+        "Próximo monitor",
+        "Send the active window to the next screen, keeping its place.",
+        "Manda a janela ativa para a próxima tela, na mesma posição."
+    ),
+    a!(
+        "window.monitor_prev",
+        Windows,
+        "Previous monitor",
+        "Monitor anterior",
+        "Send the active window to the previous screen.",
+        "Manda a janela ativa para a tela anterior."
+    ),
+    // Text
+    a!(
+        "text.upper",
+        Text,
+        "UPPERCASE selection",
+        "Seleção em MAIÚSCULAS",
+        "Turn the selected text into capitals, in any app.",
+        "Transforma o texto selecionado em maiúsculas, em qualquer app."
+    ),
+    a!(
+        "text.lower",
+        Text,
+        "lowercase selection",
+        "Seleção em minúsculas",
+        "Turn the selected text into small letters.",
+        "Transforma o texto selecionado em minúsculas."
+    ),
+    a!(
+        "text.title",
+        Text,
+        "Title Case selection",
+        "Seleção Em Título",
+        "Capitalize Each Word (small words stay small).",
+        "Inicial Maiúscula Em Cada Palavra (palavras curtas ficam minúsculas)."
+    ),
+    a!(
+        "text.sentence",
+        Text,
+        "Sentence case selection",
+        "Seleção em frase",
+        "First letter of each sentence in capitals.",
+        "Primeira letra de cada frase em maiúscula."
+    ),
+    a!(
+        "text.one_line",
+        Text,
+        "Join lines",
+        "Juntar linhas",
+        "Put the selected lines on one line.",
+        "Coloca as linhas selecionadas numa só."
+    ),
+    a!(
+        "text.trim",
+        Text,
+        "Trim spaces",
+        "Tirar espaços",
+        "Remove extra spaces at the start and end of each line.",
+        "Remove espaços sobrando no início e no fim de cada linha."
+    ),
+    a!(
+        "text.sort_lines",
+        Text,
+        "Sort lines",
+        "Ordenar linhas",
+        "Sort the selected lines A to Z.",
+        "Ordena as linhas selecionadas de A a Z."
+    ),
+    a!(
+        "text.dedupe_lines",
+        Text,
+        "Remove duplicate lines",
+        "Remover linhas repetidas",
+        "Keep the first copy of each line.",
+        "Mantém a primeira cópia de cada linha."
+    ),
+    a!(
+        "text.snake",
+        Text,
+        "snake_case selection",
+        "Seleção em snake_case",
+        "For code: words_joined_like_this.",
+        "Para código: palavras_assim."
+    ),
+    a!(
+        "text.kebab",
+        Text,
+        "kebab-case selection",
+        "Seleção em kebab-case",
+        "For code and links: words-joined-like-this.",
+        "Para código e links: palavras-assim."
+    ),
+    a!(
+        "text.camel",
+        Text,
+        "camelCase selection",
+        "Seleção em camelCase",
+        "For code: wordsJoinedLikeThis.",
+        "Para código: palavrasAssim."
+    ),
+    a!(
+        "expansion.toggle",
+        Text,
+        "Text expansion on/off",
+        "Expansão de texto liga/desliga",
+        "Turn snippets on or off.",
+        "Liga ou desliga os snippets."
+    ),
+    // Audio
+    a!(
+        "audio.mixer",
+        Audio,
+        "Volume mixer",
+        "Mixer de volume",
+        "Volume of each app, and the output device.",
+        "Volume de cada app e o dispositivo de saída."
+    ),
+    a!(
+        "audio.volume_up",
+        Audio,
+        "Volume up",
+        "Aumentar volume",
+        "Raise the system volume.",
+        "Aumenta o volume do sistema."
+    ),
+    a!(
+        "audio.volume_down",
+        Audio,
+        "Volume down",
+        "Diminuir volume",
+        "Lower the system volume.",
+        "Diminui o volume do sistema."
+    ),
+    a!(
+        "audio.mute",
+        Audio,
+        "Mute sound",
+        "Silenciar som",
+        "Mute or unmute the speakers.",
+        "Silencia ou reativa o som."
+    ),
+    a!(
+        "audio.mic_mute",
+        Audio,
+        "Mute microphone",
+        "Silenciar microfone",
+        "Mute or unmute the default microphone (for calls).",
+        "Silencia ou reativa o microfone padrão (para chamadas)."
+    ),
+    a!(
+        "audio.next_output",
+        Audio,
+        "Next output device",
+        "Próxima saída de som",
+        "Switch the default output (speakers, headphones, HDMI...).",
+        "Troca a saída padrão (alto-falantes, fones, HDMI...)."
+    ),
+    a!(
+        "audio.app_up",
+        Audio,
+        "Volume up for the app in front",
+        "Aumentar volume do app em primeiro plano",
+        "Raise only the volume of the app you are using (its own mixer slider).",
+        "Aumenta só o volume do app que você está usando (o controle dele no mixer)."
+    ),
+    a!(
+        "audio.app_down",
+        Audio,
+        "Volume down for the app in front",
+        "Diminuir volume do app em primeiro plano",
+        "Lower only the volume of the app you are using.",
+        "Diminui só o volume do app que você está usando."
+    ),
+    a!(
+        "audio.app_mute",
+        Audio,
+        "Mute the app in front",
+        "Silenciar o app em primeiro plano",
+        "Mute or unmute only the app you are using.",
+        "Silencia ou reativa só o app que você está usando."
+    ),
+    a!(
+        "audio.solo",
+        Audio,
+        "Only hear the app in front",
+        "Ouvir só o app em primeiro plano",
+        "Mutes every other app; run it again to bring their sound back.",
+        "Silencia todos os outros apps; rode de novo para trazer o som deles de volta."
+    ),
+    a!(
+        "audio.next_input",
+        Audio,
+        "Next microphone",
+        "Próximo microfone",
+        "Switch the default microphone (headset, webcam, built-in...).",
+        "Troca o microfone padrão (headset, webcam, embutido...)."
+    ),
+    a!(
+        "media.play_pause",
+        Audio,
+        "Play / pause",
+        "Tocar / pausar",
+        "The media Play/Pause key: works with Spotify, browsers, players.",
+        "A tecla de mídia Tocar/Pausar: funciona com Spotify, navegadores, players."
+    ),
+    a!(
+        "media.next",
+        Audio,
+        "Next track",
+        "Próxima faixa",
+        "The media Next key.",
+        "A tecla de mídia Próxima."
+    ),
+    a!(
+        "media.previous",
+        Audio,
+        "Previous track",
+        "Faixa anterior",
+        "The media Previous key.",
+        "A tecla de mídia Anterior."
+    ),
+    // Macros
+    a!(
+        "macro.record_toggle",
+        Macros,
+        "Record a macro",
+        "Gravar macro",
+        "Start or stop recording keys and clicks. A red pill shows while recording.",
+        "Inicia ou para a gravação de teclas e cliques. Uma pílula vermelha aparece enquanto grava."
+    ),
+    a!(
+        "macro.play_last",
+        Macros,
+        "Play the last macro",
+        "Tocar a última macro",
+        "Play the most recent macro. Esc three times stops it.",
+        "Toca a macro mais recente. Esc três vezes para."
+    ),
+    a!(
+        "macro.stop",
+        Macros,
+        "Stop the macro",
+        "Parar a macro",
+        "Stop a macro that is playing.",
+        "Para uma macro que está tocando."
+    ),
+    // Tools
+    a!(
+        "everything.search",
+        Tools,
+        "Search files (Everything)",
+        "Buscar arquivos (Everything)",
+        "Instant file search through Everything, if it is installed.",
+        "Busca instantânea de arquivos pelo Everything, se estiver instalado."
+    ),
+    a!(
+        "shelf.toggle",
+        Tools,
+        "Shelf",
+        "Prateleira",
+        "A floating tray to park files while you work.",
+        "Uma bandeja flutuante para guardar arquivos enquanto você trabalha."
+    ),
+    a!(
+        "awake.toggle",
+        Tools,
+        "Keep awake",
+        "Manter acordado",
+        "Stop the PC from sleeping or turning off the screen until you turn it off.",
+        "Impede o PC de dormir ou apagar a tela até você desligar."
+    ),
+    a!(
+        "config.open",
+        Tools,
+        "Open configuration folder",
+        "Abrir pasta de configuração",
+        "Where settings.toml and snippets.toml live.",
+        "Onde ficam settings.toml e snippets.toml."
+    ),
+    a!(
+        "log.open",
+        Tools,
+        "Open the log",
+        "Abrir o log",
+        "What Keywright did (never what you typed).",
+        "O que o Keywright fez (nunca o que você digitou)."
+    ),
+];
+
+pub fn find(id: &str) -> Option<&'static ActionInfo> {
+    ACTIONS.iter().find(|a| a.id == id)
+}
+
+/// Splits `launch:notes` into ("launch", "notes").
+pub fn split(id: &str) -> (&str, Option<&str>) {
+    match id.split_once(':') {
+        Some((a, b)) => (a, Some(b)),
+        None => (id, None),
+    }
+}
+
+/// A readable name for any action id, including dynamic ones.
+/// `launcher_name` resolves launcher ids.
+pub fn label(id: &str, lang: Lang, launcher_name: impl Fn(&str) -> Option<String>) -> String {
+    let pt = lang == Lang::Pt;
+    if let Some(a) = find(id) {
+        return a.label(lang).to_string();
+    }
+    match split(id) {
+        ("launch", Some(l)) => {
+            let n = launcher_name(l).unwrap_or_else(|| l.to_string());
+            if pt {
+                format!("Abrir {n}")
+            } else {
+                format!("Open {n}")
+            }
+        }
+        ("macro.play", Some(m)) => {
+            if pt {
+                format!("Tocar macro \u{201c}{m}\u{201d}")
+            } else {
+                format!("Play macro \u{201c}{m}\u{201d}")
+            }
+        }
+        ("snippet.insert", Some(t)) => {
+            if pt {
+                format!("Inserir snippet {t}")
+            } else {
+                format!("Insert snippet {t}")
+            }
+        }
+        ("profile.load", Some(p)) => {
+            if pt {
+                format!("Mudar para o perfil {p}")
+            } else {
+                format!("Switch to profile {p}")
+            }
+        }
+        ("settings.page", Some(p)) => {
+            if pt {
+                format!("Configurações: {p}")
+            } else {
+                format!("Settings: {p}")
+            }
+        }
+        _ => id.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_unique_and_defaults_known() {
+        let mut ids: Vec<&str> = ACTIONS.iter().map(|a| a.id).collect();
+        ids.sort_unstable();
+        let n = ids.len();
+        ids.dedup();
+        assert_eq!(ids.len(), n, "duplicate action id");
+        for s in crate::settings::default_shortcuts() {
+            assert!(
+                find(&s.action).is_some(),
+                "default uses unknown {}",
+                s.action
+            );
+        }
+    }
+
+    #[test]
+    fn dynamic_labels() {
+        let name = |id: &str| (id == "app1").then(|| "Notepad".to_string());
+        assert_eq!(label("launch:app1", Lang::En, name), "Open Notepad");
+        assert_eq!(label("launch:zz", Lang::Pt, |_| None), "Abrir zz");
+        assert!(label("macro.play:Test", Lang::En, |_| None).contains("Test"));
+        assert_eq!(
+            label("clipboard.open", Lang::Pt, |_| None),
+            "Histórico da área de transferência"
+        );
+    }
+}

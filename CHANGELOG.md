@@ -1,0 +1,68 @@
+# Changelog
+
+All notable changes to Keywright. Versions follow [Semantic Versioning](https://semver.org/).
+
+## 0.1.0 — 2026-12-14 (preview)
+
+First release for testing on real machines. Everything runs locally: no
+telemetry, no network calls, no administrator rights.
+
+### Keyboard
+- Hyper key: CapsLock by default (tap = Esc, hold = Hyper, Shift+tap = Caps
+  Lock), or Tab, Right Ctrl, Right Alt, Right Shift, Menu, Scroll Lock,
+  F13–F20, or none.
+- Every action can be rebound in the app with a recorder; duplicates and keys
+  Windows already uses are flagged before saving.
+- Double-tap shortcuts (Shift, Ctrl or Alt twice).
+- Hyper shortcuts can be limited to one app.
+- Key remaps, global or per app; navigation layer (HJKL or IJKL as arrows).
+- Launchers: open apps, folders, files, URLs or commands with a shortcut;
+  start, switch to, or toggle the app.
+- Profiles: save the current settings under a name and switch from the
+  palette, settings or a shortcut.
+- Advanced mode: edit the compiled `keys.toml` by hand (hot reload).
+
+### Windows
+- Modifier + drag moves, right-drag resizes; magnet to screen and window
+  edges; edge snap with preview; Shift-drop into zones (halves, thirds,
+  quarters, grids…); keyboard zones and monitor moves; always on top with a
+  coloured border; middle-click and wheel gestures; works on Keywright's own
+  windows too. No DLL injection.
+
+### Clipboard
+- Encrypted history of text, images (screenshots included), files and rich
+  text; fuzzy search, pins, filters, quick paste, plain paste, transforms.
+- Drag an item out of the history into another app (text, files, images).
+- Skips password managers and content they mark private; sensitive-data
+  filter (card numbers, IBANs, private keys, tokens).
+
+### Snippets, macros, audio, search, shelf
+- Text expansion with variables and an Espanso importer.
+- Macro recorder with a visible recording indicator, editor and encrypted
+  storage. Keys are only recorded after you start a recording.
+- Per-app volume mixer with output and microphone pickers; volume and mute
+  for the app in front; solo (mute every other app); mic mute; output and
+  microphone switching; media keys as bindable actions.
+- Everything search over its IPC (Everything is not bundled).
+- Floating shelf for files.
+
+### App
+- Settings window with 12 pages, an explanation on every option, light and
+  dark themes, layouts that fit 1366×768 and narrower windows.
+- Command palette, tray menu, CLI and named pipe (`keywright run <action>`).
+- Crash safety: a crash writes a report and never leaves a keyboard hook
+  behind.
+
+### Fixed during the preview
+- Opening `snippets.toml` on a PC with no app for `.toml` showed Windows'
+  "Select an app" dialog and appeared to freeze; it now opens in Notepad.
+- Esc closes the clipboard popup (also after clicking inside it) and the
+  shelf when the pointer is over it; screenshots reach the history; the
+  window uses the Keywright icon.
+- Number fields in settings accept typed values.
+
+### Known limits
+- Not code-signed yet: SmartScreen may warn on first run.
+- Win+V stays with Windows; Keywright's history is Hyper+V (D-021).
+- Features that start from a physical key press are verified by unit tests
+  and need a real keyboard to confirm (see FEATURES.md).

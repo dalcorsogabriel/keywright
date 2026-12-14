@@ -1,0 +1,239 @@
+//! Opening files, folders, links and programs, on a worker thread.
+//!
+//! ShellExecute can show dialogs ("How do you want to open this file?") and
+//! run nested message loops. On the UI thread that re-entered GPUI while it
+//! was busy and crashed the app (and, with the input hooks still installed
+//! while Windows wrote the crash report, froze the keyboard and mouse). So
+//! every shell call runs here, on its own COM apartment, and never on the UI
+//! thread. The same worker runs other calls that may wait on other apps
+//! (bringing a window forward, pasting).
+
+use std::path::Path;
+use std::sync::OnceLock;
+use std::sync::mpsc::{Sender, channel};
+
+use futures::channel::mpsc::UnboundedSender;
+use windows::Win32::Foundation::{ERROR_NO_ASSOCIATION, GetLastError};
+use windows::Win32::System::Com::{
+    COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx,
+};
+use windows::Win32::UI::Shell::{
+    ASSOCF_INIT_IGNOREUNKNOWN, ASSOCSTR_EXECUTABLE, AssocQueryStringW, SEE_MASK_FLAG_NO_UI,
+    SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW,
+};
+use windows::Win32::UI::WindowsAndMessaging::{SW_SHOWMINNOACTIVE, SW_SHOWNORMAL};
+use windows::core::{PCWSTR, PWSTR, w};
+
+use super::app::Event;
+use super::wide;
+
+type Job = Box<dyn FnOnce() + Send>;
+
+static JOBS: OnceLock<std::sync::Mutex<Sender<Job>>> = OnceLock::new();
+static EVENTS: OnceLock<UnboundedSender<Event>> = OnceLock::new();
+
+/// Starts the worker. `events` receives failures to report to the user.
+pub fn init(events: UnboundedSender<Event>) {
+    let _ = EVENTS.set(events);
+    let (tx, rx) = channel::<Job>();
+    let started = std::thread::Builder::new()
+        .name("keywright-shell".into())
+        .spawn(move || {
+            // SAFETY: COM for this thread only; never uninitialized (the
+            // thread lives as long as the process).
+            unsafe {
+                let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+            }
+            for job in rx {
+                // A failing job must not take the worker down with it.
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+            }
+        });
+    if started.is_ok() {
+        let _ = JOBS.set(std::sync::Mutex::new(tx));
+    }
+}
+
+/// Runs `f` on the worker thread.
+pub fn run(f: impl FnOnce() + Send + 'static) {
+    let mut job: Job = Box::new(f);
+    if let Some(tx) = JOBS.get()
+        && let Ok(tx) = tx.lock()
+    {
+        match tx.send(job) {
+            Ok(()) => return,
+            Err(e) => job = e.0,
+        }
+    }
+    // No worker (should not happen): a throwaway thread is still safer than
+    // the UI thread.
+    let _ = std::thread::Builder::new()
+        .name("keywright-shell-once".into())
+        .spawn(job);
+}
+
+fn report(msg: String) {
+    if let Some(tx) = EVENTS.get() {
+        let _ = tx.unbounded_send(Event::ShellFailed(msg));
+    }
+}
+
+/// ShellExecuteEx without any UI of its own. Err carries the Win32 error.
+fn exec(
+    verb: &str,
+    file: &str,
+    params: Option<&str>,
+    dir: Option<&str>,
+    show: i32,
+) -> Result<(), u32> {
+    let verb_w = wide(verb);
+    let file_w = wide(file);
+    let params_w = params.filter(|p| !p.is_empty()).map(wide);
+    let dir_w = dir.filter(|d| !d.is_empty()).map(wide);
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC,
+        lpVerb: PCWSTR(verb_w.as_ptr()),
+        lpFile: PCWSTR(file_w.as_ptr()),
+        lpParameters: params_w
+            .as_ref()
+            .map_or(PCWSTR::null(), |p| PCWSTR(p.as_ptr())),
+        lpDirectory: dir_w
+            .as_ref()
+            .map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),
+        nShow: show,
+        ..Default::default()
+    };
+    // SAFETY: every string outlives the call; the struct is sized.
+    unsafe {
+        if ShellExecuteExW(&mut info).is_ok() {
+            Ok(())
+        } else {
+            Err(GetLastError().0)
+        }
+    }
+}
+
+/// Whether files with this path's extension have a program to open them.
+/// Windows 11 shows its "Select an app" dialog instead of failing when they
+/// don't, so this has to be asked first.
+fn has_handler(path: &str) -> bool {
+    let Some(dot) = path.rfind('.') else {
+        return false;
+    };
+    let ext = wide(&path[dot..]);
+    let mut buf = [0u16; 1024];
+    let mut len = buf.len() as u32;
+    // SAFETY: the extension is NUL-terminated and the buffer size is passed.
+    let ok = unsafe {
+        AssocQueryStringW(
+            ASSOCF_INIT_IGNOREUNKNOWN,
+            ASSOCSTR_EXECUTABLE,
+            PCWSTR(ext.as_ptr()),
+            w!("open"),
+            Some(PWSTR(buf.as_mut_ptr())),
+            &mut len,
+        )
+    }
+    .is_ok();
+    let exe = String::from_utf16_lossy(&buf[..(len as usize).saturating_sub(1).min(buf.len())])
+        .to_lowercase();
+    ok && !exe.is_empty() && !exe.ends_with("openwith.exe")
+}
+
+fn is_text(path: &str) -> bool {
+    let p = path.to_lowercase();
+    [
+        ".toml", ".txt", ".log", ".yml", ".yaml", ".json", ".md", ".ini", ".csv",
+    ]
+    .iter()
+    .any(|e| p.ends_with(e))
+}
+
+/// Opens a file or folder with its default program. Text files without an
+/// associated program open in Notepad instead of the "Open with" dialog.
+pub fn open(path: &Path) {
+    open_str(&path.display().to_string());
+}
+
+pub fn open_str(target: &str) {
+    let target = target.to_string();
+    run(move || {
+        if is_text(&target) && !has_handler(&target) {
+            let quoted = format!("\"{target}\"");
+            if exec("open", "notepad.exe", Some(&quoted), None, SW_SHOWNORMAL.0).is_err() {
+                report(format!("could not open {target}"));
+            }
+            return;
+        }
+        match exec("open", &target, None, None, SW_SHOWNORMAL.0) {
+            Ok(()) => {}
+            Err(e) if e == ERROR_NO_ASSOCIATION.0 && is_text(&target) => {
+                let quoted = format!("\"{target}\"");
+                if exec("open", "notepad.exe", Some(&quoted), None, SW_SHOWNORMAL.0).is_err() {
+                    report(format!("could not open {target}"));
+                }
+            }
+            Err(e) => report(format!("could not open {target} (error {e})")),
+        }
+    });
+}
+
+/// Opens Explorer with the item selected.
+pub fn reveal(path: &str) {
+    let params = format!("/select,\"{path}\"");
+    run(move || {
+        let _ = exec("open", "explorer.exe", Some(&params), None, SW_SHOWNORMAL.0);
+    });
+}
+
+/// Starts a program, document, folder, link or Store app
+/// (`shell:AppsFolder\<AppUserModelID>`).
+pub fn launch(name: &str, target: &str, args: &str, start_in: &str, minimized: bool) {
+    let (name, target, args, dir) = (
+        name.to_string(),
+        expand_env(target),
+        args.to_string(),
+        expand_env(start_in),
+    );
+    run(move || {
+        let show = if minimized {
+            SW_SHOWMINNOACTIVE.0
+        } else {
+            SW_SHOWNORMAL.0
+        };
+        if let Err(e) = exec("open", &target, Some(&args), Some(&dir), show) {
+            report(format!("{name}: could not start {target} (error {e})"));
+        }
+    });
+}
+
+/// `%USERPROFILE%\x` → the real path (only variables that exist).
+pub fn expand_env(s: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(start) = rest.find('%') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        match after.find('%') {
+            Some(end) => {
+                let name = &after[..end];
+                match std::env::var(name) {
+                    Ok(v) if !name.is_empty() => out.push_str(&v),
+                    _ => {
+                        out.push('%');
+                        out.push_str(name);
+                        out.push('%');
+                    }
+                }
+                rest = &after[end + 1..];
+            }
+            None => {
+                out.push('%');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
