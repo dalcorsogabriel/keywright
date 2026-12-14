@@ -1,12 +1,21 @@
 name: Release
 
-# A tag like v0.1.0 builds, packs and publishes a GitHub pre-release.
+# A tag like v0.1.0 builds, packs and publishes a GitHub pre-release. The tag
+# can be pushed with git or created from the GitHub "Draft a new release"
+# page; either way the files are attached to that release.
 # Running it by hand (workflow_dispatch) is a dry run that uploads the same
 # files as a workflow artifact instead.
 on:
   push:
     tags: ['v*']
+  release:
+    types: [published]
   workflow_dispatch:
+
+# A release created on the web fires both events; keep only the last run.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: write
@@ -99,4 +108,13 @@ jobs:
           Not code-signed yet: SmartScreen may warn on first run. Verify downloads with ``SHA256SUMS.txt``.
           What works and what still needs real-hardware testing: see FEATURES.md.
           "@
-          gh release create "v$v" dist/* --repo "${{ github.repository }}" --title "Keywright $v" --notes $notes --prerelease
+          $repo = '${{ github.repository }}'
+          gh release view "v$v" --repo $repo *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload "v$v" dist/* --repo $repo --clobber
+            if ($LASTEXITCODE -ne 0) { throw 'upload failed' }
+            gh release edit "v$v" --repo $repo --title "Keywright $v" --notes $notes --prerelease
+          } else {
+            gh release create "v$v" dist/* --repo $repo --title "Keywright $v" --notes $notes --prerelease
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'publishing the release failed' }
