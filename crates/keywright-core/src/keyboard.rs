@@ -689,6 +689,18 @@ mod tests {
     }
 
     #[test]
+    fn default_shortcuts_leave_every_arrow_layer_alone() {
+        for nav in ["hjkl", "ijkl", "off"] {
+            let kb = KeyboardCfg {
+                navigation: nav.to_string(),
+                ..KeyboardCfg::default()
+            };
+            let c = compile(&kb, &default_shortcuts());
+            assert!(c.problems.is_empty(), "{nav}: {:?}", c.problems);
+        }
+    }
+
+    #[test]
     fn every_offered_hyper_key_compiles_cleanly() {
         for h in crate::settings::HYPER_KEYS.iter().filter(|h| **h != "none") {
             let kb = KeyboardCfg {

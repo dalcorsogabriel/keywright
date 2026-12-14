@@ -57,9 +57,21 @@ struct Opening(std::collections::HashMap<Popup, bool>);
 
 impl Global for Opening {}
 
-/// The window is still open.
-fn alive(h: AnyWindowHandle, cx: &mut App) -> bool {
-    h.update(cx, |_, _, _| ()).is_ok()
+/// The window is still open. Not `h.update(..).is_ok()`: that also fails
+/// while the window is busy handling an event (a click inside it), and a
+/// window that clicks a button to open or toggle itself then looked closed
+/// (a second settings window opened; a toggle opened a twin).
+fn alive(h: AnyWindowHandle, cx: &App) -> bool {
+    cx.windows().iter().any(|w| w.window_id() == h.window_id())
+}
+
+/// Runs `f` on a window once no event handler holds it. GPUI refuses to
+/// update a window from inside its own event handlers; deferring makes
+/// these calls work from anywhere.
+fn later(h: AnyWindowHandle, cx: &mut App, f: impl FnOnce(&mut Window) + 'static) {
+    cx.defer(move |cx| {
+        let _ = h.update(cx, |_, window, _| f(window));
+    });
 }
 
 /// Brings an open window forward. Returns false when it is not open.
@@ -67,8 +79,11 @@ pub fn focus(p: Popup, cx: &mut App) -> bool {
     let Some(h) = cx.global::<Keywright>().windows.get(&p).copied() else {
         return false;
     };
-    h.update(cx, |_, window, _| window.activate_window())
-        .is_ok()
+    if !alive(h, cx) {
+        return false;
+    }
+    later(h, cx, |window| window.activate_window());
+    true
 }
 
 pub fn is_open(p: Popup, cx: &mut App) -> bool {
@@ -89,7 +104,10 @@ pub fn close(p: Popup, cx: &mut App) {
         *cancelled = true;
     }
     if let Some(h) = cx.global_mut::<Keywright>().windows.remove(&p) {
-        let _ = h.update(cx, |_, window, _| window.remove_window());
+        // Deferred: a direct removal from a click inside this window (Paste,
+        // Plain text) was refused, and the window stayed on screen with
+        // nothing tracking it, so neither Esc nor a click outside closed it.
+        later(h, cx, |window| window.remove_window());
     }
     if p.is_transient() || p == Popup::Shelf {
         sync_esc(cx);
@@ -115,6 +133,11 @@ pub fn close_transient(cx: &mut App) {
 /// Tells the input thread which of our windows Esc should close when they
 /// don't have the keyboard focus.
 pub fn sync_esc(cx: &mut App) {
+    // Deferred so windows busy with the current event can be asked too.
+    cx.defer(sync_esc_now);
+}
+
+fn sync_esc_now(cx: &mut App) {
     let raw = |p: Popup, cx: &mut App| -> Option<isize> {
         let h = cx.global::<Keywright>().windows.get(&p).copied()?;
         h.update(cx, |_, window, _| hwnd_of(window)).ok().flatten()
@@ -170,7 +193,7 @@ pub fn show<V: Render>(
 ) {
     if focus(p, cx) {
         if let Some(h) = cx.global::<Keywright>().windows.get(&p).copied() {
-            let _ = h.update(cx, |_, window, _| force_focus(window));
+            later(h, cx, |window| force_focus(window));
         }
         return;
     }

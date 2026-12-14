@@ -5,7 +5,7 @@ All notable changes to Keywright. Versions follow [Semantic Versioning](https://
 ## Unreleased
 
 ### Added
-- Network popup (Hyper+I): adapters with IP addresses, gateway, DNS and MAC,
+- Network popup (Hyper+W): adapters with IP addresses, gateway, DNS and MAC,
   and the TCP/UDP ports programs listen on, with the program behind each.
   Click a value to copy it. Everything is read locally.
 - Quick actions, in the palette, the tray menu and bindable to any shortcut:
@@ -17,6 +17,13 @@ All notable changes to Keywright. Versions follow [Semantic Versioning](https://
   them out together.
 
 ### Fixed
+- Clipboard history: Paste, Plain text and Transform left the popup stuck on
+  screen (Esc and clicking outside no longer closed it). Any button that
+  closes its own window had the same problem.
+- Settings home: the "Move and resize", "Snippets" and "App shortcuts" tiles
+  opened another settings window instead of switching the page.
+- The network shortcut is Hyper+W, so it never takes a letter of the
+  HJKL/IJKL arrow layers.
 - Mixer: device labels no longer wrap and the device name no longer
   disappears in narrow layouts.
 - Clipboard preview showed characters and words swapped.

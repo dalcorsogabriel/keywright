@@ -141,7 +141,7 @@ Hyper = hold CapsLock. Everything can be changed in **Settings → Shortcuts**.
 | Hyper+Enter | Maximize inside the current zone |
 | Hyper+T | Keep window on top |
 | Hyper+S | Shelf |
-| Hyper+I | Network: IP addresses and open ports |
+| Hyper+W | Network: IP addresses and open ports |
 | Hyper+, | Settings |
 | Hyper+/ | Shortcut sheet |
 | Hyper+Esc | Pause everything |

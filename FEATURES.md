@@ -121,7 +121,7 @@ To request a feature, add a line under "Requests".
 - 🔧 Search popup over Everything's IPC: open, show in folder, copy path. *Reply parser unit-tested; live search needs Everything installed.*
 - 🔧 Right-click a result: open, open with, show in folder, terminal here, copy path / name / file, add to the shelf, properties
 
-## 9 · Network (Hyper+I)
+## 9 · Network (Hyper+W)
 - ✅ Popup opens in CI. Read locally with IP Helper; nothing is sent anywhere
 - 🔧 Addresses: each adapter with status, IPv4/IPv6 and prefix, gateway, DNS, MAC; click a value to copy it; right-click to copy all details
 - 🔧 Open ports: TCP and UDP listeners with program and PID, filter, "this PC only" vs "all networks"; right-click to open `http://localhost:port`, copy, or show the program file. *Parsing helpers unit-tested*
