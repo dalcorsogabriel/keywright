@@ -43,7 +43,7 @@ use super::launch::{self, AppEntry};
 use super::pipe::{self, Call};
 use super::store::{self, Store};
 use super::tray::{Balloon, MenuItem, Tray};
-use super::{audio, autostart, clip, crash, everything, hidden, shell};
+use super::{audio, autostart, clip, crash, everything, hidden, net, shell, system};
 use crate::ui::{self, Popup, text::Text};
 
 const RELOAD_DEBOUNCE: Duration = Duration::from_millis(150);
@@ -729,6 +729,23 @@ pub fn refresh_menu(cx: &mut App) {
         st.action_label("awake.toggle"),
         st.awake,
     );
+    let mut quick = Vec::new();
+    for id in [
+        "network.open",
+        "system.copy_ip",
+        "system.flush_dns",
+        "system.clean_temp",
+        "system.empty_recycle_bin",
+        "system.restart_explorer",
+        "system.screen_off",
+        "system.lock",
+    ] {
+        add(&mut quick, id, with_keys(id, st.action_label(id)), false);
+    }
+    items.push(MenuItem::Submenu {
+        text: st.tr("Quick actions", "Ações rápidas").to_string(),
+        items: quick,
+    });
     items.push(MenuItem::Separator);
     add(
         &mut items,
@@ -1227,6 +1244,61 @@ pub fn run_action(name: &str, cx: &mut App) -> Result<String, ActionError> {
         "audio.mixer" => {
             ui::mixer::toggle(cx);
             Ok("mixer".into())
+        }
+        "network.open" => {
+            ui::network::toggle(cx);
+            Ok("network".into())
+        }
+        "system.copy_ip" => {
+            // The adapter with a gateway is the real connection; virtual
+            // ones (Hyper-V, WSL, VPN taps) usually have none.
+            let list = net::adapters();
+            let ip = list
+                .iter()
+                .filter(|a| a.up && !a.gateways.is_empty())
+                .chain(list.iter().filter(|a| a.up))
+                .find_map(|a| a.main_ip());
+            match ip {
+                Some(ip) => {
+                    ui::menus::copy_text(ip.to_string(), cx);
+                    Ok(ip.to_string())
+                }
+                None => fail("no connected network adapter"),
+            }
+        }
+        "system.flush_dns" => {
+            let pt = cx.global::<Keywright>().pt();
+            std::thread::spawn(move || {
+                shell::toast(match (net::flush_dns(), pt) {
+                    (Ok(()), true) => "Cache DNS limpo".to_string(),
+                    (Ok(()), false) => "DNS cache cleared".to_string(),
+                    (Err(e), _) => format!("ipconfig /flushdns: {e}"),
+                });
+            });
+            Ok("flushing the DNS cache".into())
+        }
+        "system.clean_temp" => {
+            system::clean_temp(cx.global::<Keywright>().pt());
+            Ok("cleaning the Temp folder".into())
+        }
+        "system.empty_recycle_bin" => {
+            system::empty_recycle_bin(cx.global::<Keywright>().pt());
+            Ok("emptying the Recycle Bin".into())
+        }
+        "system.restart_explorer" => {
+            system::restart_explorer(cx.global::<Keywright>().pt());
+            Ok("restarting Explorer".into())
+        }
+        "system.screen_off" => {
+            system::screen_off();
+            Ok("screen off".into())
+        }
+        "system.lock" => {
+            if system::lock() {
+                Ok("locked".into())
+            } else {
+                fail("could not lock the PC")
+            }
         }
         "audio.volume_up" | "audio.volume_down" => {
             let step = f32::from(cx.global::<Keywright>().settings.audio.step.max(1)) / 100.0;

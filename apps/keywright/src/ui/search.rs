@@ -4,11 +4,13 @@ use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use keywright_core::clip::Content;
 
+use super::menus::{self, FileMenuFrom};
 use super::{Nav, Navigable, Popup};
 use crate::ui::assets::Lucide;
 use crate::win::app::{self, Keywright};
@@ -114,6 +116,7 @@ impl Render for SearchView {
         let theme = cx.theme().clone();
         let st = cx.global::<Keywright>();
         let t = st.t;
+        let pt = st.pt();
         let body: AnyElement = if !st.everything_running {
             v_flex()
                 .p_4()
@@ -153,6 +156,7 @@ impl Render for SearchView {
                         IconName::File.into()
                     };
                     let path = h.path.clone();
+                    let for_menu = h.path.clone();
                     h_flex()
                         .id(("s", row))
                         .gap_2()
@@ -178,6 +182,15 @@ impl Render for SearchView {
                         .on_click(move |_, _, cx| {
                             shell::open_str(&path);
                             cx.defer(|cx| super::close(Popup::Search, cx));
+                        })
+                        .context_menu(move |menu, _, _| {
+                            menus::files(
+                                menu,
+                                vec![for_menu.clone()],
+                                FileMenuFrom::Search,
+                                pt,
+                                |cx| cx.defer(|cx| super::close(Popup::Search, cx)),
+                            )
                         })
                         .into_any_element()
                 })

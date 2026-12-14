@@ -48,6 +48,7 @@ fn group_icon(g: Group) -> Icon {
         Group::Audio => Lucide::Volume2.into(),
         Group::Macros => Lucide::Circle.into(),
         Group::Tools => Lucide::Wrench.into(),
+        Group::System => Lucide::Server.into(),
     }
 }
 

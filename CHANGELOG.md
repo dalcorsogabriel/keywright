@@ -2,6 +2,27 @@
 
 All notable changes to Keywright. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+- Network popup (Hyper+I): adapters with IP addresses, gateway, DNS and MAC,
+  and the TCP/UDP ports programs listen on, with the program behind each.
+  Click a value to copy it. Everything is read locally.
+- Quick actions, in the palette, the tray menu and bindable to any shortcut:
+  copy my IP, clear the DNS cache, clean temporary files (older than a day),
+  empty the Recycle Bin, restart Explorer, turn the screen off, lock the PC.
+- Right-click menus in search results, the shelf, clipboard history, the
+  mixer and the network popup.
+- Shelf: select several items (click, Ctrl, Shift, or draw a box) and drag
+  them out together.
+
+### Fixed
+- Mixer: device labels no longer wrap and the device name no longer
+  disappears in narrow layouts.
+- Clipboard preview showed characters and words swapped.
+- A broken `keys.toml` was not reported when it changed together with
+  `settings.toml`.
+
 ## 0.1.0 — 2026-12-14 (preview)
 
 First release for testing on real machines. Everything runs locally: no

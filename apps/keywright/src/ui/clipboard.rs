@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -17,6 +17,7 @@ use keywright_core::text::TRANSFORMS;
 use super::{Anchor, Nav, Navigable, Popup};
 use crate::ui::assets::Lucide;
 use crate::win::app::{self, Keywright};
+use crate::win::shell;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Filter {
@@ -365,6 +366,18 @@ impl Render for ClipboardView {
                         }
                         cx.notify();
                     }))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, _, _, cx| {
+                            this.selected = row;
+                            cx.notify();
+                        }),
+                    )
+                    .context_menu({
+                        let content = item.content.clone();
+                        let pinned = item.pinned;
+                        move |menu, _, _| item_menu(menu, id, &content, pinned, pt)
+                    })
                     .into_any_element()
             })
             .collect();
@@ -677,4 +690,76 @@ pub fn toggle(cx: &mut App) {
     super::toggle(Popup::Clipboard, options, cx, |window, cx| {
         cx.new(|cx| ClipboardView::new(window, cx))
     });
+}
+
+/// Right-click menu of a history item.
+fn item_menu(mut menu: PopupMenu, id: u64, content: &Content, pinned: bool, pt: bool) -> PopupMenu {
+    let tr = move |en: &'static str, p: &'static str| if pt { p } else { en };
+    menu = menu.item(
+        PopupMenuItem::new(tr("Paste", "Colar"))
+            .icon(Lucide::ClipboardPaste)
+            .on_click(move |_, _, cx| app::pick_clip(id, false, cx)),
+    );
+    if matches!(content, Content::Rich { .. }) {
+        menu = menu.item(
+            PopupMenuItem::new(tr("Paste as plain text", "Colar como texto simples"))
+                .on_click(move |_, _, cx| app::pick_clip(id, true, cx)),
+        );
+    }
+    if let Content::Text(t) | Content::Rich { text: t, .. } = content {
+        let t = t.clone();
+        menu = menu.item(
+            PopupMenuItem::new(tr("Copy without pasting", "Copiar sem colar"))
+                .icon(IconName::Copy)
+                .on_click(move |_, _, cx| super::menus::copy_text(t.clone(), cx)),
+        );
+        let t2 = content.text().map(str::to_string).unwrap_or_default();
+        if t2.starts_with("http://") || t2.starts_with("https://") {
+            let url = t2.trim().to_string();
+            menu = menu.item(
+                PopupMenuItem::new(tr("Open link", "Abrir link"))
+                    .icon(Lucide::Globe)
+                    .on_click(move |_, _, _| shell::open_str(&url)),
+            );
+        }
+    }
+    if let Content::Files(files) = content {
+        let (open, first) = (files.clone(), files.first().cloned().unwrap_or_default());
+        let shelf = files.clone();
+        menu = menu
+            .item(
+                PopupMenuItem::new(tr("Open", "Abrir"))
+                    .icon(IconName::ExternalLink)
+                    .on_click(move |_, _, _| {
+                        for f in &open {
+                            shell::open_str(f);
+                        }
+                    }),
+            )
+            .item(
+                PopupMenuItem::new(tr("Show in folder", "Mostrar na pasta"))
+                    .icon(IconName::FolderOpen)
+                    .on_click(move |_, _, _| shell::reveal(&first)),
+            )
+            .item(
+                PopupMenuItem::new(tr("Add to the shelf", "Pôr na prateleira"))
+                    .icon(IconName::Inbox)
+                    .on_click(move |_, _, cx| app::shelf_add(shelf.clone(), cx)),
+            );
+    }
+    menu.separator()
+        .item(
+            PopupMenuItem::new(if pinned {
+                tr("Unpin", "Desafixar")
+            } else {
+                tr("Pin", "Fixar")
+            })
+            .icon(Lucide::Pin)
+            .on_click(move |_, _, cx| app::toggle_pin(id, cx)),
+        )
+        .item(
+            PopupMenuItem::new(tr("Delete", "Apagar"))
+                .icon(Lucide::Trash)
+                .on_click(move |_, _, cx| app::remove_clip(id, cx)),
+        )
 }

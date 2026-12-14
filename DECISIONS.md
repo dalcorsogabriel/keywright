@@ -370,6 +370,12 @@ Research inputs: [Phase A](docs/research/01-phase-a-modules-1-3.md), [Phase B](d
 - **Decision.** `SHCreateDataObject` + `SetData` (HGLOBAL) + `SHDoDragDrop` with the shell's default drop source; images also go out as a PNG file in a temp folder we clean. The drag runs from a spawned task, never inside a GPUI event handler, because the OLE drag loop pumps window messages (D-023).
 - **Why.** No custom `IDropSource` / `IDataObject` COM classes to maintain; the shell's objects already handle formats and cursors.
 
+## D-033 · Quick actions stay conservative — `Accepted` (2026-12-14)
+
+- **Decision.** "Clean temporary files" only touches the user's `%TEMP%`, only items not modified for 24 hours, never follows links, and leaves anything in use. "Empty the Recycle Bin" keeps Windows' own confirmation. "Restart Explorer" ends the shell process found through `GetShellWindow` (the user's own, no admin) and starts `explorer.exe` only if Windows does not within six seconds. The network popup reads adapters and listeners with IP Helper and never contacts the internet, so there is no public IP lookup.
+- **Why.** One keystroke should never delete something a running program is still writing, or work the user did not expect to lose. Anything wider (browser caches, Windows Update leftovers, prefetch) needs admin rights or knowledge of other apps' formats, and is what Disk Cleanup and Storage Sense already do.
+- **Rejected.** Killing every `explorer.exe` (also closes File Explorer windows that run in separate processes); a public-IP button (sends a request to a third-party service).
+
 ## D-032 · Gestures on our own windows are asynchronous — `Accepted` (2026-12-14)
 
 - **Decision.** Window gestures no longer skip `keywright.exe`. When the target belongs to our process, `SetWindowPos` gets `SWP_ASYNCWINDOWPOS`.

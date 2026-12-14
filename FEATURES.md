@@ -103,17 +103,37 @@ To request a feature, add a line under "Requests".
 - 🔧 Mixer footer: pick the output device; microphone mute and microphone device
 - 🔧 Media keys as actions (play/pause, next, previous), so they can be bound to Hyper shortcuts
 - 🔧 Microphone mute (Hyper+X), cycle default output or microphone, "Make default" in settings. Switching the default device uses an undocumented Windows interface (D-026); it may stop working after a Windows update, and Keywright then reports an error instead of crashing
+- 🔧 Right-click an app in the mixer: mute, only this app, unmute all, 100 / 75 / 50 / 25 %
+- 🔧 Device labels in the mixer footer no longer wrap; the device menu shrinks instead
 - 💡 Move one app to another device
 
 ## 7 · Shelf
 - ✅ Floating shelf window (opens in CI)
 - 🔧 Drop files in, open, show in folder, copy paths, clear; contents encrypted
 - ✅ Esc closes it when the pointer is over it, even if another app has focus (CI clicks inside and presses Esc)
-- 💡 Text and image items, drag out
+- 🔧 Select like in File Explorer: click, Ctrl+click, Shift+click, or draw a box from an empty spot; Ctrl+A, Delete, Enter, Ctrl+C, Esc clears
+- 🔧 Drag the selected items out together to a folder or app (shell drag and drop, D-031)
+- 🔧 Right-click: open, open with, show in folder, terminal here, copy path / name / file, remove, properties
+- 💡 Text and image items
 
 ## 8 · Search (Everything)
 - ✅ Detects whether Everything runs; otherwise shows a link to voidtools.com (never bundled)
 - 🔧 Search popup over Everything's IPC: open, show in folder, copy path. *Reply parser unit-tested; live search needs Everything installed.*
+- 🔧 Right-click a result: open, open with, show in folder, terminal here, copy path / name / file, add to the shelf, properties
+
+## 9 · Network (Hyper+I)
+- ✅ Popup opens in CI. Read locally with IP Helper; nothing is sent anywhere
+- 🔧 Addresses: each adapter with status, IPv4/IPv6 and prefix, gateway, DNS, MAC; click a value to copy it; right-click to copy all details
+- 🔧 Open ports: TCP and UDP listeners with program and PID, filter, "this PC only" vs "all networks"; right-click to open `http://localhost:port`, copy, or show the program file. *Parsing helpers unit-tested*
+- ❌ Public IP lookup: it needs an outside service, against "everything local"
+
+## 10 · Quick actions (palette, tray → Quick actions, or any shortcut)
+- ✅ Clear the DNS cache, clean temporary files, copy my IP (run in CI)
+- 🔧 Clean temp only deletes items in %TEMP% older than a day; files in use are skipped; reports what it freed (D-033)
+- 🔧 Empty the Recycle Bin (Windows asks first), restart Explorer, turn the screen off, lock the PC
+
+## 11 · Clipboard menu
+- 🔧 Right-click an item: paste, paste as plain text, copy without pasting, open link, open / show files, add files to the shelf, pin, delete
 
 ## Settings
 - 🔧 Number fields accept typed values (Enter or leaving the field saves; out-of-range values are clamped) as well as − / + buttons

@@ -71,6 +71,18 @@ const EXTRA: &[(&str, &[u8])] = &[
     SlidersHorizontal,
     Speaker,
     ListPlus,
+    Network,
+    Globe,
+    Wifi,
+    EthernetPort,
+    Terminal,
+    Eraser,
+    Recycle,
+    RefreshCw,
+    MonitorOff,
+    BrushCleaning,
+    Server,
+    ClipboardPaste,
 ];
 
 impl AssetSource for Assets {

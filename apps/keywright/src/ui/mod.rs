@@ -4,7 +4,9 @@
 
 pub mod assets;
 pub mod clipboard;
+pub mod menus;
 pub mod mixer;
+pub mod network;
 pub mod osd;
 pub mod palette;
 pub mod pill;
@@ -33,6 +35,7 @@ pub enum Popup {
     Pill,
     Osd,
     Sheet,
+    Network,
 }
 
 impl Popup {
@@ -40,7 +43,7 @@ impl Popup {
     pub fn is_transient(self) -> bool {
         matches!(
             self,
-            Popup::Palette | Popup::Clipboard | Popup::Mixer | Popup::Search
+            Popup::Palette | Popup::Clipboard | Popup::Mixer | Popup::Search | Popup::Network
         )
     }
 }
@@ -93,11 +96,12 @@ pub fn close(p: Popup, cx: &mut App) {
     }
 }
 
-const TRANSIENT: [Popup; 4] = [
+const TRANSIENT: [Popup; 5] = [
     Popup::Palette,
     Popup::Clipboard,
     Popup::Mixer,
     Popup::Search,
+    Popup::Network,
 ];
 
 /// Closes every launcher-style popup.
@@ -177,12 +181,7 @@ pub fn show<V: Render>(
     let wants_focus = options.focus;
     // Transient popups are exclusive: opening one dismisses the others.
     if p.is_transient() {
-        for other in [
-            Popup::Palette,
-            Popup::Clipboard,
-            Popup::Mixer,
-            Popup::Search,
-        ] {
+        for other in TRANSIENT {
             if other != p {
                 close(other, cx);
             }

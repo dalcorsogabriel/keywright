@@ -154,6 +154,11 @@ jobs:
           # --- opening snippets.toml (once froze the PC): an editor opens, the app keeps answering ---
           $sw0 = [Diagnostics.Stopwatch]::StartNew()
           Soft (T 'run','snippets.open') 0 'open snippets.toml'
+          # Quick actions that change nothing visible (the others restart
+          # Explorer, lock the PC or ask for confirmation).
+          Soft (T 'run','system.flush_dns') 0 'flush DNS'
+          Soft (T 'run','system.clean_temp') 0 'clean temp'
+          Soft (T 'run','system.copy_ip') 0 'copy IP'
           $editor = $null
           for ($k = 0; $k -lt 40 -and -not $editor; $k++) {
             Start-Sleep -Milliseconds 250
@@ -226,7 +231,7 @@ jobs:
           if ($left -gt $winsBefore) { Shot '01-leftover-window'; $fails.Add("$($left - $winsBefore) window(s) stayed on screen after the notices") }
 
           # --- UI: open each window, screenshot, close ---
-          foreach ($a in @('palette.open','clipboard.open','audio.mixer','everything.search','shelf.toggle','settings.open')) {
+          foreach ($a in @('palette.open','clipboard.open','audio.mixer','everything.search','network.open','shelf.toggle','settings.open')) {
             Soft (T 'run',$a) 0 "open $a"; Start-Sleep 2
             Shot ("02-" + $a)
             if ($p.HasExited) { throw "app crashed opening $a" }

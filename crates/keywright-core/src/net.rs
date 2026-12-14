@@ -1,0 +1,279 @@
+//! Network information shown in the Network popup: adapters, addresses and
+//! listening ports. Everything here is read from this PC; nothing is sent
+//! anywhere. The Win32 calls live in the app; this module holds the data
+//! shapes and the conversions that are easy to get wrong.
+
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    Ethernet,
+    WiFi,
+    Loopback,
+    Tunnel,
+    Other,
+}
+
+impl Kind {
+    /// From the IANA interface type Windows reports (`IfType`).
+    pub fn from_if_type(t: u32) -> Kind {
+        match t {
+            6 => Kind::Ethernet,
+            71 => Kind::WiFi,
+            24 => Kind::Loopback,
+            131 => Kind::Tunnel,
+            _ => Kind::Other,
+        }
+    }
+
+    pub fn label(self, pt: bool) -> &'static str {
+        match (self, pt) {
+            (Kind::Ethernet, _) => "Ethernet",
+            (Kind::WiFi, _) => "Wi-Fi",
+            (Kind::Loopback, _) => "Loopback",
+            (Kind::Tunnel, false) => "Tunnel",
+            (Kind::Tunnel, true) => "Túnel",
+            (Kind::Other, false) => "Other",
+            (Kind::Other, true) => "Outro",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Adapter {
+    pub name: String,
+    pub description: String,
+    pub kind: Kind,
+    pub up: bool,
+    pub mac: String,
+    /// Address and prefix length.
+    pub addresses: Vec<(IpAddr, u8)>,
+    pub gateways: Vec<IpAddr>,
+    pub dns: Vec<IpAddr>,
+}
+
+impl Adapter {
+    /// Adapters worth showing first: connected, with an address, real hardware.
+    pub fn rank(&self) -> (bool, bool, Kind) {
+        (!self.up, self.addresses.is_empty(), self.kind)
+    }
+
+    /// The address to copy when "the IP" is asked for: IPv4 first.
+    pub fn main_ip(&self) -> Option<IpAddr> {
+        self.addresses
+            .iter()
+            .map(|(a, _)| *a)
+            .find(IpAddr::is_ipv4)
+            .or_else(|| self.addresses.first().map(|(a, _)| *a))
+    }
+}
+
+/// Addresses people care about: no link-local IPv6 (`fe80::`), no APIPA
+/// (`169.254.x.x`).
+pub fn is_useful(a: &IpAddr) -> bool {
+    match a {
+        IpAddr::V4(v4) => !v4.is_link_local(),
+        IpAddr::V6(v6) => (v6.segments()[0] & 0xffc0) != 0xfe80,
+    }
+}
+
+/// Sorts adapters for display and drops loopback and disconnected virtual
+/// ones without any address.
+pub fn tidy(mut list: Vec<Adapter>) -> Vec<Adapter> {
+    for a in &mut list {
+        a.addresses.retain(|(ip, _)| is_useful(ip));
+        a.addresses.sort_by_key(|(ip, _)| ip.is_ipv6());
+    }
+    list.retain(|a| a.kind != Kind::Loopback && (a.up || !a.addresses.is_empty()));
+    list.sort_by(|a, b| a.rank().cmp(&b.rank()).then(a.name.cmp(&b.name)));
+    list
+}
+
+/// `AA-BB-CC-DD-EE-FF`, the way Windows prints it.
+pub fn format_mac(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .map(|b| format!("{b:02X}"))
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
+/// The port in a `MIB_TCPROW`/`MIB_UDPROW` DWORD (network byte order in the
+/// low 16 bits).
+pub fn port_from_dword(dw: u32) -> u16 {
+    u16::from_be((dw & 0xffff) as u16)
+}
+
+/// An IPv4 address stored as the DWORD of an `in_addr` (bytes in network
+/// order in memory).
+pub fn ipv4_from_dword(dw: u32) -> Ipv4Addr {
+    Ipv4Addr::from(dw.to_ne_bytes())
+}
+
+pub fn ipv6_from_bytes(b: [u8; 16]) -> Ipv6Addr {
+    Ipv6Addr::from(b)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Proto {
+    Tcp,
+    Udp,
+}
+
+impl Proto {
+    pub fn label(self) -> &'static str {
+        match self {
+            Proto::Tcp => "TCP",
+            Proto::Udp => "UDP",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listener {
+    pub proto: Proto,
+    pub addr: IpAddr,
+    pub port: u16,
+    pub pid: u32,
+    /// Executable name, when Windows tells us.
+    pub process: String,
+}
+
+impl Listener {
+    /// Reachable from other machines (not only from this PC).
+    pub fn is_public(&self) -> bool {
+        !self.addr.is_loopback()
+    }
+
+    /// `0.0.0.0:80`, `[::]:443`.
+    pub fn endpoint(&self) -> String {
+        match self.addr {
+            IpAddr::V4(a) => format!("{a}:{}", self.port),
+            IpAddr::V6(a) => format!("[{a}]:{}", self.port),
+        }
+    }
+
+    /// A link a browser can open for a TCP port on this PC.
+    pub fn local_url(&self) -> Option<String> {
+        (self.proto == Proto::Tcp).then(|| format!("http://localhost:{}", self.port))
+    }
+}
+
+/// Sorted by port, then protocol; the same port on IPv4 and IPv6 for the
+/// same process is kept once per address family.
+pub fn tidy_listeners(mut list: Vec<Listener>) -> Vec<Listener> {
+    list.sort_by(|a, b| {
+        (a.port, a.proto, a.addr.is_ipv6(), a.pid).cmp(&(b.port, b.proto, b.addr.is_ipv6(), b.pid))
+    });
+    list.dedup_by(|a, b| {
+        a.port == b.port && a.proto == b.proto && a.pid == b.pid && a.addr == b.addr
+    });
+    list
+}
+
+/// Case-insensitive filter on port, process, address and protocol.
+pub fn matches(l: &Listener, query: &str) -> bool {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return true;
+    }
+    q.split_whitespace().all(|w| {
+        l.port.to_string().starts_with(w)
+            || l.process.to_lowercase().contains(w)
+            || l.endpoint().to_lowercase().contains(w)
+            || l.proto.label().to_lowercase() == w
+            || l.pid.to_string() == w
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn listener(proto: Proto, addr: &str, port: u16, process: &str) -> Listener {
+        Listener {
+            proto,
+            addr: addr.parse().unwrap(),
+            port,
+            pid: 42,
+            process: process.into(),
+        }
+    }
+
+    #[test]
+    fn ports_and_addresses_come_from_network_order() {
+        // Port 80 as Windows stores it: 0x0050 in network order = bytes 00 50.
+        let dw = u32::from(u16::from_ne_bytes([0x00, 0x50]));
+        assert_eq!(port_from_dword(dw), 80);
+        let dw = u32::from_ne_bytes([192, 168, 1, 20]);
+        assert_eq!(ipv4_from_dword(dw), Ipv4Addr::new(192, 168, 1, 20));
+    }
+
+    #[test]
+    fn mac_is_printed_like_windows() {
+        assert_eq!(
+            format_mac(&[0, 0x1a, 0x2b, 0xff, 9, 10]),
+            "00-1A-2B-FF-09-0A"
+        );
+        assert_eq!(format_mac(&[]), "");
+    }
+
+    #[test]
+    fn link_local_addresses_are_hidden() {
+        assert!(!is_useful(&"fe80::1".parse().unwrap()));
+        assert!(!is_useful(&"169.254.3.4".parse().unwrap()));
+        assert!(is_useful(&"192.168.0.2".parse().unwrap()));
+        assert!(is_useful(&"2001:db8::1".parse().unwrap()));
+    }
+
+    #[test]
+    fn adapters_are_sorted_connected_first() {
+        let a = |name: &str, up: bool, kind: Kind, ip: Option<&str>| Adapter {
+            name: name.into(),
+            description: String::new(),
+            kind,
+            up,
+            mac: String::new(),
+            addresses: ip
+                .map(|i| vec![(i.parse().unwrap(), 24)])
+                .unwrap_or_default(),
+            gateways: vec![],
+            dns: vec![],
+        };
+        let out = tidy(vec![
+            a("Bluetooth", false, Kind::Other, None),
+            a("Loopback", true, Kind::Loopback, Some("127.0.0.1")),
+            a("Wi-Fi", true, Kind::WiFi, Some("192.168.1.5")),
+            a("Ethernet", true, Kind::Ethernet, Some("10.0.0.2")),
+            a("VPN", false, Kind::Tunnel, Some("fe80::2")),
+        ]);
+        let names: Vec<&str> = out.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["Ethernet", "Wi-Fi"]);
+        assert_eq!(out[1].main_ip(), Some("192.168.1.5".parse().unwrap()));
+    }
+
+    #[test]
+    fn listeners_sort_dedupe_and_filter() {
+        let list = tidy_listeners(vec![
+            listener(Proto::Tcp, "0.0.0.0", 8080, "node.exe"),
+            listener(Proto::Udp, "0.0.0.0", 53, "dns.exe"),
+            listener(Proto::Tcp, "0.0.0.0", 8080, "node.exe"),
+            listener(Proto::Tcp, "::", 8080, "node.exe"),
+            listener(Proto::Tcp, "127.0.0.1", 135, "svchost.exe"),
+        ]);
+        let ports: Vec<u16> = list.iter().map(|l| l.port).collect();
+        assert_eq!(ports, [53, 135, 8080, 8080]);
+        assert_eq!(list[3].endpoint(), "[::]:8080");
+        assert!(!list[1].is_public());
+        assert_eq!(
+            list[2].local_url().as_deref(),
+            Some("http://localhost:8080")
+        );
+        assert_eq!(list[0].local_url(), None);
+        assert!(matches(&list[2], "node"));
+        assert!(matches(&list[2], "80"));
+        assert!(matches(&list[2], "tcp node"));
+        assert!(!matches(&list[2], "udp"));
+        assert!(matches(&list[0], ""));
+    }
+}

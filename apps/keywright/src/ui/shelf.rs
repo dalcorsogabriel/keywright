@@ -1,37 +1,212 @@
 //! Floating shelf (Hyper+S): drop files on it, pick them up later.
+//!
+//! Items can be selected like in File Explorer (click, Ctrl+click,
+//! Shift+click, or a rectangle drawn with the mouse from an empty spot) and
+//! the selection dragged out to another app together.
+
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use keywright_core::clip::Content;
 
+use super::menus::{self, FileMenuFrom};
 use super::{Nav, Navigable, Popup};
 use crate::ui::assets::Lucide;
 use crate::win::app::{self, Keywright};
 use crate::win::shell;
 
+/// How far the mouse moves with the button down before a drag starts.
+const DRAG_START: f32 = 6.;
+
 pub struct ShelfView {
+    focus: FocusHandle,
+    /// Selected paths (paths, not rows: rows shift when items come and go).
+    selected: BTreeSet<String>,
+    /// Row Shift+click extends from.
+    anchor: Option<usize>,
+    /// Row and point where the left button went down on a row.
+    drag_from: Option<(usize, Point<Pixels>)>,
+    /// Selection rectangle (start, current), in window coordinates.
+    band: Option<(Point<Pixels>, Point<Pixels>)>,
+    /// Selection before the rectangle started (kept with Ctrl).
+    band_base: BTreeSet<String>,
+    /// A row handled the current mouse press (rows see it before the list).
+    row_pressed: bool,
+    /// Where each row was drawn last frame, for the rectangle.
+    row_bounds: Rc<RefCell<Vec<Bounds<Pixels>>>>,
     _subs: Vec<Subscription>,
 }
 
 impl ShelfView {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let subs = vec![
-            cx.observe_global::<Keywright>(|_, cx| cx.notify()),
+            cx.observe_global::<Keywright>(|this: &mut ShelfView, cx| {
+                // Forget paths that left the shelf.
+                let files = &cx.global::<Keywright>().shelf;
+                this.selected.retain(|p| files.contains(p));
+                cx.notify();
+            }),
             super::intercept(window, cx),
         ];
-        ShelfView { _subs: subs }
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+        ShelfView {
+            focus,
+            selected: BTreeSet::new(),
+            anchor: None,
+            drag_from: None,
+            band: None,
+            band_base: BTreeSet::new(),
+            row_pressed: false,
+            row_bounds: Rc::default(),
+            _subs: subs,
+        }
+    }
+
+    fn files(cx: &App) -> Vec<String> {
+        cx.global::<Keywright>().shelf.clone()
+    }
+
+    /// The selected paths in shelf order.
+    fn selection(&self, cx: &App) -> Vec<String> {
+        Self::files(cx)
+            .into_iter()
+            .filter(|p| self.selected.contains(p))
+            .collect()
+    }
+
+    /// What a menu or a drag on `row` acts on: the selection when the row
+    /// is part of it, otherwise the row alone.
+    fn targets(&self, row: usize, cx: &App) -> Vec<String> {
+        let files = Self::files(cx);
+        match files.get(row) {
+            Some(p) if self.selected.contains(p) => self.selection(cx),
+            Some(p) => vec![p.clone()],
+            None => Vec::new(),
+        }
+    }
+
+    fn press_row(&mut self, row: usize, mods: Modifiers, cx: &mut Context<Self>) {
+        let files = Self::files(cx);
+        let Some(path) = files.get(row).cloned() else {
+            return;
+        };
+        if mods.shift {
+            let a = self
+                .anchor
+                .unwrap_or(row)
+                .min(files.len().saturating_sub(1));
+            let (lo, hi) = (a.min(row), a.max(row));
+            if !mods.control {
+                self.selected.clear();
+            }
+            self.selected.extend(files[lo..=hi].iter().cloned());
+        } else if mods.control {
+            if !self.selected.remove(&path) {
+                self.selected.insert(path);
+            }
+            self.anchor = Some(row);
+        } else {
+            // A plain press on a selected item keeps the selection, so the
+            // whole group can be dragged; the click (no drag) narrows it.
+            if !self.selected.contains(&path) {
+                self.selected.clear();
+                self.selected.insert(path);
+            }
+            self.anchor = Some(row);
+        }
+        cx.notify();
+    }
+
+    fn mouse_move(&mut self, ev: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if ev.pressed_button != Some(MouseButton::Left) {
+            if self.band.take().is_some() || self.drag_from.take().is_some() {
+                cx.notify();
+            }
+            return;
+        }
+        if let Some((start, _)) = self.band {
+            self.band = Some((start, ev.position));
+            let rect = Bounds::from_corners(
+                point(start.x.min(ev.position.x), start.y.min(ev.position.y)),
+                point(start.x.max(ev.position.x), start.y.max(ev.position.y)),
+            );
+            let files = Self::files(cx);
+            let mut sel = self.band_base.clone();
+            for (i, b) in self.row_bounds.borrow().iter().enumerate() {
+                if b.intersects(&rect)
+                    && let Some(p) = files.get(i)
+                {
+                    sel.insert(p.clone());
+                }
+            }
+            self.selected = sel;
+            cx.notify();
+            return;
+        }
+        let Some((row, from)) = self.drag_from else {
+            return;
+        };
+        let d = ev.position - from;
+        if d.x.abs() < px(DRAG_START) && d.y.abs() < px(DRAG_START) {
+            return;
+        }
+        self.drag_from = None;
+        let paths = self.targets(row, cx);
+        if paths.is_empty() {
+            return;
+        }
+        let hwnd = super::hwnd_of(window);
+        // The drag runs its own message loop: start it from a task, outside
+        // this event handler (see win/dragout.rs).
+        cx.spawn(async move |_, _| {
+            crate::win::dragout::run(hwnd, crate::win::dragout::Payload::Files(paths));
+        })
+        .detach();
+    }
+
+    fn open_selection(&self, cx: &App) {
+        for p in self.selection(cx) {
+            shell::open_str(&p);
+        }
     }
 }
 
 impl Navigable for ShelfView {
     fn nav(&mut self, nav: Nav, _window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if nav == Nav::Escape {
-            cx.defer(|cx| super::close(Popup::Shelf, cx));
-            return true;
+        match nav {
+            Nav::Escape if !self.selected.is_empty() => {
+                self.selected.clear();
+                cx.notify();
+            }
+            Nav::Escape => cx.defer(|cx| super::close(Popup::Shelf, cx)),
+            Nav::Ctrl('a') => {
+                self.selected = Self::files(cx).into_iter().collect();
+                cx.notify();
+            }
+            Nav::Ctrl('c') if !self.selected.is_empty() => {
+                let files = self.selection(cx);
+                cx.defer(move |cx| app::copy_content(Content::Files(files), cx));
+            }
+            Nav::Delete if !self.selected.is_empty() => {
+                let files = self.selection(cx);
+                self.selected.clear();
+                cx.defer(move |cx| {
+                    for p in &files {
+                        app::shelf_remove(p, cx);
+                    }
+                });
+            }
+            Nav::Enter { .. } if !self.selected.is_empty() => self.open_selection(cx),
+            _ => return false,
         }
-        false
+        true
     }
 }
 
@@ -40,7 +215,14 @@ impl Render for ShelfView {
         let theme = cx.theme().clone();
         let st = cx.global::<Keywright>();
         let t = st.t;
+        let pt = st.pt();
         let files = st.shelf.clone();
+        let view = cx.entity().downgrade();
+        {
+            let mut b = self.row_bounds.borrow_mut();
+            b.clear();
+            b.resize(files.len(), Bounds::default());
+        }
         let rows: Vec<AnyElement> = files
             .iter()
             .enumerate()
@@ -52,15 +234,32 @@ impl Render for ShelfView {
                 } else {
                     IconName::File.into()
                 };
+                let selected = self.selected.contains(p);
                 let (p1, p2, p3) = (p.clone(), p.clone(), p.clone());
+                let bounds = self.row_bounds.clone();
+                let view = view.clone();
                 h_flex()
                     .id(("f", i))
-                    .group("row")
+                    .relative()
                     .gap_2()
                     .px_2()
                     .py_1()
                     .rounded(px(6.))
-                    .hover(|d| d.bg(theme.list_hover))
+                    .when(selected, |d| d.bg(theme.list_active))
+                    .when(!selected, |d| d.hover(|d| d.bg(theme.list_hover)))
+                    // Records where the row is, for the selection rectangle.
+                    .child(
+                        canvas(
+                            move |b, _, _| {
+                                if let Some(slot) = bounds.borrow_mut().get_mut(i) {
+                                    *slot = b;
+                                }
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .size_full(),
+                    )
                     .child(icon.text_color(theme.muted_foreground))
                     .child(div().flex_1().min_w_0().truncate().child(name))
                     .child(
@@ -94,22 +293,97 @@ impl Render for ShelfView {
                                     .on_click(move |_, _, cx| app::shelf_remove(&p3, cx)),
                             ),
                     )
-                    .on_click({
-                        let p = p.clone();
-                        move |ev: &ClickEvent, _, _| {
-                            if ev.click_count() >= 2 {
-                                shell::open_str(&p);
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                            this.focus.focus(window, cx);
+                            this.press_row(i, ev.modifiers, cx);
+                            this.drag_from = Some((i, ev.position));
+                            this.row_pressed = true;
+                        }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, _, _, cx| {
+                            let files = Self::files(cx);
+                            if let Some(p) = files.get(i)
+                                && !this.selected.contains(p)
+                            {
+                                this.selected.clear();
+                                this.selected.insert(p.clone());
+                                this.anchor = Some(i);
+                                cx.notify();
+                            }
+                        }),
+                    )
+                    .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                        this.drag_from = None;
+                        let mods = ev.modifiers();
+                        if ev.click_count() >= 2 {
+                            this.open_selection(cx);
+                        } else if !mods.control && !mods.shift {
+                            let files = Self::files(cx);
+                            if let Some(p) = files.get(i) {
+                                this.selected.clear();
+                                this.selected.insert(p.clone());
+                                cx.notify();
                             }
                         }
+                    }))
+                    .context_menu(move |menu, _, cx| {
+                        let targets = view
+                            .upgrade()
+                            .map(|v| v.read(cx).targets(i, cx))
+                            .unwrap_or_default();
+                        if targets.is_empty() {
+                            return menu;
+                        }
+                        menus::files(menu, targets, FileMenuFrom::Shelf, pt, |_| {})
                     })
                     .into_any_element()
             })
             .collect();
         let all = files.clone();
+        let count = self.selected.len();
+        let footer = if files.is_empty() {
+            None
+        } else if count > 0 {
+            Some(if pt {
+                format!("{count} selecionado(s) · arraste para levar · Del tira · Esc desmarca")
+            } else {
+                format!("{count} selected · drag to move them out · Del removes · Esc clears")
+            })
+        } else {
+            Some(
+                st.tr(
+                    "Click, Ctrl+click or draw a box to select · right-click for more",
+                    "Clique, Ctrl+clique ou desenhe um retângulo · botão direito para mais",
+                )
+                .to_string(),
+            )
+        };
+        let band = self.band.map(|(a, b)| {
+            Bounds::from_corners(
+                point(a.x.min(b.x), a.y.min(b.y)),
+                point(a.x.max(b.x), a.y.max(b.y)),
+            )
+        });
         v_flex()
+            .relative()
             .size_full()
+            .track_focus(&self.focus)
             .bg(theme.background)
             .text_color(theme.foreground)
+            .on_mouse_move(cx.listener(Self::mouse_move))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.drag_from = None;
+                    if this.band.take().is_some() {
+                        cx.notify();
+                    }
+                }),
+            )
             .child(
                 h_flex()
                     .px_3()
@@ -162,6 +436,25 @@ impl Render for ShelfView {
                             .collect();
                         app::shelf_add(list, cx);
                     }))
+                    // A press on an empty spot starts a selection rectangle
+                    // (a press on a row reaches the row first and says so).
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                            if std::mem::take(&mut this.row_pressed) {
+                                return;
+                            }
+                            this.focus.focus(window, cx);
+                            this.band_base = if ev.modifiers.control {
+                                this.selected.clone()
+                            } else {
+                                BTreeSet::new()
+                            };
+                            this.selected = this.band_base.clone();
+                            this.band = Some((ev.position, ev.position));
+                            cx.notify();
+                        }),
+                    )
                     .children(rows)
                     .when(files.is_empty(), |d| {
                         d.child(
@@ -179,6 +472,20 @@ impl Render for ShelfView {
                         )
                     }),
             )
+            .when_some(footer, |d, text| d.child(super::hint(&text, cx)))
+            .when_some(band, |d, b| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left(b.origin.x)
+                        .top(b.origin.y)
+                        .w(b.size.width)
+                        .h(b.size.height)
+                        .border_1()
+                        .border_color(theme.primary)
+                        .bg(theme.primary.opacity(0.12)),
+                )
+            })
     }
 }
 

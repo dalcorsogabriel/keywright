@@ -8,8 +8,8 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIcon, CreatePopupMenu, DestroyIcon, DestroyMenu, GetCursorPos,
-    GetSystemMetrics, HICON, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING, SM_CXSMICON,
-    SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
+    GetSystemMetrics, HICON, HMENU, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING,
+    SM_CXSMICON, SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
 };
 use windows::core::PCWSTR;
 
@@ -32,6 +32,10 @@ pub enum MenuItem {
         id: u32,
         text: String,
         checked: bool,
+    },
+    Submenu {
+        text: String,
+        items: Vec<MenuItem>,
     },
 }
 
@@ -122,11 +126,42 @@ impl Tray {
 /// function: the menu runs a nested message loop, so callers must not hold
 /// app state borrowed while it is open.
 pub fn menu(hwnd: HWND, items: &[MenuItem]) -> Option<u32> {
-    // SAFETY: menu created, used and destroyed here; strings outlive calls.
+    // SAFETY: menu created, used and destroyed here (DestroyMenu also
+    // destroys submenus); strings outlive the calls.
+    unsafe {
+        let menu = build(items)?;
+        let mut pt = POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        // Required so the menu closes when the user clicks elsewhere.
+        let _ = SetForegroundWindow(hwnd);
+        let id = TrackPopupMenu(
+            menu,
+            TPM_RETURNCMD | TPM_RIGHTBUTTON,
+            pt.x,
+            pt.y,
+            None,
+            hwnd,
+            None,
+        );
+        let _ = DestroyMenu(menu);
+        (id.0 > 0).then_some(id.0 as u32)
+    }
+}
+
+/// # Safety
+/// The caller owns (and destroys) the returned menu.
+unsafe fn build(items: &[MenuItem]) -> Option<HMENU> {
+    // SAFETY: see the function's contract.
     unsafe {
         let menu = CreatePopupMenu().ok()?;
         for item in items {
             match item {
+                MenuItem::Submenu { text, items } => {
+                    if let Some(sub) = build(items) {
+                        let w = wide(text);
+                        let _ = AppendMenuW(menu, MF_POPUP, sub.0 as usize, PCWSTR(w.as_ptr()));
+                    }
+                }
                 MenuItem::Header(t) => {
                     let w = wide(t);
                     let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, PCWSTR(w.as_ptr()));
@@ -145,21 +180,7 @@ pub fn menu(hwnd: HWND, items: &[MenuItem]) -> Option<u32> {
                 }
             }
         }
-        let mut pt = POINT::default();
-        let _ = GetCursorPos(&mut pt);
-        // Required so the menu closes when the user clicks elsewhere.
-        let _ = SetForegroundWindow(hwnd);
-        let id = TrackPopupMenu(
-            menu,
-            TPM_RETURNCMD | TPM_RIGHTBUTTON,
-            pt.x,
-            pt.y,
-            None,
-            hwnd,
-            None,
-        );
-        let _ = DestroyMenu(menu);
-        (id.0 > 0).then_some(id.0 as u32)
+        Some(menu)
     }
 }
 

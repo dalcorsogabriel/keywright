@@ -281,6 +281,31 @@ pub fn choice(
     current: &str,
     pick: impl Fn(String, &mut App) + 'static,
 ) -> AnyElement {
+    choice_button(id, options, current, pick, false)
+}
+
+/// A [`choice`] that takes the remaining width of a row and cuts a long
+/// label with "…" instead of pushing the row's other text onto new lines.
+pub fn choice_fill(
+    id: impl Into<ElementId>,
+    options: Vec<(String, String)>,
+    current: &str,
+    pick: impl Fn(String, &mut App) + 'static,
+) -> AnyElement {
+    div()
+        .flex_1()
+        .min_w_0()
+        .child(choice_button(id, options, current, pick, true))
+        .into_any_element()
+}
+
+fn choice_button(
+    id: impl Into<ElementId>,
+    options: Vec<(String, String)>,
+    current: &str,
+    pick: impl Fn(String, &mut App) + 'static,
+    full: bool,
+) -> AnyElement {
     let label = options
         .iter()
         .find(|(v, _)| v == current)
@@ -291,6 +316,7 @@ pub fn choice(
         .outline()
         .small()
         .label(label)
+        .when(full, |b| b.w_full())
         .dropdown_caret(true)
         .dropdown_menu(move |mut menu, _, _| {
             menu = menu.max_h(px(360.)).scrollable(true);

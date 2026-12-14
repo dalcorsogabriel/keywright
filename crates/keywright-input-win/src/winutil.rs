@@ -670,6 +670,60 @@ pub fn running_apps() -> Vec<String> {
     names
 }
 
+/// (pid, executable name) of every process, from a Toolhelp snapshot (no
+/// rights needed, unlike opening the processes).
+pub fn process_table() -> Vec<(u32, String)> {
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+    let mut out = Vec::new();
+    // SAFETY: snapshot handle closed below; the entry is sized as required.
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return out;
+        };
+        let mut e = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut ok = Process32FirstW(snap, &mut e).is_ok();
+        while ok {
+            let len = e
+                .szExeFile
+                .iter()
+                .position(|c| *c == 0)
+                .unwrap_or(e.szExeFile.len());
+            out.push((
+                e.th32ProcessID,
+                String::from_utf16_lossy(&e.szExeFile[..len]),
+            ));
+            ok = Process32NextW(snap, &mut e).is_ok();
+        }
+        let _ = CloseHandle(snap);
+    }
+    out
+}
+
+/// Full path of a process's executable, when Windows lets us ask.
+pub fn process_path(pid: u32) -> Option<String> {
+    // SAFETY: handle closed below; buffer sized by `len`.
+    unsafe {
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; MAX_PATH as usize * 2];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(
+            p,
+            PROCESS_NAME_WIN32,
+            windows::core::PWSTR(buf.as_mut_ptr()),
+            &mut len,
+        );
+        let _ = CloseHandle(p);
+        ok.ok()?;
+        Some(String::from_utf16_lossy(&buf[..len as usize]))
+    }
+}
+
 /// Lower-case executable names of every process of the session (for
 /// spotting tools that do the same job; nothing is opened or read).
 pub fn running_processes() -> Vec<String> {

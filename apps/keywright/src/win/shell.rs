@@ -72,6 +72,13 @@ pub fn run(f: impl FnOnce() + Send + 'static) {
         .spawn(job);
 }
 
+/// Shows a short message on screen from any thread.
+pub fn toast(msg: impl Into<String>) {
+    if let Some(tx) = EVENTS.get() {
+        let _ = tx.unbounded_send(Event::Toast(msg.into()));
+    }
+}
+
 fn report(msg: String) {
     if let Some(tx) = EVENTS.get() {
         let _ = tx.unbounded_send(Event::ShellFailed(msg));
@@ -185,6 +192,66 @@ pub fn reveal(path: &str) {
     run(move || {
         let _ = exec("open", "explorer.exe", Some(&params), None, SW_SHOWNORMAL.0);
     });
+}
+
+/// Windows' "Open with" dialog for a file. The dialog is modal, so it gets
+/// its own thread instead of holding up the shell worker.
+pub fn open_with(path: &str) {
+    use windows::Win32::UI::Shell::{
+        OAIF_ALLOW_REGISTRATION, OAIF_EXEC, OPENASINFO, SHOpenWithDialog,
+    };
+    let file = wide(path);
+    let _ = std::thread::Builder::new()
+        .name("keywright-open-with".into())
+        .spawn(move || {
+            // SAFETY: COM for this short-lived thread; the string outlives the call.
+            unsafe {
+                let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+                let info = OPENASINFO {
+                    pcszFile: PCWSTR(file.as_ptr()),
+                    oaifInFlags: OAIF_EXEC | OAIF_ALLOW_REGISTRATION,
+                    ..Default::default()
+                };
+                let _ = SHOpenWithDialog(None, &info);
+            }
+        });
+}
+
+/// The file's Properties window (the shell shows it on its own thread).
+pub fn properties(path: &str) {
+    use windows::Win32::UI::Shell::{SHOP_FILEPATH, SHObjectProperties};
+    let file = wide(path);
+    run(move || {
+        // SAFETY: the string outlives the call.
+        unsafe {
+            let _ = SHObjectProperties(None, SHOP_FILEPATH, PCWSTR(file.as_ptr()), PCWSTR::null());
+        }
+    });
+}
+
+/// Opens a terminal in a folder: Windows Terminal when installed, else the
+/// classic console.
+pub fn terminal_at(dir: &str) {
+    let dir = dir.to_string();
+    run(move || {
+        let args = format!("-d \"{dir}\"");
+        if exec("open", "wt.exe", Some(&args), Some(&dir), SW_SHOWNORMAL.0).is_err()
+            && exec("open", "cmd.exe", None, Some(&dir), SW_SHOWNORMAL.0).is_err()
+        {
+            report(format!("could not open a terminal in {dir}"));
+        }
+    });
+}
+
+/// The folder itself, or the folder that holds a file.
+pub fn folder_of(path: &str) -> String {
+    let p = Path::new(path);
+    if p.is_dir() {
+        path.to_string()
+    } else {
+        p.parent()
+            .map_or_else(|| path.to_string(), |d| d.display().to_string())
+    }
 }
 
 /// Starts a program, document, folder, link or Store app

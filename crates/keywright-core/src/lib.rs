@@ -7,6 +7,7 @@
 
 pub mod actions;
 pub mod calc;
+pub mod cleanup;
 pub mod cli;
 pub mod clip;
 pub mod coexist;
@@ -18,6 +19,7 @@ pub mod ipc;
 pub mod keyboard;
 pub mod log;
 pub mod macros;
+pub mod net;
 pub mod paths;
 pub mod profiles;
 pub mod settings;

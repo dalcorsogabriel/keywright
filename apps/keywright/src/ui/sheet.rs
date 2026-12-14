@@ -64,6 +64,7 @@ impl Render for Sheet {
             Group::Audio,
             Group::Macros,
             Group::Tools,
+            Group::System,
         ];
         let columns: Vec<AnyElement> = groups
             .iter()

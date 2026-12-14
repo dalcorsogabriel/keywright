@@ -17,6 +17,7 @@ pub enum Group {
     Audio,
     Macros,
     Tools,
+    System,
 }
 
 impl Group {
@@ -64,6 +65,13 @@ impl Group {
                     "Ferramentas"
                 } else {
                     "Tools"
+                }
+            }
+            Group::System => {
+                if pt {
+                    "Sistema"
+                } else {
+                    "System"
                 }
             }
         }
@@ -552,6 +560,71 @@ pub const ACTIONS: &[ActionInfo] = &[
         "Abrir o log",
         "What Keywright did (never what you typed).",
         "O que o Keywright fez (nunca o que você digitou)."
+    ),
+    // System (quick actions)
+    a!(
+        "network.open",
+        System,
+        "Network: addresses and open ports",
+        "Rede: endereços e portas abertas",
+        "This PC's IP addresses, gateway, DNS and the ports programs listen on. Read locally.",
+        "Endereços IP, gateway, DNS e as portas em que os programas escutam. Lido localmente."
+    ),
+    a!(
+        "system.copy_ip",
+        System,
+        "Copy my IP address",
+        "Copiar meu endereço IP",
+        "Copies the local IPv4 address of the connected adapter.",
+        "Copia o endereço IPv4 local do adaptador conectado."
+    ),
+    a!(
+        "system.flush_dns",
+        System,
+        "Clear the DNS cache",
+        "Limpar o cache DNS",
+        "Same as ipconfig /flushdns. Helps when a site moved or will not load.",
+        "O mesmo que ipconfig /flushdns. Ajuda quando um site mudou ou não carrega."
+    ),
+    a!(
+        "system.clean_temp",
+        System,
+        "Clean temporary files",
+        "Limpar arquivos temporários",
+        "Deletes items in your Temp folder older than a day. Files in use are skipped.",
+        "Apaga itens da sua pasta Temp com mais de um dia. Arquivos em uso são pulados."
+    ),
+    a!(
+        "system.empty_recycle_bin",
+        System,
+        "Empty the Recycle Bin",
+        "Esvaziar a Lixeira",
+        "Windows asks for confirmation first.",
+        "O Windows pede confirmação antes."
+    ),
+    a!(
+        "system.restart_explorer",
+        System,
+        "Restart Explorer",
+        "Reiniciar o Explorer",
+        "Fixes a stuck taskbar or Start menu. Open File Explorer windows close.",
+        "Resolve barra de tarefas ou menu Iniciar travados. Janelas do Explorador de Arquivos fecham."
+    ),
+    a!(
+        "system.screen_off",
+        System,
+        "Turn the screen off",
+        "Desligar a tela",
+        "The screen comes back when you move the mouse or press a key.",
+        "A tela volta ao mexer o mouse ou apertar uma tecla."
+    ),
+    a!(
+        "system.lock",
+        System,
+        "Lock the PC",
+        "Bloquear o PC",
+        "Same as Win+L.",
+        "O mesmo que Win+L."
     ),
 ];
 

@@ -203,6 +203,7 @@ pub fn default_shortcuts() -> Vec<Shortcut> {
         ("hyper+shift+l", "text.lower"),
         ("hyper+shift+t", "text.title"),
         ("hyper+a", "awake.toggle"),
+        ("hyper+i", "network.open"),
         ("hyper+comma", "settings.open"),
         ("hyper+slash", "help.cheatsheet"),
         ("hyper+esc", "core.toggle_pause"),

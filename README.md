@@ -102,7 +102,9 @@ and clipboard. Espanso match files can be imported.
 | **Macros** | Record keys and clicks, edit steps, speed and repeats, bind to a shortcut |
 | **Audio** | Per-app mixer, volume and mute for the app in front, solo, mic mute, output and mic switching, media keys |
 | **Search** | Instant file search through [Everything](https://www.voidtools.com/) if you have it (never bundled) |
-| **Shelf** | A floating tray for files you are moving around |
+| **Shelf** | A floating tray for files: select several and drag them out together |
+| **Network** | IP addresses, gateway, DNS and the ports programs listen on, read locally |
+| **Quick actions** | Clear DNS cache, clean old temp files, empty the Recycle Bin, restart Explorer, screen off, lock |
 | **Profiles** | Save settings under a name and switch with a shortcut |
 | **CLI** | `keywright run <action>` over a named pipe only your account can open |
 
@@ -139,6 +141,7 @@ Hyper = hold CapsLock. Everything can be changed in **Settings → Shortcuts**.
 | Hyper+Enter | Maximize inside the current zone |
 | Hyper+T | Keep window on top |
 | Hyper+S | Shelf |
+| Hyper+I | Network: IP addresses and open ports |
 | Hyper+, | Settings |
 | Hyper+/ | Shortcut sheet |
 | Hyper+Esc | Pause everything |

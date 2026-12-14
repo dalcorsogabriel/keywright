@@ -20,7 +20,7 @@ use crate::ui::assets::Lucide;
 use crate::ui::widgets::{self, Tone, card, group, row};
 use crate::win::app::{self, Keywright};
 
-const GROUPS: [Group; 7] = [
+const GROUPS: [Group; 8] = [
     Group::General,
     Group::Clipboard,
     Group::Windows,
@@ -28,6 +28,7 @@ const GROUPS: [Group; 7] = [
     Group::Audio,
     Group::Macros,
     Group::Tools,
+    Group::System,
 ];
 
 /// An action row: id, label, explanation.

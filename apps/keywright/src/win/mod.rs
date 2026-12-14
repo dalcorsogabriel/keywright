@@ -13,9 +13,11 @@ pub mod everything;
 pub mod hidden;
 pub mod hotkeys;
 pub mod launch;
+pub mod net;
 pub mod pipe;
 pub mod shell;
 pub mod store;
+pub mod system;
 pub mod tray;
 
 /// UTF-16, NUL-terminated.
