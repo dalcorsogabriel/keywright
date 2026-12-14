@@ -140,13 +140,20 @@ fn words(text: &str) -> Vec<String> {
     out
 }
 
-/// Word and character counts, shown in the clipboard preview.
-pub fn stats(text: &str) -> (usize, usize, usize) {
-    (
-        text.split_whitespace().count(),
-        text.chars().count(),
-        text.lines().count().max(1),
-    )
+/// Counts shown in the clipboard preview.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stats {
+    pub chars: usize,
+    pub words: usize,
+    pub lines: usize,
+}
+
+pub fn stats(text: &str) -> Stats {
+    Stats {
+        chars: text.chars().count(),
+        words: text.split_whitespace().count(),
+        lines: text.lines().count().max(1),
+    }
 }
 
 #[cfg(test)]
@@ -184,6 +191,13 @@ mod tests {
 
     #[test]
     fn stats_count_words_chars_lines() {
-        assert_eq!(stats("olá mundo\nok"), (3, 12, 2));
+        assert_eq!(
+            stats("olá mundo\nok"),
+            Stats {
+                chars: 12,
+                words: 3,
+                lines: 2
+            }
+        );
     }
 }

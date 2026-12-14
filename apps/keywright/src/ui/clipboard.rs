@@ -414,7 +414,10 @@ impl Render for ClipboardView {
                             .into_any_element(),
                     },
                     Content::Text(s) | Content::Rich { text: s, .. } => {
-                        let (chars, words, lines) = keywright_core::text::stats(s);
+                        let st = keywright_core::text::stats(s);
+                        let n = |v: usize, one: &str, many: &str| {
+                            format!("{v} {}", if v == 1 { one } else { many })
+                        };
                         v_flex()
                             .gap_2()
                             .child(
@@ -429,10 +432,18 @@ impl Render for ClipboardView {
                             .child(div().text_xs().text_color(theme.muted_foreground).child(
                                 if pt {
                                     format!(
-                                        "{chars} caracteres · {words} palavras · {lines} linhas"
+                                        "{} · {} · {}",
+                                        n(st.chars, "caractere", "caracteres"),
+                                        n(st.words, "palavra", "palavras"),
+                                        n(st.lines, "linha", "linhas")
                                     )
                                 } else {
-                                    format!("{chars} characters · {words} words · {lines} lines")
+                                    format!(
+                                        "{} · {} · {}",
+                                        n(st.chars, "character", "characters"),
+                                        n(st.words, "word", "words"),
+                                        n(st.lines, "line", "lines")
+                                    )
                                 },
                             ))
                             .when(matches!(item.content, Content::Rich { .. }), |d| {
