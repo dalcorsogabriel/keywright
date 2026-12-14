@@ -2,7 +2,11 @@
 
 All notable changes to Keywright. Versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.2.0 — 2026-12-14 (preview)
+
+Network tools, quick actions, right-click menus everywhere, multi-select on
+the shelf, an opt-in update check, and fixes for popups that could get
+stuck on screen.
 
 ### Added
 - Network popup (Hyper+W): adapters with IP addresses, gateway, DNS and MAC,
