@@ -64,7 +64,9 @@ pub fn files(
                 }),
         );
     }
-    if one && !std::path::Path::new(&first).is_dir() {
+    // Network paths are not asked (a disconnected share blocks for seconds).
+    let folder = !first.starts_with("\\\\") && std::path::Path::new(&first).is_dir();
+    if one && !folder {
         let p = first.clone();
         menu = menu.item(
             PopupMenuItem::new(tr("Open with…", "Abrir com…"))

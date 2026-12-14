@@ -5,7 +5,7 @@
 //! the selection dragged out to another app together.
 
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -38,6 +38,10 @@ pub struct ShelfView {
     band_base: BTreeSet<String>,
     /// A row handled the current mouse press (rows see it before the list).
     row_pressed: bool,
+    /// Folder or file, looked up once per path: render runs on every mouse
+    /// move while selecting, and a path on a disconnected network drive can
+    /// take seconds to answer.
+    folders: HashMap<String, bool>,
     /// Where each row was drawn last frame, for the rectangle.
     row_bounds: Rc<RefCell<Vec<Bounds<Pixels>>>>,
     _subs: Vec<Subscription>,
@@ -64,6 +68,7 @@ impl ShelfView {
             band: None,
             band_base: BTreeSet::new(),
             row_pressed: false,
+            folders: HashMap::new(),
             row_bounds: Rc::default(),
             _subs: subs,
         }
@@ -217,6 +222,14 @@ impl Render for ShelfView {
         let t = st.t;
         let pt = st.pt();
         let files = st.shelf.clone();
+        self.folders.retain(|p, _| files.contains(p));
+        for p in &files {
+            if !self.folders.contains_key(p) {
+                let local = !p.starts_with("\\\\");
+                let dir = local && std::path::Path::new(p).is_dir();
+                self.folders.insert(p.clone(), dir);
+            }
+        }
         let view = cx.entity().downgrade();
         {
             let mut b = self.row_bounds.borrow_mut();
@@ -228,7 +241,7 @@ impl Render for ShelfView {
             .enumerate()
             .map(|(i, p)| {
                 let name = p.rsplit(['\\', '/']).next().unwrap_or(p).to_string();
-                let is_dir = std::path::Path::new(p).is_dir();
+                let is_dir = self.folders.get(p).copied().unwrap_or(false);
                 let icon: Icon = if is_dir {
                     IconName::Folder.into()
                 } else {

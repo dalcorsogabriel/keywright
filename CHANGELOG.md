@@ -26,6 +26,8 @@ All notable changes to Keywright. Versions follow [Semantic Versioning](https://
   and the click on it was saved as the last step of the macro (replaying it
   clicked whatever was there). Clicks on Keywright's own windows are no
   longer recorded.
+- The shelf no longer asks the disk about every item on every redraw; an
+  item on a disconnected network drive could freeze it while selecting.
 - The network shortcut is Hyper+W, so it never takes a letter of the
   HJKL/IJKL arrow layers.
 - Mixer: device labels no longer wrap and the device name no longer
