@@ -1,0 +1,171 @@
+name: Showcase screenshots
+
+# Takes clean, window-only screenshots for the README with demo data, in the
+# light and dark themes. Uses the exe from the latest green CI run on main.
+on:
+  push:
+    paths: ['.github/workflows/showcase.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  shots:
+    runs-on: windows-latest
+    steps:
+      - name: Get the latest dev build
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $id = gh run list -R "${{ github.repository }}" --workflow ci.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId'
+          gh run download $id -R "${{ github.repository }}" -n keywright-dev-windows-x64 -D app
+          Get-Item app/keywright.exe | Select-Object Length
+      - name: Screenshots
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = (Resolve-Path app/keywright.exe).Path
+          New-Item -ItemType Directory -Force shots | Out-Null
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Add-Type @"
+          using System; using System.Runtime.InteropServices;
+          public static class W {
+            [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+            [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int a, out RECT r, int s);
+            [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+            [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int ht, bool r);
+            [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+            public delegate bool EnumProc(IntPtr h, IntPtr l);
+            [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc f, IntPtr l);
+            [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+            [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+            public static RECT Rect(IntPtr h) { RECT r; DwmGetWindowAttribute(h, 9, out r, 16); return r; }
+            public static System.Collections.Generic.List<IntPtr> Windows(uint pid) {
+              var list = new System.Collections.Generic.List<IntPtr>();
+              EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (p == pid && IsWindowVisible(h)) list.Add(h); return true; }, IntPtr.Zero);
+              return list;
+            }
+          }
+          "@
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { "resolution unchanged: $_" }
+          $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          "screen: $($screen.Width)x$($screen.Height)"
+          function T([string[]]$a) { $o = & $exe @a 2>&1 | Out-String; [pscustomobject]@{ code = $LASTEXITCODE; out = $o.Trim() } }
+          function Grab([int]$x, [int]$y, [int]$w, [int]$h, [string]$name) {
+            $bmp = New-Object System.Drawing.Bitmap $w, $h
+            $g = [System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($x, $y, 0, 0, $bmp.Size); $g.Dispose()
+            $bmp.Save("shots/$name.png"); $bmp.Dispose(); "saved $name ($w x $h)"
+          }
+          function GrabWin([IntPtr]$h, [string]$name) { $r = [W]::Rect($h); Grab $r.Left $r.Top ($r.Right - $r.Left) ($r.Bottom - $r.Top) $name }
+          function GrabUnion([IntPtr[]]$hs, [string]$name, [int]$pad = 0) {
+            $l = 99999; $t = 99999; $rr = 0; $b = 0
+            foreach ($h in $hs) { $r = [W]::Rect($h); $l = [Math]::Min($l, $r.Left); $t = [Math]::Min($t, $r.Top); $rr = [Math]::Max($rr, $r.Right); $b = [Math]::Max($b, $r.Bottom) }
+            Grab ($l - $pad) ($t - $pad) ($rr - $l + 2 * $pad) ($b - $t + 2 * $pad) $name
+          }
+          function NewWin([IntPtr[]]$before, [uint32]$procId) { [W]::Windows($procId) | Where-Object { $before -notcontains $_ } | Select-Object -First 1 }
+          (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2
+
+          $cfg = Join-Path $env:APPDATA 'Keywright'
+          New-Item -ItemType Directory -Force $cfg | Out-Null
+          Set-Content (Join-Path $cfg 'snippets.toml') @"
+          schema_version = 1
+
+          [[snippet]]
+          trigger = ":date"
+          replace = "{{date}}"
+          label = "Today's date"
+
+          [[snippet]]
+          trigger = ":addr"
+          replace = "221B Baker Street, London"
+          label = "Address"
+
+          [[snippet]]
+          trigger = ":br"
+          replace = "Best regards,\nAlex"
+          label = "Sign-off"
+          case = true
+
+          [[snippet]]
+          trigger = ":shrug"
+          replace = "¯\\_(ツ)_/¯"
+          "@
+
+          foreach ($theme in 'light', 'dark') {
+            Set-Content (Join-Path $cfg 'settings.toml') "[general]`nlanguage = `"en`"`ntheme = `"$theme`"`nwelcome_done = true`nosd = true"
+            $p = Start-Process $exe -PassThru
+            for ($i = 0; $i -lt 40 -and (T 'status').code -ne 0; $i++) { Start-Sleep -Milliseconds 250 }
+            Start-Sleep 2
+
+            # Demo clipboard history.
+            foreach ($t in @(
+              'https://github.com/dalcorsogabriel/keywright',
+              "fn main() {`n    println!(`"Hello from Keywright`");`n}",
+              'Meeting moved to Thursday 10:30 — room 4B',
+              '#8F4F12',
+              'Grazie mille! See you at the conference.'
+            )) { Set-Clipboard $t; Start-Sleep -Milliseconds 900 }
+            $img = New-Object System.Drawing.Bitmap 480, 300
+            $gi = [System.Drawing.Graphics]::FromImage($img)
+            $gi.SmoothingMode = 'AntiAlias'
+            $br = New-Object System.Drawing.Drawing2D.LinearGradientBrush ([System.Drawing.Point]::new(0, 0)), ([System.Drawing.Point]::new(480, 300)), ([System.Drawing.Color]::FromArgb(255, 143, 79, 18)), ([System.Drawing.Color]::FromArgb(255, 232, 176, 96))
+            $gi.FillRectangle($br, 0, 0, 480, 300)
+            $gi.FillEllipse((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(90, 255, 255, 255))), 260, 40, 180, 180)
+            $gi.FillRectangle((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(70, 255, 255, 255))), 40, 190, 220, 60)
+            $gi.Dispose()
+            [System.Windows.Forms.Clipboard]::SetImage($img); $img.Dispose(); Start-Sleep 2
+            Set-Clipboard 'Ship v0.1.0 preview build'; Start-Sleep 1
+
+            # Settings pages.
+            [void](T 'run', 'settings.page:home'); Start-Sleep 3
+            $set = [W]::GetForegroundWindow()
+            [void][W]::MoveWindow($set, 120, 60, 1120, 760, $true); Start-Sleep 2
+            foreach ($pg in 'home', 'shortcuts', 'keyboard', 'windows', 'clipboard', 'snippets', 'audio') {
+              [void](T 'run', "settings.page:$pg"); Start-Sleep 2
+              [W]::SetCursorPos($screen.Width - 5, $screen.Height - 60) | Out-Null
+              GrabWin $set "$theme-settings-$pg"
+            }
+            [void](T 'run', 'settings.page:home'); Start-Sleep 2
+
+            # Palette over the settings window, with a sum.
+            $before = [W]::Windows([uint32]$p.Id)
+            [void](T 'run', 'palette.open'); Start-Sleep 2
+            $pal = NewWin $before ([uint32]$p.Id)
+            if ($pal) {
+              GrabWin $pal "$theme-palette"
+              GrabUnion @($set, $pal) "$theme-hero"
+              [System.Windows.Forms.SendKeys]::SendWait('1366*0.75'); Start-Sleep 1
+              GrabWin $pal "$theme-palette-calc"
+            }
+            [void](T 'run', 'popup.close'); Start-Sleep 1
+
+            foreach ($a in 'clipboard.open', 'help.cheatsheet', 'shelf.toggle', 'everything.search') {
+              $before = [W]::Windows([uint32]$p.Id)
+              [void](T 'run', $a); Start-Sleep 2
+              $w = NewWin $before ([uint32]$p.Id)
+              if ($w) { GrabWin $w "$theme-$a" } else { "no new window for $a" }
+              if ($a -eq 'shelf.toggle') { [void](T 'run', 'shelf.close') } else { [void](T 'run', 'popup.close') }
+              Start-Sleep 1
+            }
+
+            # Recording indicator.
+            $before = [W]::Windows([uint32]$p.Id)
+            [void](T 'run', 'macro.record_toggle'); Start-Sleep 2
+            $w = NewWin $before ([uint32]$p.Id)
+            if ($w) { GrabWin $w "$theme-recording" }
+            [void](T 'run', 'macro.record_toggle'); Start-Sleep 1
+
+            [void](T 'quit'); Start-Sleep 2
+            if (-not $p.HasExited) { $p.Kill() }
+            Remove-Item (Join-Path $env:LOCALAPPDATA 'Keywright') -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          Get-ChildItem shots | Select-Object Name, Length
+          exit 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: showcase
+          path: shots/
