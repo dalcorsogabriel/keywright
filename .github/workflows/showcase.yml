@@ -1,7 +1,8 @@
 name: Showcase screenshots
 
 # Takes clean, window-only screenshots for the README with demo data, in the
-# light and dark themes. Uses the exe from the latest green CI run on main.
+# light and dark themes. Uses the exe from the latest green CI run on main;
+# the images in docs/images are composed from its artifact.
 on:
   push:
     paths: ['.github/workflows/showcase.yml']
