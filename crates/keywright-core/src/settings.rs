@@ -63,6 +63,9 @@ pub struct General {
     /// Name of the profile these settings were loaded from or saved as
     /// ("" = none). See [`crate::profiles`].
     pub profile: String,
+    /// Look for a new version once a day (off: Keywright makes no network
+    /// request unless asked, D-034).
+    pub check_updates: bool,
 }
 
 impl Default for General {
@@ -74,6 +77,7 @@ impl Default for General {
             welcome_done: false,
             osd: true,
             profile: String::new(),
+            check_updates: false,
         }
     }
 }

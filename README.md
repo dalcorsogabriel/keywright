@@ -41,7 +41,7 @@ engine and one settings window**, and stays out of the way.
 |---|---|
 | 🪶 **Light** | ~9 MB of memory and ~0.05 % CPU when idle; popups open in ~35 ms |
 | ⌨️ **Keyboard-first** | Every action has a shortcut and lives in the command palette |
-| 🔒 **Private** | No telemetry, no network, no accounts; clipboard and macros encrypted on disk |
+| 🔒 **Private** | No telemetry, no accounts, no network unless you check for updates; clipboard and macros encrypted on disk |
 | 📦 **Portable** | A single exe; no installer, no administrator rights |
 | 🎛️ **No config files needed** | Everything is set in the app; TOML files are there if you want them |
 
@@ -157,7 +157,7 @@ keywright run <action>          e.g. keywright run clipboard.open
 
 ## Privacy
 
-- No telemetry, no network calls, no accounts. Everything stays on your PC.
+- No telemetry, no accounts. Everything stays on your PC. The only network request is the optional update check (off by default): a plain request for the public release list.
 - Clipboard history and macros are encrypted at rest (XChaCha20-Poly1305 with
   a key protected by Windows DPAPI).
 - Keys are only recorded during a macro recording you started, with a

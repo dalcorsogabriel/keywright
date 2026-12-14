@@ -69,6 +69,25 @@ pub enum Event {
     Toast(String),
     Resumed,
     TaskbarCreated,
+    /// Result of an update check; `manual` when the user asked for it.
+    UpdateChecked {
+        result: Result<Option<keywright_core::update::Release>, String>,
+        manual: bool,
+    },
+    /// The new exe is in place and started (Ok), or why not.
+    UpdateInstalled(Result<(), String>),
+}
+
+/// Where the update check stands.
+#[derive(Clone, Debug, Default)]
+pub enum UpdateState {
+    #[default]
+    Idle,
+    Checking,
+    UpToDate,
+    Available(keywright_core::update::Release),
+    Installing,
+    Failed(String),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -135,6 +154,7 @@ pub struct Keywright {
     pub crashed_before: bool,
     /// Settings page to show when the window opens.
     pub settings_page: Option<String>,
+    pub update: UpdateState,
 }
 
 impl Global for Keywright {}
@@ -230,6 +250,9 @@ pub fn run(keys: Option<PathBuf>) -> ExitCode {
     let Some(dirs) = Dirs::from_env() else {
         return ExitCode::FAILURE;
     };
+    // After an update: let the old process quit first (it holds the
+    // single-instance mutex), and remove the copy it left.
+    super::update::after_restart();
     let sid = pipe::user_sid().unwrap_or_else(|_| "unknown".into());
 
     // Single instance (D-011): a second launch asks the first to show itself.
@@ -547,6 +570,7 @@ fn start(cx: &mut App, dirs: Dirs, sid: String, keys: Option<PathBuf>, crashed_b
         awake: false,
         crashed_before,
         settings_page: None,
+        update: UpdateState::Idle,
     });
     apply_keyboard(cx);
     {
@@ -591,6 +615,121 @@ fn start(cx: &mut App, dirs: Dirs, sid: String, keys: Option<PathBuf>, crashed_b
         }
     })
     .detach();
+    // Daily update check, only when turned on (first one a few minutes
+    // after start, so it never slows the start).
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(UPDATE_FIRST).await;
+        loop {
+            cx.update(|cx| {
+                if cx.global::<Keywright>().settings.general.check_updates {
+                    check_updates(false, cx);
+                }
+            });
+            cx.background_executor().timer(UPDATE_EVERY).await;
+        }
+    })
+    .detach();
+}
+
+const UPDATE_FIRST: Duration = Duration::from_secs(180);
+const UPDATE_EVERY: Duration = Duration::from_secs(24 * 3600);
+
+/// Starts an update check on a thread. `manual`: the user asked (the
+/// result is always shown); otherwise only a new version is announced.
+pub fn check_updates(manual: bool, cx: &mut App) {
+    let st = cx.global_mut::<Keywright>();
+    if matches!(st.update, UpdateState::Checking | UpdateState::Installing) {
+        return;
+    }
+    st.update = UpdateState::Checking;
+    let events = st.events.clone();
+    std::thread::spawn(move || {
+        let result = super::update::check();
+        let _ = events.unbounded_send(Event::UpdateChecked { result, manual });
+    });
+    cx.refresh_windows();
+}
+
+fn install_update(cx: &mut App) -> Result<String, ActionError> {
+    let st = cx.global_mut::<Keywright>();
+    let UpdateState::Available(r) = st.update.clone() else {
+        return fail(st.tr(
+            "No update found yet: check for updates first",
+            "Nenhuma atualização encontrada: procure atualizações antes",
+        ));
+    };
+    st.update = UpdateState::Installing;
+    let events = st.events.clone();
+    let msg = st.tr("Downloading the update…", "Baixando a atualização…");
+    ui::osd::show(msg, cx);
+    std::thread::spawn(move || {
+        let _ = events.unbounded_send(Event::UpdateInstalled(super::update::install(&r)));
+    });
+    cx.refresh_windows();
+    Ok("installing".into())
+}
+
+fn update_result(ev: Event, cx: &mut App) {
+    let mut toast: Option<String> = None;
+    match ev {
+        Event::UpdateChecked { result, manual } => {
+            let st = cx.global_mut::<Keywright>();
+            let pt = st.pt();
+            st.update = match result {
+                Ok(Some(r)) => {
+                    let title = format!("Keywright {}", r.tag.trim_start_matches('v'));
+                    let body = if pt {
+                        "Nova versão disponível. Configurações → Sobre para atualizar."
+                    } else {
+                        "A new version is available. Settings → About to update."
+                    };
+                    st.balloon_info(&title, body);
+                    UpdateState::Available(r)
+                }
+                Ok(None) => {
+                    if manual {
+                        toast = Some(
+                            st.tr("Keywright is up to date", "O Keywright está atualizado")
+                                .into(),
+                        );
+                    }
+                    UpdateState::UpToDate
+                }
+                Err(e) => {
+                    st.log.line(&format!("update check: {e}"));
+                    if manual {
+                        toast = Some(format!(
+                            "{} {e}",
+                            st.tr("Update check failed:", "Falha ao procurar atualização:")
+                        ));
+                    }
+                    UpdateState::Failed(e)
+                }
+            };
+        }
+        Event::UpdateInstalled(Ok(())) => {
+            cx.global_mut::<Keywright>()
+                .log
+                .line("update installed, restarting");
+            quit_app(cx);
+            return;
+        }
+        Event::UpdateInstalled(Err(e)) => {
+            let st = cx.global_mut::<Keywright>();
+            st.log.line(&format!("update install: {e}"));
+            toast = Some(format!(
+                "{} {e}",
+                st.tr("Update failed:", "A atualização falhou:")
+            ));
+            st.update = UpdateState::Failed(e);
+        }
+        _ => {}
+    }
+    if let Some(t) = toast {
+        ui::osd::show(&t, cx);
+    }
+    refresh_menu(cx);
+    cx.refresh_windows();
 }
 
 /// Hourly: drop clipboard items older than the limit.
@@ -691,6 +830,21 @@ pub fn refresh_menu(cx: &mut App) {
     };
     items.push(MenuItem::Header(header));
     items.push(MenuItem::Separator);
+    if let UpdateState::Available(r) = &st.update {
+        let v = r.tag.trim_start_matches('v');
+        let text = if st.pt() {
+            format!("Atualizar para a {v} e reiniciar")
+        } else {
+            format!("Update to {v} and restart")
+        };
+        actions.push("app.install_update".to_string());
+        items.push(MenuItem::Item {
+            id: actions.len() as u32,
+            text,
+            checked: false,
+        });
+        items.push(MenuItem::Separator);
+    }
     let mut add = |items: &mut Vec<MenuItem>, id: &str, text: String, checked: bool| {
         actions.push(id.to_string());
         items.push(MenuItem::Item {
@@ -858,6 +1012,7 @@ fn handle(ev: Event, cx: &mut App) {
             st.tray.balloon(Balloon::Error, "Keywright", &msg);
         }
         Event::Toast(msg) => ui::osd::show(&msg, cx),
+        ev @ (Event::UpdateChecked { .. } | Event::UpdateInstalled(_)) => update_result(ev, cx),
         Event::Resumed => {
             cx.global::<Keywright>().send(Request::Reinstall);
         }
@@ -1245,6 +1400,11 @@ pub fn run_action(name: &str, cx: &mut App) -> Result<String, ActionError> {
             ui::mixer::toggle(cx);
             Ok("mixer".into())
         }
+        "app.check_updates" => {
+            check_updates(true, cx);
+            Ok("checking for updates".into())
+        }
+        "app.install_update" => install_update(cx),
         "network.open" => {
             ui::network::toggle(cx);
             Ok("network".into())

@@ -370,6 +370,13 @@ Research inputs: [Phase A](docs/research/01-phase-a-modules-1-3.md), [Phase B](d
 - **Decision.** `SHCreateDataObject` + `SetData` (HGLOBAL) + `SHDoDragDrop` with the shell's default drop source; images also go out as a PNG file in a temp folder we clean. The drag runs from a spawned task, never inside a GPUI event handler, because the OLE drag loop pumps window messages (D-023).
 - **Why.** No custom `IDropSource` / `IDataObject` COM classes to maintain; the shell's objects already handle formats and cursors.
 
+## D-034 · Update check is opt-in; install is one click — `Accepted` (2026-12-14)
+
+- **Decision.** Settings → About has "Check now" and a "Check once a day" switch that is **off by default**. A check is one HTTPS GET of the public GitHub release list (`api.github.com/repos/dalcorsogabriel/keywright/releases`) through WinHTTP, with the generic User-Agent `Keywright-Updater` and nothing else. A newer release is announced (balloon, tray item, About page); it is installed only when the user presses "Update and restart": the single exe and `SHA256SUMS.txt` are downloaded, the hash is checked with Windows' BCrypt, the running exe is renamed to `.old`, the new one takes its place and starts once the old process has quit (`KEYWRIGHT_WAIT_PID`); the `.old` file is removed on the next start. Copies under Scoop or winget are told to update through them.
+- **Why.** "Everything local" is a core promise: an automatic request on by default would break it. A silent install would replace code without the user seeing it; one click keeps them in control. WinHTTP and BCrypt come with Windows, so no HTTP or crypto crate is added.
+- **Limits.** The checksum comes from the same release as the exe, so it catches corrupted downloads, not a compromised GitHub account; code signing (D-014) is what will close that gap. While the repository is private GitHub answers 404 and the check reports that.
+- **Rejected.** Auto-install in the background; a separate updater exe; checking on every start.
+
 ## D-033 · Quick actions stay conservative — `Accepted` (2026-12-14)
 
 - **Decision.** "Clean temporary files" only touches the user's `%TEMP%`, only items not modified for 24 hours, never follows links, and leaves anything in use. "Empty the Recycle Bin" keeps Windows' own confirmation. "Restart Explorer" ends the shell process found through `GetShellWindow` (the user's own, no admin) and starts `explorer.exe` only if Windows does not within six seconds. The network popup reads adapters and listeners with IP Helper and never contacts the internet, so there is no public IP lookup.

@@ -19,6 +19,7 @@ pub mod shell;
 pub mod store;
 pub mod system;
 pub mod tray;
+pub mod update;
 
 /// UTF-16, NUL-terminated.
 pub fn wide(s: &str) -> Vec<u16> {

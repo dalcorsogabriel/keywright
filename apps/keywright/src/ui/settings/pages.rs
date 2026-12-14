@@ -104,6 +104,99 @@ fn open_button(id: &'static str, label: &'static str, action: &'static str) -> B
 }
 
 impl SettingsView {
+    /// Update check: switch, status and the button that fits it.
+    fn updates(&self, state: app::UpdateState, narrow: bool, cx: &mut Context<Self>) -> Div {
+        use app::UpdateState as U;
+        let p = pt(cx);
+        let (title, desc): (String, String) = match &state {
+            U::Idle => (
+                tr(p, "Not checked yet", "Ainda não verificado").into(),
+                String::new(),
+            ),
+            U::Checking => (tr(p, "Checking…", "Verificando…").into(), String::new()),
+            U::UpToDate => (
+                tr(
+                    p,
+                    "You have the latest version",
+                    "Você tem a versão mais recente",
+                )
+                .into(),
+                String::new(),
+            ),
+            U::Available(r) => (
+                format!(
+                    "{} {}",
+                    tr(p, "New version:", "Nova versão:"),
+                    r.tag.trim_start_matches('v')
+                ),
+                r.notes.lines().take(6).collect::<Vec<_>>().join("\n"),
+            ),
+            U::Installing => (
+                tr(p, "Downloading and checking…", "Baixando e conferindo…").into(),
+                String::new(),
+            ),
+            U::Failed(e) => (
+                tr(p, "Could not check", "Não foi possível verificar").into(),
+                e.clone(),
+            ),
+        };
+        let control: AnyElement = match &state {
+            U::Available(r) => {
+                let page = r.page.clone();
+                h_flex()
+                    .gap_1()
+                    .child(
+                        Button::new("ab-notes")
+                            .ghost()
+                            .small()
+                            .label(tr(p, "Release notes", "Novidades"))
+                            .on_click(move |_, _, _| shell::open_str(&page)),
+                    )
+                    .child(
+                        Button::new("ab-install")
+                            .primary()
+                            .small()
+                            .label(tr(p, "Update and restart", "Atualizar e reiniciar"))
+                            .on_click(|_, _, cx| {
+                                cx.defer(|cx| {
+                                    let _ = app::run_action("app.install_update", cx);
+                                })
+                            }),
+                    )
+                    .into_any_element()
+            }
+            _ => Button::new("ab-check")
+                .outline()
+                .small()
+                .label(tr(p, "Check now", "Verificar agora"))
+                .disabled(matches!(state, U::Checking | U::Installing))
+                .on_click(|_, _, cx| {
+                    cx.defer(|cx| {
+                        let _ = app::run_action("app.check_updates", cx);
+                    })
+                })
+                .into_any_element(),
+        };
+        v_flex()
+            .gap_2()
+            .child(group(tr(p, "Updates", "Atualizações"), None, cx))
+            .child(
+                card(cx)
+                    .child(row(&title, &desc, control, narrow, cx))
+                    .child(row(
+                        tr(p, "Check once a day", "Verificar uma vez por dia"),
+                        tr(
+                            p,
+                            "Asks GitHub for the list of releases; nothing about you or this PC is sent. Updates are only installed when you press the button, after checking the download's checksum.",
+                            "Pede ao GitHub a lista de versões; nada sobre você ou este PC é enviado. A atualização só é instalada quando você clica no botão, depois de conferir o checksum do download.",
+                        ),
+                        sw!(cx, "ab-upd", general.check_updates),
+                        narrow,
+                        cx,
+                    )),
+            )
+    }
+
     pub(super) fn home(&mut self, narrow: bool, _: &mut Window, cx: &mut Context<Self>) -> Div {
         let p = pt(cx);
         let t = cx.theme().clone();
@@ -1370,6 +1463,7 @@ impl SettingsView {
         let config = k.dirs.config.display().to_string();
         let data = k.dirs.data.display().to_string();
         let log = k.log.path().display().to_string();
+        let update = k.update.clone();
         let info = format!(
             "Keywright {}\nportable: {portable}\nconfig: {config}\ndata: {data}\npaused: {}\ninput engine: {}\nkeyboard problems: {}\nconfig error: {}",
             keywright_core::VERSION,
@@ -1415,6 +1509,7 @@ impl SettingsView {
                             )),
                     ),
             )
+            .child(self.updates(update, narrow, cx))
             .child(
                 v_flex()
                     .gap_2()
@@ -1422,8 +1517,8 @@ impl SettingsView {
                     .child(widgets::note(
                         tr(
                             p,
-                            "No telemetry and no network use: nothing leaves this PC. The clipboard history and macros are encrypted with your Windows account. Keys are only recorded during a macro recording you start, shown by the red recording pill, and while you set a shortcut on the Shortcuts page.",
-                            "Sem telemetria e sem uso de rede: nada sai deste PC. O histórico e as macros são criptografados com a sua conta do Windows. Teclas só são gravadas durante uma gravação de macro iniciada por você, indicada pela pílula vermelha, e enquanto você define um atalho na página Atalhos.",
+                            "No telemetry: nothing about you leaves this PC. The only network request is the update check, and only when you turn it on or press Check now. The clipboard history and macros are encrypted with your Windows account. Keys are only recorded during a macro recording you start, shown by the red recording pill, and while you set a shortcut on the Shortcuts page.",
+                            "Sem telemetria: nada sobre você sai deste PC. O único acesso à rede é a busca de atualização, e só se você ligá-la ou clicar em Verificar agora. O histórico e as macros são criptografados com a sua conta do Windows. Teclas só são gravadas durante uma gravação de macro iniciada por você, indicada pela pílula vermelha, e enquanto você define um atalho na página Atalhos.",
                         ),
                         Tone::Success,
                         cx,

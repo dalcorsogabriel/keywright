@@ -135,6 +135,11 @@ To request a feature, add a line under "Requests".
 ## 11 · Clipboard menu
 - 🔧 Right-click an item: paste, paste as plain text, copy without pasting, open link, open / show files, add files to the shelf, pin, delete
 
+## 12 · Updates
+- ✅ "Check now" runs in CI without crashing (GitHub answers 404 while the repository is private)
+- 🔧 Opt-in daily check (off by default); balloon, tray item and About page when a new version exists
+- 🔧 "Update and restart": downloads the single exe, verifies SHA-256 against `SHA256SUMS.txt`, swaps the exe and restarts (D-034). *Needs a public repository and a second release to test end to end*
+
 ## Settings
 - 🔧 Number fields accept typed values (Enter or leaving the field saves; out-of-range values are clamped) as well as − / + buttons
 

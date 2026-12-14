@@ -561,6 +561,22 @@ pub const ACTIONS: &[ActionInfo] = &[
         "What Keywright did (never what you typed).",
         "O que o Keywright fez (nunca o que você digitou)."
     ),
+    a!(
+        "app.check_updates",
+        General,
+        "Check for updates",
+        "Procurar atualizações",
+        "Asks GitHub whether a newer Keywright exists. Nothing about you is sent.",
+        "Pergunta ao GitHub se há um Keywright mais novo. Nada sobre você é enviado."
+    ),
+    a!(
+        "app.install_update",
+        General,
+        "Install the update and restart",
+        "Instalar a atualização e reiniciar",
+        "Downloads the new version, checks it against its checksum and restarts.",
+        "Baixa a nova versão, confere com o checksum e reinicia."
+    ),
     // System (quick actions)
     a!(
         "network.open",

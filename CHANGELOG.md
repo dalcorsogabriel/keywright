@@ -13,6 +13,9 @@ All notable changes to Keywright. Versions follow [Semantic Versioning](https://
   empty the Recycle Bin, restart Explorer, turn the screen off, lock the PC.
 - Right-click menus in search results, the shelf, clipboard history, the
   mixer and the network popup.
+- Updates: "Check now" in Settings → About, an optional daily check (off by
+  default) and "Update and restart", which verifies the download's SHA-256
+  before replacing the exe.
 - Shelf: select several items (click, Ctrl, Shift, or draw a box) and drag
   them out together.
 
