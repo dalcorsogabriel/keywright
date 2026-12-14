@@ -85,18 +85,11 @@ with the keyboard or by dropping with Shift. No DLL injection.
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/windows-dark.png"><img src="docs/images/windows-light.png" alt="Window settings"></picture></p>
 
-### Snippets, macros and more
+### Snippets and macros
+Type a trigger anywhere and it becomes text, with variables for the date, time
+and clipboard. Espanso match files can be imported.
 
-<table>
-  <tr>
-    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/snippets-dark.png"><img src="docs/images/snippets-light.png" alt="Snippet editor"></picture></td>
-    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/keyboard-dark.png"><img src="docs/images/keyboard-light.png" alt="Hyper key settings"></picture></td>
-  </tr>
-  <tr>
-    <td align="center"><sub>Text expansion with variables; imports Espanso files</sub></td>
-    <td align="center"><sub>Choose the Hyper key, remap keys, navigation layer</sub></td>
-  </tr>
-</table>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/snippets-dark.png"><img src="docs/images/snippets-light.png" alt="Snippet editor"></picture></p>
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/recording-dark.png"><img src="docs/images/recording-light.png" alt="Recording indicator"></picture><br>
 <sub>Keys are recorded only while you record a macro, and you always see it.</sub></p>
