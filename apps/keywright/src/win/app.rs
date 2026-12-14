@@ -1761,7 +1761,14 @@ fn reload(which: Cfg, announce: bool, cx: &mut App) -> Result<(), String> {
                 Ok(s) => {
                     st.settings = s.normalized();
                     apply_settings(cx);
-                    Ok(())
+                    // In advanced mode the keymap comes from keys.toml; if that
+                    // file is broken, say so instead of reporting success
+                    // (both files can change in the same batch).
+                    let st = cx.global::<Keywright>();
+                    match st.keyboard_problems.first() {
+                        Some(e) if st.settings.keyboard.advanced_file => Err(e.clone()),
+                        _ => Ok(()),
+                    }
                 }
                 Err(e) => Err(e),
             }
