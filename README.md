@@ -1,57 +1,137 @@
-# Keywright
+<p align="center">
+  <img src="docs/images/logo.svg" width="88" alt="Keywright logo">
+</p>
 
-**A light, keyboard-first utility suite for Windows 11, written in Rust.**
+<h1 align="center">Keywright</h1>
 
-Keywright puts the small tools you reach for all day into one fast tray app:
-a Hyper key with layers, rebindable global shortcuts, app launchers, a macro
-recorder, Alt+drag window moving and resizing with magnetic edges and zones,
-an encrypted clipboard history, text expansion, a per-app audio mixer, a
-floating shelf and a search popup backed by Everything.
+<p align="center">
+  <b>Keyboard-first power tools for Windows 11, in one tiny tray app.</b><br>
+  Hyper key · window snapping · encrypted clipboard · snippets · macros · per-app audio
+</p>
 
-Everything is configured in the app. No files to edit unless you want to.
+<p align="center">
+  <a href="https://github.com/dalcorsogabriel/keywright/actions/workflows/ci.yml"><img src="https://github.com/dalcorsogabriel/keywright/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <img src="https://img.shields.io/badge/Windows-11-0078D4" alt="Windows 11">
+  <img src="https://img.shields.io/badge/written%20in-Rust-B7410E" alt="Rust">
+  <img src="https://img.shields.io/badge/license-GPL--3.0-8F4F12" alt="GPL-3.0">
+  <img src="https://img.shields.io/badge/telemetry-none-2E7D32" alt="No telemetry">
+</p>
 
-> **Status: pre-release.** All eight modules and the settings window are
-> built, and every commit is built and smoke-tested on Windows in CI. Parts
-> that need a physical keyboard or mouse (the Hyper key itself, text
-> expansion, Alt+drag) cannot be exercised by CI and are being tested on
-> real hardware. See [FEATURES.md](FEATURES.md) for the exact state of each
-> feature.
+<p align="center">
+  <a href="https://github.com/dalcorsogabriel/keywright/releases">Download</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#default-shortcuts">Shortcuts</a> ·
+  <a href="#privacy">Privacy</a> ·
+  <a href="FEATURES.md">Status</a>
+</p>
 
-## What it does
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.png"><img src="docs/images/hero-light.png" alt="Keywright settings window with the command palette open"></picture>
+</p>
+
+## Why Keywright
+
+Most power users on Windows run four or five small tools side by side: one for
+a Hyper key, one for Alt+drag, one for clipboard history, one for text
+expansion, one for volume. Each installs its own keyboard hook, its own tray
+icon and its own settings format. Keywright does all of it with **one input
+engine and one settings window**, and stays out of the way.
+
+| | |
+|---|---|
+| 🪶 **Light** | ~9 MB of memory and ~0.05 % CPU when idle; popups open in ~35 ms |
+| ⌨️ **Keyboard-first** | Every action has a shortcut and lives in the command palette |
+| 🔒 **Private** | No telemetry, no network, no accounts; clipboard and macros encrypted on disk |
+| 📦 **Portable** | A single exe; no installer, no administrator rights |
+| 🎛️ **No config files needed** | Everything is set in the app; TOML files are there if you want them |
+
+<sub>Numbers measured on the Windows CI runner for every commit; see [docs/SPEC-AUDIT.md](docs/SPEC-AUDIT.md).</sub>
+
+## Features
+
+### Command palette
+Every command, app, snippet, macro and setting in one search box, with the
+shortcut next to each. Type a sum and it becomes a calculator.
+
+<table>
+  <tr>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/palette-calc-dark.png"><img src="docs/images/palette-calc-light.png" alt="Command palette used as a calculator"></picture></td>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/cheatsheet-dark.png"><img src="docs/images/cheatsheet-light.png" alt="Shortcut sheet shown while holding Hyper"></picture></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Calculator in the palette</sub></td>
+    <td align="center"><sub>Hold Hyper to see every shortcut</sub></td>
+  </tr>
+</table>
+
+### Clipboard history
+Text, images, files and rich text, encrypted on disk. Fuzzy search, pins,
+plain-text paste, quick transforms, and drag any item into another app.
+Password managers are skipped automatically.
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/clipboard-image-dark.png"><img src="docs/images/clipboard-image-light.png" alt="Clipboard history with an image preview"></picture></p>
+
+### Hyper key and shortcuts
+CapsLock becomes **Hyper** when held and Esc when tapped (or pick another key).
+Record any shortcut by pressing it; conflicts and keys Windows already uses are
+flagged before you save. Hyper shortcuts can be limited to one app.
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/shortcuts-dark.png"><img src="docs/images/shortcuts-light.png" alt="Shortcuts page with the recorder"></picture></p>
+
+### Windows
+Hold Alt and drag anywhere in a window to move it; right-drag to resize.
+Windows stick to screen edges and to each other like magnets. Snap to zones
+with the keyboard or by dropping with Shift. No DLL injection.
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/windows-dark.png"><img src="docs/images/windows-light.png" alt="Window settings"></picture></p>
+
+### Snippets, macros and more
+
+<table>
+  <tr>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/snippets-dark.png"><img src="docs/images/snippets-light.png" alt="Snippet editor"></picture></td>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/keyboard-dark.png"><img src="docs/images/keyboard-light.png" alt="Hyper key settings"></picture></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Text expansion with variables; imports Espanso files</sub></td>
+    <td align="center"><sub>Choose the Hyper key, remap keys, navigation layer</sub></td>
+  </tr>
+</table>
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/recording-dark.png"><img src="docs/images/recording-light.png" alt="Recording indicator"></picture><br>
+<sub>Keys are recorded only while you record a macro, and you always see it.</sub></p>
+
+### Everything else
 
 | Module | In short |
 |---|---|
-| **Keyboard** | CapsLock (or another key you choose) becomes **Hyper** when held and Esc when tapped. Remap keys, globally or per app. |
-| **Shortcuts** | Every action has a shortcut you can record in the app, including double taps (Shift ×2). Hyper shortcuts can be limited to one app. Conflicts and keys Windows already uses are flagged before you save. |
-| **Launchers** | Open programs, folders, files or URLs with a shortcut. Pick from the Start menu or browse. |
-| **Windows** | Hold Alt (or Win) and drag anywhere in a window to move it; right-drag to resize. Edges and other windows pull the window in like a magnet; hold Ctrl to place it freely. Keyboard zones, topmost, transparency. |
-| **Clipboard** | Encrypted history of text, images (screenshots included), files and rich text. Fuzzy search, pins, plain-text paste, quick transforms. Skips password managers. |
-| **Snippets** | Type a trigger anywhere, get the replacement. Variables for date, time and clipboard. Imports Espanso match files. |
-| **Macros** | Record keys and clicks only when you start a recording (a red pill shows it). Edit steps, speed and repeats; bind a macro to a shortcut. |
-| **Audio** | Per-app volume mixer, mic mute, default output switch. |
-| **Search** | Instant file search through [Everything](https://www.voidtools.com/) if you have it installed. Keywright never bundles it. |
-| **Shelf** | A floating tray for files you are moving around. |
+| **Launchers** | Open or bring forward programs, folders, files and URLs with a shortcut |
+| **Macros** | Record keys and clicks, edit steps, speed and repeats, bind to a shortcut |
+| **Audio** | Per-app mixer, volume and mute for the app in front, solo, mic mute, output and mic switching, media keys |
+| **Search** | Instant file search through [Everything](https://www.voidtools.com/) if you have it (never bundled) |
+| **Shelf** | A floating tray for files you are moving around |
+| **Profiles** | Save settings under a name and switch with a shortcut |
+| **CLI** | `keywright run <action>` over a named pipe only your account can open |
 
-Also: a command palette (Hyper+Space) that finds actions, apps, snippets,
-macros and settings and doubles as a calculator; light and dark themes with
-Mica; English and Portuguese UI; works at 1366×768.
+English and Portuguese UI, light and dark themes, works at 1366×768.
 
 ## Install
 
 Keywright installs per user and never asks for administrator rights.
 
-- **Portable:** download `keywright.exe`, put it in any folder and run it.
-  Create an empty file named `keywright.portable` next to it to keep all
-  data in that folder.
-- **Releases, winget and Scoop** packages will follow the first public
-  release.
+1. Download the latest build from [Releases](https://github.com/dalcorsogabriel/keywright/releases).
+2. **Portable zip:** unzip anywhere and run `keywright.exe`; settings stay in that folder.
+   **Single exe:** run it from anywhere; settings go to your user profile.
+3. Hold CapsLock and press Space.
 
-Development builds are attached to each CI run as `keywright-dev-windows-x64`.
-They are not code-signed yet, so Windows SmartScreen may warn on first run.
+> [!NOTE]
+> Keywright is a **preview**. Builds are not code-signed yet, so Windows
+> SmartScreen may warn on first run; verify the download with `SHA256SUMS.txt`.
+> winget and Scoop packages will follow.
 
 ## Default shortcuts
 
-Hyper = hold CapsLock. Everything below can be changed in **Settings → Shortcuts**.
+Hyper = hold CapsLock. Everything can be changed in **Settings → Shortcuts**.
 
 | Shortcut | Action |
 |---|---|
@@ -59,6 +139,7 @@ Hyper = hold CapsLock. Everything below can be changed in **Settings → Shortcu
 | Hyper+V / Hyper+Shift+V | Clipboard history / paste as plain text |
 | Hyper+E | Search files (Everything) |
 | Hyper+M | Audio mixer |
+| Hyper+Shift+= / − / 0 | Volume up / down / mute for the app in front |
 | Hyper+X | Mute microphone |
 | Hyper+R / Hyper+P | Record macro / play last macro |
 | Hyper+Arrows | Move the window between zones |
@@ -66,11 +147,10 @@ Hyper = hold CapsLock. Everything below can be changed in **Settings → Shortcu
 | Hyper+T | Keep window on top |
 | Hyper+S | Shelf |
 | Hyper+, | Settings |
-| Hyper+/ | Cheat sheet |
+| Hyper+/ | Shortcut sheet |
 | Hyper+Esc | Pause everything |
 
-Keywright leaves Windows' own shortcuts (Win+V, Alt+Tab, Win+Shift+S…) alone
-by default.
+Keywright leaves Windows' own shortcuts (Win+V, Alt+Tab, Win+Shift+S…) alone.
 
 ## Command line
 
@@ -78,9 +158,6 @@ by default.
 keywright status | pause | resume | reload | quit
 keywright run <action>          e.g. keywright run clipboard.open
 ```
-
-The CLI talks to the running app over a named pipe that only your user
-account can open.
 
 ## Privacy
 

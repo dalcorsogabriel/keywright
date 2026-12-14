@@ -143,13 +143,20 @@ jobs:
             }
             [void](T 'run', 'popup.close'); Start-Sleep 1
 
-            foreach ($a in 'clipboard.open', 'help.cheatsheet', 'shelf.toggle', 'everything.search') {
+            foreach ($a in 'clipboard.open', 'help.cheatsheet', 'everything.search') {
               $before = [W]::Windows([uint32]$p.Id)
               [void](T 'run', $a); Start-Sleep 2
               $w = NewWin $before ([uint32]$p.Id)
-              if ($w) { GrabWin $w "$theme-$a" } else { "no new window for $a" }
-              if ($a -eq 'shelf.toggle') { [void](T 'run', 'shelf.close') } else { [void](T 'run', 'popup.close') }
-              Start-Sleep 1
+              if ($w) {
+                GrabWin $w "$theme-$a"
+                if ($a -eq 'clipboard.open') {
+                  # The second item is the picture: show its preview too.
+                  [W]::SetForegroundWindow($w) | Out-Null
+                  [System.Windows.Forms.SendKeys]::SendWait('{DOWN}'); Start-Sleep 1
+                  GrabWin $w "$theme-clipboard-image"
+                }
+              } else { "no new window for $a" }
+              [void](T 'run', 'popup.close'); Start-Sleep 1
             }
 
             # Recording indicator.
