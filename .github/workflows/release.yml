@@ -69,6 +69,8 @@ jobs:
           $skip = ($ref -eq 'refs/heads/main') -and -not $publish
           "publish=$($publish.ToString().ToLower())" >> $env:GITHUB_OUTPUT
           "skip=$($skip.ToString().ToLower())" >> $env:GITHUB_OUTPUT
+          # git ls-remote exits 2 for "no such tag"; that is not a failure.
+          exit 0
       - name: Build (locked, release)
         if: steps.v.outputs.skip != 'true'
         run: cargo build --release --locked -p keywright
