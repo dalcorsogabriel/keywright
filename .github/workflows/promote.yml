@@ -1,0 +1,94 @@
+name: Promote
+
+# Keeps the repository's topics set and publishes each release to winget.
+# Needs the repository secret PROMO_TOKEN: a classic personal access token of
+# the repository owner with the `public_repo` scope (winget submissions are
+# pull requests to microsoft/winget-pkgs from the owner's fork, which the
+# default GITHUB_TOKEN cannot open). Without the secret the job only prints a
+# notice.
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/promote.yml']
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+
+concurrency:
+  group: promote
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  PACKAGE_ID: dalcorsogabriel.Keywright
+  TOPICS: windows windows-11 rust productivity clipboard-manager hotkeys text-expander window-manager capslock volume-mixer utilities powertoys-alternative
+
+jobs:
+  promote:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: windows-latest
+    env:
+      TOKEN: ${{ secrets.PROMO_TOKEN }}
+    steps:
+      - name: Token present?
+        id: t
+        shell: pwsh
+        run: |
+          if ([string]::IsNullOrEmpty($env:TOKEN)) {
+            "::notice::PROMO_TOKEN is not set; nothing to do. See packaging/README.md."
+            "ok=false" >> $env:GITHUB_OUTPUT
+          } else { "ok=true" >> $env:GITHUB_OUTPUT }
+      # This repository uses SHA-256 git objects, which actions/checkout cannot fetch.
+      - name: Checkout (SHA-256 repository)
+        if: steps.t.outputs.ok == 'true'
+        shell: bash
+        env:
+          GT: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GT" | base64 | tr -d '\n')"
+          git -c http.extraheader="$auth" fetch -q --depth=1 origin main
+          git checkout -q --detach FETCH_HEAD
+          git log -1 --oneline
+      - name: Topics
+        if: steps.t.outputs.ok == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.PROMO_TOKEN }}
+        run: |
+          $a = @()
+          foreach ($t in $env:TOPICS.Split(' ')) { $a += @('-f', "names[]=$t") }
+          gh api -X PUT "repos/${{ github.repository }}/topics" @a --jq '.names | join(", ")'
+          if ($LASTEXITCODE -ne 0) { throw 'setting topics failed (does the token have public_repo?)' }
+      - name: winget
+        if: steps.t.outputs.ok == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.PROMO_TOKEN }}
+        run: |
+          $repo = '${{ github.repository }}'
+          $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          gh release view "v$v" --repo $repo *> $null
+          if ($LASTEXITCODE -ne 0) { "v$v is not released yet"; exit 0 }
+          $dir = 'manifests/d/dalcorsogabriel/Keywright'
+          gh api "repos/microsoft/winget-pkgs/contents/$dir/$v" *> $null
+          if ($LASTEXITCODE -eq 0) { "$env:PACKAGE_ID $v is already in winget"; exit 0 }
+          $open = gh pr list --repo microsoft/winget-pkgs --state open --search "$env:PACKAGE_ID $v in:title" --json url --jq '.[].url'
+          if ($open) { "a pull request is already open: $open"; exit 0 }
+          Invoke-WebRequest https://aka.ms/wingetcreate/latest -OutFile wingetcreate.exe
+          gh api "repos/microsoft/winget-pkgs/contents/$dir" *> $null
+          $known = $LASTEXITCODE -eq 0
+          if ($known) {
+            $url = "https://github.com/$repo/releases/download/v$v/keywright-$v-x64.exe"
+            .\wingetcreate.exe update $env:PACKAGE_ID --version $v --urls $url --submit --token $env:TOKEN
+          } elseif (Test-Path "packaging/winget/$v") {
+            .\wingetcreate.exe submit --token $env:TOKEN "packaging/winget/$v"
+          } else {
+            "::warning::$env:PACKAGE_ID is not in winget yet and packaging/winget/$v is missing"
+            exit 0
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'wingetcreate failed' }

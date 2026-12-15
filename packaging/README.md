@@ -38,3 +38,12 @@ For later versions, `wingetcreate update dalcorsogabriel.Keywright -v <version>
 
 Both stores scan the binary and unsigned builds can be flagged. SignPath
 Foundation signs open-source projects for free (D-014); see DECISIONS.md.
+
+## Automation (`promote.yml`)
+
+With the repository secret `PROMO_TOKEN` (a classic personal access token
+with the `public_repo` scope), the Promote workflow sets the repository topics
+and, after every release, submits the new version to winget: the first time
+from `winget/<version>/`, later with `wingetcreate update`. It skips versions
+already in winget or with an open pull request. Without the secret it does
+nothing.
