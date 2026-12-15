@@ -11,6 +11,8 @@
 
 <p align="center">
   <a href="https://github.com/dalcorsogabriel/keywright/actions/workflows/ci.yml"><img src="https://github.com/dalcorsogabriel/keywright/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/dalcorsogabriel/keywright/releases"><img src="https://img.shields.io/github/v/release/dalcorsogabriel/keywright?include_prereleases&label=release" alt="Latest release"></a>
+  <a href="https://github.com/dalcorsogabriel/keywright/releases"><img src="https://img.shields.io/github/downloads/dalcorsogabriel/keywright/total" alt="Downloads"></a>
   <img src="https://img.shields.io/badge/Windows-11-0078D4" alt="Windows 11">
   <img src="https://img.shields.io/badge/written%20in-Rust-B7410E" alt="Rust">
   <img src="https://img.shields.io/badge/license-GPL--3.0-8F4F12" alt="GPL-3.0">
@@ -27,6 +29,10 @@
 
 <p align="center">
   <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.png"><img src="docs/images/hero-light.png" alt="Keywright settings window with the command palette open"></picture>
+</p>
+
+<p align="center">
+  <img src="docs/images/tour.gif" width="720" alt="A short tour: settings, window moves, clipboard history, the command palette, snippets and the cheat sheet">
 </p>
 
 ## Why Keywright
@@ -117,6 +123,15 @@ English and Portuguese UI, light and dark themes, works at 1366×768.
 
 Keywright installs per user and never asks for administrator rights.
 
+**With Scoop:**
+
+```powershell
+scoop bucket add keywright https://github.com/dalcorsogabriel/keywright
+scoop install keywright
+```
+
+**By hand:**
+
 1. Download the latest build from [Releases](https://github.com/dalcorsogabriel/keywright/releases).
 2. **Portable zip:** unzip anywhere and run `keywright.exe`; settings stay in that folder.
    **Single exe:** run it from anywhere; settings go to your user profile.
@@ -125,7 +140,7 @@ Keywright installs per user and never asks for administrator rights.
 > [!NOTE]
 > Keywright is a **preview**. Builds are not code-signed yet, so Windows
 > SmartScreen may warn on first run; verify the download with `SHA256SUMS.txt`.
-> winget and Scoop packages will follow.
+> A winget package is on its way.
 
 ## Default shortcuts
 
@@ -186,7 +201,8 @@ Linux too: `cargo test -p keywright-core`.
 | [DECISIONS.md](DECISIONS.md) | Technical decisions and the alternatives we rejected |
 | [CHANGELOG.md](CHANGELOG.md) | What changed in each release |
 | [docs/SPEC-AUDIT.md](docs/SPEC-AUDIT.md) | Every original requirement and its status, with measured numbers |
-| [packaging/](packaging/) | Scoop manifest and winget steps |
+| [bucket/](bucket/) | Scoop manifest, updated by each release |
+| [packaging/](packaging/) | winget manifests and store steps |
 | [docs/DESIGN.md](docs/DESIGN.md) | Visual language |
 | [docs/LICENSING.md](docs/LICENSING.md) | License research and clean-room rules |
 | [docs/research/](docs/research/) | Module research |

@@ -1,24 +1,19 @@
 # Packaging
 
-Nothing here is published yet. Both stores need a public GitHub release
-(public download URL + `SHA256SUMS.txt`), so these steps run after the first
-tagged release (`release.yml`).
-
 ## Scoop
 
-`scoop/keywright.json` is a template for a Scoop bucket. It installs the
-portable zip, so settings and data live in Scoop's `persist` folder and
-survive updates.
+The bucket lives in this repository: [`bucket/keywright.json`](../bucket/keywright.json).
+It installs the portable zip, so settings and data live in Scoop's `persist`
+folder and survive updates.
 
-1. Create a bucket repository (e.g. `keywright-bucket`) and copy the manifest
-   into `bucket/keywright.json`.
-2. Fill in the real version and hash with Scoop's own tooling, from the bucket
-   repository:
-   `.\bin\checkver.ps1 keywright -Update`
-   (`checkver: github` finds the latest release; `autoupdate` reads the hash
-   from `SHA256SUMS.txt`.)
-3. Users then run `scoop bucket add keywright <bucket URL>` and
-   `scoop install keywright`.
+```powershell
+scoop bucket add keywright https://github.com/dalcorsogabriel/keywright
+scoop install keywright
+```
+
+Each automatic release rewrites the manifest's version, URL and hash
+(`release.yml`, step "Update Scoop manifest"), so `scoop update keywright`
+picks up new versions. `checkver`/`autoupdate` are kept for Scoop's own tooling.
 
 Autostart points at Scoop's `current\keywright.exe`, which stays valid across
 updates.
@@ -26,10 +21,20 @@ updates.
 ## winget
 
 winget manifests live in `microsoft/winget-pkgs` and are reviewed there.
-After a release, generate them from the release URL with Microsoft's
-`wingetcreate new <url of keywright-<version>-x64.exe>` and submit the pull
-request it prepares. The exe is a single portable binary, so the installer
-type is `portable`.
+`winget/<version>/` holds a ready set for the single exe (installer type
+`portable`, per-user scope).
 
-Both stores scan the binary. Unsigned builds can be flagged; code signing
-(SignPath Foundation, D-014) should come first.
+Submit from a Windows PC signed in to GitHub:
+
+```powershell
+winget install wingetcreate
+wingetcreate submit packaging\winget\0.3.0
+```
+
+For later versions, `wingetcreate update dalcorsogabriel.Keywright -v <version>
+-u <exe URL> --submit` builds the new manifests from the previous ones.
+
+## Code signing
+
+Both stores scan the binary and unsigned builds can be flagged. SignPath
+Foundation signs open-source projects for free (D-014); see DECISIONS.md.

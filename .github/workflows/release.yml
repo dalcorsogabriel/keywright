@@ -146,3 +146,28 @@ jobs:
             gh release create "v$v" dist/* --repo $repo --target '${{ github.sha }}' --title "Keywright $v" --notes $notes --prerelease
           }
           if ($LASTEXITCODE -ne 0) { throw 'publishing the release failed' }
+      # Point the Scoop manifest in bucket/ at the new zip. Written through the
+      # contents API, so no checkout push is needed; [skip ci] keeps CI quiet.
+      - name: Update Scoop manifest
+        if: steps.v.outputs.publish == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = '${{ steps.v.outputs.version }}'
+          $repo = '${{ github.repository }}'
+          $zip = "Keywright-$v-portable-x64.zip"
+          $hash = (Get-FileHash "dist/$zip" -Algorithm SHA256).Hash.ToLower()
+          $m = Get-Content bucket/keywright.json -Raw | ConvertFrom-Json
+          if ($m.version -eq $v) { "bucket already at $v"; exit 0 }
+          $m.version = $v
+          $m.architecture.'64bit'.url = "https://github.com/$repo/releases/download/v$v/$zip"
+          $m.architecture.'64bit'.hash = $hash
+          $json = ($m | ConvertTo-Json -Depth 10) -replace "`r`n", "`n"
+          $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($json + "`n"))
+          $sha = gh api "repos/$repo/contents/bucket/keywright.json?ref=main" --jq .sha
+          if ($LASTEXITCODE -ne 0) { throw 'could not read bucket/keywright.json' }
+          gh api -X PUT "repos/$repo/contents/bucket/keywright.json" `
+            -f message="Scoop: Keywright $v [skip ci]" -f content=$b64 -f sha=$sha -f branch=main | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'updating the Scoop manifest failed' }
+          "bucket/keywright.json -> $v ($hash)"

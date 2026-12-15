@@ -2,6 +2,13 @@
 
 All notable changes to Keywright. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+- Scoop bucket in this repository (`scoop bucket add keywright https://github.com/dalcorsogabriel/keywright`), updated by every release.
+- winget manifests for 0.3.0 in `packaging/winget/`, ready to submit.
+- README tour animation and release/download badges.
+
 ## 0.3.0 — 2026-12-15 (preview)
 
 ### Added
