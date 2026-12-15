@@ -2,7 +2,7 @@
 
 All notable changes to Keywright. Versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.2.1 — 2026-12-15 (preview)
 
 ### Fixed
 - Start with Windows silently stopped working when the exe was moved,
