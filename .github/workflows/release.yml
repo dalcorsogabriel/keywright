@@ -1,12 +1,18 @@
 name: Release
 
-# A tag like v0.1.0 builds, packs and publishes a GitHub pre-release. The tag
-# can be pushed with git or created from the GitHub "Draft a new release"
-# page; either way the files are attached to that release.
+# Publishes a GitHub pre-release with the portable zip, the single exe and
+# their checksums. Three ways in:
+# - a push to main that sets a new version in Cargo.toml: the release and
+#   its tag v<version> are created here, with that version's CHANGELOG
+#   section as notes (nothing happens when the tag already exists);
+# - a tag like v0.1.0 pushed with git;
+# - a release created from the GitHub "Draft a new release" page.
 # Running it by hand (workflow_dispatch) is a dry run that uploads the same
 # files as a workflow artifact instead.
 on:
   push:
+    branches: [main]
+    paths: ['Cargo.toml', '.github/workflows/release.yml']
     tags: ['v*']
   release:
     types: [published]
@@ -53,9 +59,21 @@ jobs:
           }
           "version=$crate" >> $env:GITHUB_OUTPUT
           "Version $crate"
+          # On main: release only a version that has no tag yet.
+          $publish = $ref.StartsWith('refs/tags/v')
+          if ($ref -eq 'refs/heads/main') {
+            git ls-remote --exit-code --tags origin "refs/tags/v$crate" *> $null
+            $publish = $LASTEXITCODE -ne 0
+            if (-not $publish) { "v$crate is already released; nothing to do" }
+          }
+          $skip = ($ref -eq 'refs/heads/main') -and -not $publish
+          "publish=$($publish.ToString().ToLower())" >> $env:GITHUB_OUTPUT
+          "skip=$($skip.ToString().ToLower())" >> $env:GITHUB_OUTPUT
       - name: Build (locked, release)
+        if: steps.v.outputs.skip != 'true'
         run: cargo build --release --locked -p keywright
       - name: Third-party notices
+        if: steps.v.outputs.skip != 'true'
         shell: pwsh
         run: |
           cargo install cargo-about --locked --version 0.9.3 --features cli
@@ -64,6 +82,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'cargo about generate failed' }
           if ((Get-Item THIRD_PARTY_NOTICES.md).Length -lt 2000) { throw 'notices look empty' }
       - name: Pack
+        if: steps.v.outputs.skip != 'true'
         shell: pwsh
         run: |
           $v = '${{ steps.v.outputs.version }}'
@@ -81,6 +100,7 @@ jobs:
           Pop-Location
           Remove-Item -Recurse "dist/$dir"
       - name: Smoke-test the packed exe
+        if: steps.v.outputs.skip != 'true'
         shell: pwsh
         run: |
           $v = '${{ steps.v.outputs.version }}'
@@ -89,11 +109,12 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $out -notmatch [regex]::Escape($v)) { throw "--version printed '$out'" }
           "ok: $out"
       - uses: actions/upload-artifact@v4
+        if: steps.v.outputs.skip != 'true'
         with:
           name: keywright-release-${{ steps.v.outputs.version }}
           path: dist/
       - name: Publish GitHub release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: steps.v.outputs.publish == 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -108,6 +129,10 @@ jobs:
           Not code-signed yet: SmartScreen may warn on first run. Verify downloads with ``SHA256SUMS.txt``.
           What works and what still needs real-hardware testing: see FEATURES.md.
           "@
+          # This version's section of the CHANGELOG, when there is one.
+          $log = Get-Content CHANGELOG.md -Raw
+          $m = [regex]::Match($log, "(?ms)^## $([regex]::Escape($v))\b[^\n]*\n(.*?)(?=^## |\z)")
+          if ($m.Success) { $notes = $m.Groups[1].Value.Trim() + "`n`n---`n`n" + $notes }
           $repo = '${{ github.repository }}'
           gh release view "v$v" --repo $repo *> $null
           if ($LASTEXITCODE -eq 0) {
@@ -115,6 +140,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'upload failed' }
             gh release edit "v$v" --repo $repo --title "Keywright $v" --notes $notes --prerelease
           } else {
-            gh release create "v$v" dist/* --repo $repo --title "Keywright $v" --notes $notes --prerelease
+            # From a push to main this also creates the tag on that commit.
+            gh release create "v$v" dist/* --repo $repo --target '${{ github.sha }}' --title "Keywright $v" --notes $notes --prerelease
           }
           if ($LASTEXITCODE -ne 0) { throw 'publishing the release failed' }
