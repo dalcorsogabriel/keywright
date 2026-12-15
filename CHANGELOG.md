@@ -2,7 +2,7 @@
 
 All notable changes to Keywright. Versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.3.0 — 2026-12-15 (preview)
 
 ### Added
 - Ghost window (Hyper+G): makes the window in front see-through, always on
