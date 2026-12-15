@@ -43,7 +43,7 @@ use super::launch::{self, AppEntry};
 use super::pipe::{self, Call};
 use super::store::{self, Store};
 use super::tray::{Balloon, MenuItem, Tray};
-use super::{audio, autostart, clip, crash, everything, hidden, net, shell, system};
+use super::{audio, autostart, clip, crash, everything, hidden, net, power, shell, system};
 use crate::ui::{self, Popup, text::Text};
 
 const RELOAD_DEBOUNCE: Duration = Duration::from_millis(150);
@@ -168,6 +168,10 @@ pub struct Keywright {
     pub settings_page: Option<String>,
     pub update: UpdateState,
     pub public_ip: PublicIp,
+    /// Windows made see-through and click-through, with how to undo it.
+    pub ghosts: Vec<(isize, winutil::Ghost)>,
+    /// Programs on a call (using the mic) and the sounds lowered for it.
+    in_call: Option<InCall>,
     /// Copy the public IP to the clipboard when the lookup answers.
     copy_public_ip: bool,
 }
@@ -261,7 +265,7 @@ pub fn now_secs() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-pub fn run(keys: Option<PathBuf>) -> ExitCode {
+pub fn run(keys: Option<PathBuf>, background: bool) -> ExitCode {
     let Some(dirs) = Dirs::from_env() else {
         return ExitCode::FAILURE;
     };
@@ -276,7 +280,9 @@ pub fn run(keys: Option<PathBuf>) -> ExitCode {
     let mutex: HANDLE = unsafe { CreateMutexW(None, false, &mutex_name) }.unwrap_or_default();
     // SAFETY: reads the thread's last error, set by CreateMutexW.
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
-        let _ = pipe::call(&sid, method::SHOW, Value::Null);
+        if !background {
+            let _ = pipe::call(&sid, method::SHOW, Value::Null);
+        }
         return ExitCode::SUCCESS;
     }
     let _keep = mutex;
@@ -290,7 +296,7 @@ pub fn run(keys: Option<PathBuf>) -> ExitCode {
         .with_quit_mode(QuitMode::Explicit)
         .run(move |cx| {
             init(cx);
-            start(cx, dirs, sid, keys, crashed_before);
+            start(cx, dirs, sid, keys, crashed_before, background);
             if let Some(note) = &autostart_note {
                 cx.global_mut::<Keywright>().log.line(note);
             }
@@ -437,7 +443,14 @@ fn keyboard_profile(st: &Keywright) -> (Option<Keymap>, Vec<(Chord, String)>, Ve
     (Some(c.keymap), c.global, c.problems)
 }
 
-fn start(cx: &mut App, dirs: Dirs, sid: String, keys: Option<PathBuf>, crashed_before: bool) {
+fn start(
+    cx: &mut App,
+    dirs: Dirs,
+    sid: String,
+    keys: Option<PathBuf>,
+    crashed_before: bool,
+    background: bool,
+) {
     audio::init_com();
     let mut log = Log::open(&dirs.log_file());
     log.line(&format!(
@@ -591,6 +604,8 @@ fn start(cx: &mut App, dirs: Dirs, sid: String, keys: Option<PathBuf>, crashed_b
         settings_page: None,
         update: UpdateState::Idle,
         public_ip: PublicIp::Unknown,
+        ghosts: Vec::new(),
+        in_call: None,
         copy_public_ip: false,
     });
     apply_keyboard(cx);
@@ -611,8 +626,32 @@ fn start(cx: &mut App, dirs: Dirs, sid: String, keys: Option<PathBuf>, crashed_b
         );
         st.balloon_info("Keywright", body);
     }
-    if !cx.global::<Keywright>().settings.general.welcome_done {
+    // The welcome page opens once, on a start by hand; a start at sign-in
+    // (--background) stays in the tray.
+    if !background && !cx.global::<Keywright>().settings.general.welcome_done {
         ui::settings::open(cx);
+        update_settings(cx, |s| s.general.welcome_done = true);
+    }
+    // Update check is on by default since 0.3, also for older settings
+    // files that saved it off; say so once, with where to turn it off.
+    if !cx
+        .global::<Keywright>()
+        .settings
+        .general
+        .update_notice_shown
+    {
+        update_settings(cx, |s| {
+            s.general.check_updates = true;
+            s.general.update_notice_shown = true;
+        });
+        let st = cx.global::<Keywright>();
+        st.balloon_info(
+            "Keywright",
+            st.tr(
+                "Keywright now looks for new versions once a day (it only reads the public release list). Turn it off in Settings → About.",
+                "O Keywright agora procura versões novas uma vez por dia (só lê a lista pública de versões). Desligue em Configurações → Sobre.",
+            ),
+        );
     }
 
     cx.spawn(async move |cx| {
@@ -636,6 +675,13 @@ fn start(cx: &mut App, dirs: Dirs, sid: String, keys: Option<PathBuf>, crashed_b
         }
     })
     .detach();
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(CALL_POLL).await;
+            cx.update(call_tick);
+        }
+    })
+    .detach();
     // Daily update check, only when turned on (first one a few minutes
     // after start, so it never slows the start).
     cx.spawn(async move |cx| {
@@ -650,6 +696,66 @@ fn start(cx: &mut App, dirs: Dirs, sid: String, keys: Option<PathBuf>, crashed_b
         }
     })
     .detach();
+}
+
+/// How often the microphone is checked for a call (session state only).
+const CALL_POLL: Duration = Duration::from_secs(2);
+
+struct InCall {
+    apps: Vec<String>,
+    ducked: Vec<audio::Ducked>,
+}
+
+/// While a program uses the microphone, keeps the other programs lower;
+/// gives their volume back when the call ends or the option is turned off.
+fn call_tick(cx: &mut App) {
+    let st = cx.global_mut::<Keywright>();
+    let on = st.settings.audio.enabled && st.settings.audio.duck_calls && !st.paused;
+    let apps = if on {
+        audio::capturing_apps()
+    } else {
+        Vec::new()
+    };
+    let level = f32::from(st.settings.audio.duck_level.min(100)) / 100.0;
+    let msg = match (st.in_call.as_mut(), apps.is_empty()) {
+        (None, true) => None,
+        (None, false) => {
+            let ducked = audio::duck(&apps, level, &[]);
+            let who = apps.join(", ");
+            st.log.line(&format!(
+                "call started ({who}): {} sounds lowered",
+                ducked.len()
+            ));
+            let msg = if ducked.is_empty() {
+                None
+            } else if st.pt() {
+                Some(format!("Em chamada ({who}): outros sons abaixados"))
+            } else {
+                Some(format!("On a call ({who}): other sounds lowered"))
+            };
+            st.in_call = Some(InCall { apps, ducked });
+            msg
+        }
+        (Some(call), false) => {
+            // Sounds that start during the call are lowered too.
+            let more = audio::duck(&apps, level, &call.ducked);
+            call.ducked.extend(more);
+            call.apps = apps;
+            None
+        }
+        (Some(_), true) => {
+            let call = st.in_call.take().expect("matched Some");
+            audio::unduck(&call.ducked);
+            st.log.line("call ended: sounds restored");
+            (!call.ducked.is_empty()).then(|| {
+                st.tr("Call ended: sounds back", "Chamada terminou: sons de volta")
+                    .to_string()
+            })
+        }
+    };
+    if let Some(m) = msg {
+        ui::osd::show(&m, cx);
+    }
 }
 
 const UPDATE_FIRST: Duration = Duration::from_secs(180);
@@ -949,6 +1055,8 @@ pub fn refresh_menu(cx: &mut App) {
         "network.open",
         "system.copy_ip",
         "system.public_ip",
+        "power.next_plan",
+        "power.battery",
         "system.flush_dns",
         "system.clean_temp",
         "system.empty_recycle_bin",
@@ -965,6 +1073,14 @@ pub fn refresh_menu(cx: &mut App) {
         st.tr("System and network…", "Sistema e rede…").to_string(),
         false,
     );
+    if !st.ghosts.is_empty() {
+        let text = if st.pt() {
+            format!("Restaurar janelas fantasma ({})", st.ghosts.len())
+        } else {
+            format!("Restore ghost windows ({})", st.ghosts.len())
+        };
+        add(&mut items, "window.unghost_all", text, false);
+    }
     items.push(MenuItem::Submenu {
         text: st.tr("Quick actions", "Ações rápidas").to_string(),
         items: quick,
@@ -1497,6 +1613,33 @@ pub fn run_action(name: &str, cx: &mut App) -> Result<String, ActionError> {
                 None => fail("no connected network adapter"),
             }
         }
+        "power.next_plan" => {
+            let plans = power::plans();
+            let st = cx.global::<Keywright>();
+            let Some(next) = keywright_core::sys::next_plan(&plans) else {
+                return fail(st.tr(
+                    "Windows offers only one power plan on this PC",
+                    "O Windows oferece só um plano de energia neste PC",
+                ));
+            };
+            power::set_plan(&next.id).map_err(ActionError::Failed)?;
+            let msg = format!("{}: {}", st.tr("Power plan", "Plano de energia"), next.name);
+            ui::osd::show(&msg, cx);
+            Ok(msg)
+        }
+        "power.battery" => {
+            let st = cx.global::<Keywright>();
+            let pt = st.pt();
+            let Some(b) = power::battery() else {
+                return fail(st.tr("This PC has no battery", "Este PC não tem bateria"));
+            };
+            let mut msg = b.status_text(pt);
+            if let Some(h) = b.health_text(pt) {
+                msg = format!("{msg} · {h}");
+            }
+            ui::osd::show(&msg, cx);
+            Ok(msg)
+        }
         "system.public_ip" => {
             fetch_public_ip(true, cx);
             Ok("looking up the public IP".into())
@@ -1720,6 +1863,38 @@ pub fn run_action(name: &str, cx: &mut App) -> Result<String, ActionError> {
             };
             ui::osd::show(msg, cx);
             Ok(msg.into())
+        }
+        "window.ghost" => {
+            let h = active_window(cx)?;
+            let st = cx.global_mut::<Keywright>();
+            let raw = winutil::to_raw(h);
+            let msg = if let Some(i) = st.ghosts.iter().position(|(w, _)| *w == raw) {
+                let (_, g) = st.ghosts.remove(i);
+                winutil::unghost(h, g);
+                st.tr("Normal window", "Janela normal")
+            } else {
+                let g = winutil::ghost(h, st.settings.windows.ghost_opacity);
+                st.ghosts.push((raw, g));
+                st.tr(
+                    "Ghost window: clicks pass through. Restore from the tray menu.",
+                    "Janela fantasma: os cliques atravessam. Restaure pelo menu da bandeja.",
+                )
+            };
+            ui::osd::show(msg, cx);
+            refresh_menu(cx);
+            Ok(msg.into())
+        }
+        "window.unghost_all" => {
+            let n = unghost_all(cx);
+            refresh_menu(cx);
+            let st = cx.global::<Keywright>();
+            let msg = if st.pt() {
+                format!("{n} janela(s) restaurada(s)")
+            } else {
+                format!("{n} window(s) restored")
+            };
+            ui::osd::show(&msg, cx);
+            Ok(msg)
         }
         "window.maximize_in_zone" => {
             let h = active_window(cx)?;
@@ -2362,8 +2537,17 @@ pub fn pick_clip(id: u64, plain: bool, cx: &mut App) {
     ui::close(Popup::Clipboard, cx);
 }
 
+/// Pastes an item reformatted ("Paste as": table, list...).
+pub fn pick_clip_as(id: u64, format: &str, cx: &mut App) {
+    paste_converted(id, cx, |t| keywright_core::text::paste_as(format, t));
+}
+
 /// Puts transformed text of an item on the clipboard and pastes it.
 pub fn pick_clip_transformed(id: u64, transform: &str, cx: &mut App) {
+    paste_converted(id, cx, |t| keywright_core::text::transform(transform, t));
+}
+
+fn paste_converted(id: u64, cx: &mut App, convert: impl FnOnce(&str) -> String) {
     let st = cx.global_mut::<Keywright>();
     let Some(text) = st
         .history
@@ -2373,7 +2557,7 @@ pub fn pick_clip_transformed(id: u64, transform: &str, cx: &mut App) {
     else {
         return;
     };
-    let out = keywright_core::text::transform(transform, &text);
+    let out = convert(&text);
     let target = st.prev_foreground.take();
     let paste = st.settings.clipboard.paste_on_pick;
     st.clip.write(
@@ -2608,8 +2792,28 @@ fn front_app(st: &Keywright) -> Option<String> {
     winutil::exe_of(fg)
 }
 
+/// Brings every ghost window back; returns how many were still open.
+fn unghost_all(cx: &mut App) -> usize {
+    let list = std::mem::take(&mut cx.global_mut::<Keywright>().ghosts);
+    let mut n = 0;
+    for (raw, g) in list {
+        let h = winutil::from_raw(raw);
+        if winutil::exists(h) {
+            winutil::unghost(h, g);
+            n += 1;
+        }
+    }
+    n
+}
+
 fn quit_app(cx: &mut App) {
     super::dragout::clean_temp();
+    // A ghost left behind would stay unclickable after we are gone, and
+    // sounds lowered for a call would stay low.
+    unghost_all(cx);
+    if let Some(call) = cx.global_mut::<Keywright>().in_call.take() {
+        audio::unduck(&call.ducked);
+    }
     let st = cx.global_mut::<Keywright>();
     for w in [Saved::History, Saved::Macros, Saved::Shelf] {
         save_now(w, st);

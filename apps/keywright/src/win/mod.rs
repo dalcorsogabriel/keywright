@@ -16,6 +16,7 @@ pub mod http;
 pub mod launch;
 pub mod net;
 pub mod pipe;
+pub mod power;
 pub mod shell;
 pub mod store;
 pub mod system;

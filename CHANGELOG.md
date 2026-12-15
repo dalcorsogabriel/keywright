@@ -2,6 +2,29 @@
 
 All notable changes to Keywright. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+- Ghost window (Hyper+G): makes the window in front see-through, always on
+  top and click-through, so a video or a reference can sit over your work.
+  Restore from the tray menu; undone when Keywright exits.
+- Paste as: right-click a clipboard item to paste a copied table as
+  Markdown, CSV (comma) or CSV (semicolon, for Excel in Italian/Portuguese
+  locales), or lines as a bulleted or numbered list. Offered only when the
+  text fits, and only from that menu.
+- Lower other sounds during calls: while a program uses the microphone,
+  other programs get quieter and come back when the call ends (Settings →
+  Audio, on by default).
+- Power: battery charge, health and charge cycles, and power plan switching
+  on the System & network page, plus "Next power plan" and "Battery status"
+  commands.
+
+### Changed
+- Started by Windows at sign-in, Keywright now stays in the tray and opens
+  no window. The welcome page opens only on the very first start.
+- The daily update check is on by default (a notification says so once;
+  turn it off in Settings → About).
+
 ## 0.2.1 — 2026-12-15 (preview)
 
 ### Fixed

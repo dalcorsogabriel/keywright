@@ -710,6 +710,13 @@ impl SettingsView {
                                     cx,
                                 ))
                                 .child(row(
+                                    tr(p, "Ghost window opacity", "Opacidade da janela fantasma"),
+                                    tr(p, "How visible a ghost window stays (Hyper+G). Clicks always pass through it.", "Quanto a janela fantasma continua visível (Hyper+G). Os cliques sempre passam através dela."),
+                                    num!(window, cx, "w-ghost", windows.ghost_opacity as u8, (20, 90, 5), "%"),
+                                    narrow,
+                                    cx,
+                                ))
+                                .child(row(
                                     tr(p, "Highlight always-on-top windows", "Destacar janelas sempre visíveis"),
                                     tr(p, "Paints the border of a window pinned on top in the accent colour (Windows 11).", "Pinta a borda da janela fixada no topo com a cor de destaque (Windows 11)."),
                                     sw!(cx, "w-border", windows.topmost_border),
@@ -1118,6 +1125,22 @@ impl SettingsView {
                             narrow,
                             cx,
                         ))
+                        .child(row(
+                            tr(p, "Lower other sounds during calls", "Abaixar outros sons em chamadas"),
+                            tr(p, "While a program uses the microphone (Meet, Teams, WhatsApp, Discord), music and videos from other programs get quieter, and come back when it stops. Sounds of the calling program itself stay as they are.", "Enquanto um programa usa o microfone (Meet, Teams, WhatsApp, Discord), música e vídeos de outros programas ficam mais baixos e voltam quando ele para. Os sons do próprio programa da chamada não mudam."),
+                            sw!(cx, "a-duck", audio.duck_calls),
+                            narrow,
+                            cx,
+                        ))
+                        .when(st(cx).audio.duck_calls, |c| {
+                            c.child(row(
+                                tr(p, "Volume of other sounds in a call", "Volume dos outros sons na chamada"),
+                                tr(p, "Share of each program's own volume.", "Parte do volume de cada programa."),
+                                num!(window, cx, "a-duck-lvl", audio.duck_level as u8, (0, 80, 5), "%"),
+                                narrow,
+                                cx,
+                            ))
+                        })
                         .child(row(
                             tr(p, "Microphone", "Microfone"),
                             match mic {

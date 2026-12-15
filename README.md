@@ -100,11 +100,13 @@ and clipboard. Espanso match files can be imported.
 |---|---|
 | **Launchers** | Open or bring forward programs, folders, files and URLs with a shortcut |
 | **Macros** | Record keys and clicks, edit steps, speed and repeats, bind to a shortcut |
-| **Audio** | Per-app mixer, volume and mute for the app in front, solo, mic mute, output and mic switching, media keys |
+| **Audio** | Per-app mixer, volume and mute for the app in front, solo, mic mute, output and mic switching, media keys; other sounds get quieter while you are on a call |
 | **Search** | Instant file search through [Everything](https://www.voidtools.com/) if you have it (never bundled) |
 | **Shelf** | A floating tray for files: select several and drag them out together |
 | **Network** | IP addresses, gateway, DNS and the ports programs listen on, read locally; public IP on request |
-| **System page** | This PC at a glance (Windows build, memory, drives, uptime) and every system command with a button |
+| **System page** | This PC at a glance (Windows build, memory, drives, uptime), battery health, power plans and every system command with a button |
+| **Ghost window** | Make any window see-through, always on top and click-through (Hyper+G), e.g. a video or a reference over your work |
+| **Paste as** | Right-click a clipboard item to paste a copied table as Markdown or CSV, or lines as a bulleted or numbered list |
 | **Quick actions** | Clear DNS cache, clean old temp files, empty the Recycle Bin, restart Explorer, screen off, lock |
 | **Profiles** | Save settings under a name and switch with a shortcut |
 | **CLI** | `keywright run <action>` over a named pipe only your account can open |
@@ -141,6 +143,7 @@ Hyper = hold CapsLock. Everything can be changed in **Settings → Shortcuts**.
 | Hyper+Arrows | Move the window between zones |
 | Hyper+Enter | Maximize inside the current zone |
 | Hyper+T | Keep window on top |
+| Hyper+G | Ghost window (see-through, clicks pass through) |
 | Hyper+S | Shelf |
 | Hyper+W | Network: IP addresses and open ports |
 | Hyper+, | Settings |
@@ -158,7 +161,7 @@ keywright run <action>          e.g. keywright run clipboard.open
 
 ## Privacy
 
-- No telemetry, no accounts. Everything stays on your PC. Keywright only goes online when you ask: the update check (off by default; a plain request for the public release list) and the public IP button (one request to api.ipify.org).
+- No telemetry, no accounts. Everything stays on your PC. Keywright makes only two kinds of network request: the daily update check (a plain read of the public release list; turn it off in Settings → About) and the public IP button (one request to api.ipify.org, only when you press it).
 - Clipboard history and macros are encrypted at rest (XChaCha20-Poly1305 with
   a key protected by Windows DPAPI).
 - Keys are only recorded during a macro recording you started, with a

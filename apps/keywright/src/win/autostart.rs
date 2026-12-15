@@ -17,6 +17,7 @@ use windows::core::{HSTRING, PCWSTR, w};
 
 const KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const VALUE: PCWSTR = w!("Keywright");
+const BACKGROUND: &str = "--background";
 /// Where Task Manager's "Startup apps" keeps its enabled/disabled flag.
 const APPROVED: PCWSTR =
     w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run");
@@ -41,7 +42,8 @@ pub fn set(on: bool) -> Result<(), String> {
     let err = unsafe {
         if on {
             let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-            let data = HSTRING::from(format!("\"{}\"", exe.display()));
+            // --background: start in the tray, never open a window.
+            let data = HSTRING::from(format!("\"{}\" {BACKGROUND}", exe.display()));
             let bytes = ((data.len() + 1) * 2) as u32;
             let r = RegSetKeyValueW(
                 HKEY_CURRENT_USER,
@@ -136,6 +138,13 @@ pub fn repair() -> Option<String> {
     let old = registered_exe()?;
     let exe = std::env::current_exe().ok()?;
     if same_file(&old, &exe) {
+        // Entries written before 0.3 lack --background and opened a window.
+        if command().is_some_and(|c| !c.contains(BACKGROUND)) {
+            return Some(match set(true) {
+                Ok(()) => "autostart now starts in the tray only".into(),
+                Err(e) => format!("autostart update failed: {e}"),
+            });
+        }
         return None;
     }
     // A copy that still exists elsewhere may be the one the user wants

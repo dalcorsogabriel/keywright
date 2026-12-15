@@ -160,6 +160,15 @@ jobs:
           Soft (T 'run','system.clean_temp') 0 'clean temp'
           Soft (T 'run','system.copy_ip') 0 'copy IP'
           Soft (T 'run','system.public_ip') 0 'public IP (network may be blocked; must not crash)'; Start-Sleep 3
+          # Power: battery (CI machines usually have none) and plan switching
+          # (switched twice to come back when there are only two).
+          [void](T 'run','power.battery')
+          $plans0 = (powercfg /getactivescheme) -join ''
+          [void](T 'run','power.next_plan'); Start-Sleep 1
+          $plans1 = (powercfg /getactivescheme) -join ''
+          "power plan: $plans0 -> $plans1"
+          if ($plans1 -ne $plans0) { [void](powercfg /setactive (($plans0 -split ' ') | Where-Object { $_ -match '^[0-9a-f-]{36}$' })) }
+          if ($p.HasExited) { throw 'app crashed on power or ghost actions' }
           # Start with Windows: the Run value must name this exe, and turning
           # it on clears a "Disabled" left in Task Manager.
           $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
@@ -168,7 +177,7 @@ jobs:
           New-ItemProperty -Force $approved -Name Keywright -PropertyType Binary -Value ([byte[]](3,0,0,0,0,0,0,0,0,0,0,0)) | Out-Null
           Soft (T 'run','autostart.toggle') 0 'autostart on'
           $cmd = (Get-ItemProperty $run -ErrorAction SilentlyContinue).Keywright
-          if ($cmd -ne "`"$exe`"") { $fails.Add("autostart value is '$cmd', expected the running exe") }
+          if ($cmd -ne "`"$exe`" --background") { $fails.Add("autostart value is '$cmd', expected the running exe") }
           if ((Get-ItemProperty $approved -ErrorAction SilentlyContinue).Keywright) { $fails.Add('autostart left the Task Manager Disabled flag') }
           Soft (T 'run','autostart.toggle') 0 'autostart off'
           if ((Get-ItemProperty $run -ErrorAction SilentlyContinue).Keywright) { $fails.Add('autostart value still there after turning it off') }
@@ -230,6 +239,15 @@ jobs:
             Soft (T 'run','window.toggle_topmost') 0 'topmost on'
             $ex = [W]::GetWindowLong($h, -20); if (($ex -band 8) -eq 0) { $fails.Add('topmost not set') }
             Soft (T 'run','window.toggle_topmost') 0 'topmost off'
+            # Ghost: layered (0x80000) + transparent to clicks (0x20) + topmost (8), then back.
+            [void][W]::SetForegroundWindow($h); Start-Sleep -Milliseconds 300
+            Soft (T 'run','window.ghost') 0 'ghost on'; Start-Sleep 1
+            $ex = [W]::GetWindowLong($h, -20)
+            if (($ex -band 0x80028) -ne 0x80028) { $fails.Add(("ghost style not set: 0x{0:x}" -f $ex)) }
+            Shot '01-notepad-ghost'
+            Soft (T 'run','window.unghost_all') 0 'ghost off'; Start-Sleep 1
+            $ex = [W]::GetWindowLong($h, -20)
+            if (($ex -band 0x28) -ne 0) { $fails.Add(("ghost style left behind: 0x{0:x}" -f $ex)) }
             Shot '01-notepad-zones'
             # Audio actions must not fail or hang with Notepad (silent) in front;
             # the runner may have no audio device at all.

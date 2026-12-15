@@ -71,6 +71,7 @@ To request a feature, add a line under "Requests".
 - ✅ Always-on-top toggle (tested in CI) with coloured border on Windows 11
 - 🔧 Modifier + middle click (topmost, maximize, minimize, lower, close, center), modifier + wheel (opacity or volume), modifier + double click maximizes
 - 🔧 Alt+click without dragging still reaches the app; gestures off in full-screen apps; excluded apps list with a running-app picker
+- 🔧 Ghost window (Hyper+G): see-through (opacity setting, 45% by default), always on top and click-through; restore one with Hyper+G after Alt+Tab to it, or all from the tray. Undone on exit. *Style bits checked on Notepad in CI*
 - 💡 Zone editor, per-monitor layouts, dock/undock profiles
 - ❌ Auto-tiling window manager (different product)
 
@@ -81,6 +82,7 @@ To request a feature, add a line under "Requests".
 - 🔧 Popup (Hyper+V): fuzzy search, filter chips (All/Text/Images/Files/Pinned, Tab cycles), image preview, Ctrl+1…9 quick paste, Shift+Enter plain paste, Ctrl+P pin, Delete removes, Esc closes (checked in CI, also after a click inside the popup). Clicking anywhere in the popup puts typing back in the search box
 - 🔧 Drag an item out to another app: text as text, files as files, images as a PNG file plus bitmap (so Explorer, chat apps and editors all accept it). The temporary PNG lives in `%TEMP%\Keywright\drag` and is deleted at start and exit. *Needs a real mouse: Windows' drag loop cannot be driven from CI.*
 - 🔧 Transforms on paste (upper, lower, title, sentence, trim, one line, sort/dedupe lines, camel/snake/kebab)
+- 🔧 Paste as (right-click an item; offered only when it fits): a tab-separated table (what Excel, Sheets and browsers copy) as Markdown, CSV with commas, or CSV with semicolons for Excel in Italian/Portuguese locales; lines as a bulleted or numbered list (existing bullets and numbers replaced); one line. *Conversions unit-tested*
 - ✅ Skips content marked private by password managers (`ExcludeClipboardContentFromMonitorProcessing` and related formats) plus a built-in list of password-manager apps and your own list
 - 🔧 Sensitive-data filter (card numbers with a valid checksum, IBANs, private keys, access tokens and API keys), size limits, max items, max age, pause capture, clear history
 - ❌ Win+V takeover. Windows reserves Win+V; overriding it needs a keyboard hook trick that breaks when Windows updates. Keywright uses Hyper+V and leaves Win+V to Windows (D-021). Revisit only if a supported way appears.
@@ -105,6 +107,7 @@ To request a feature, add a line under "Requests".
 - 🔧 Microphone mute (Hyper+X), cycle default output or microphone, "Make default" in settings. Switching the default device uses an undocumented Windows interface (D-026); it may stop working after a Windows update, and Keywright then reports an error instead of crashing
 - 🔧 Right-click an app in the mixer: mute, only this app, unmute all, 100 / 75 / 50 / 25 %
 - 🔧 Device labels in the mixer footer no longer wrap; the device menu shrinks instead
+- 🔧 Lower other sounds during calls (on by default): while a program uses the microphone, other programs drop to 30% of their volume (setting) and come back when it stops; sounds started during the call are lowered too; a volume you change meanwhile is left alone. Checks session state every 2 s, never audio. The calling program's own sounds are not lowered (a call in a browser tab leaves that browser's other tabs as they are). *Needs a real microphone; the CI machine has none*
 - 💡 Move one app to another device
 
 ## 7 · Shelf
@@ -137,11 +140,13 @@ To request a feature, add a line under "Requests".
 
 ## 12 · Updates
 - ✅ "Check now" runs in CI without crashing (GitHub answers 404 while the repository is private)
-- 🔧 Opt-in daily check (off by default); balloon, tray item and About page when a new version exists
+- 🔧 Balloon, tray item and About page when a new version exists
+- 🔧 Daily check is on by default since 0.3; older settings files are switched on once, with a notification saying so and where to turn it off (D-036)
 - 🔧 "Update and restart": downloads the single exe, verifies SHA-256 against `SHA256SUMS.txt`, swaps the exe and restarts (D-034). *Needs a public repository and a second release to test end to end*
 
 ## 13 · System & network page (Settings)
 - ✅ Renders in CI
+- 🔧 Power: battery charge, power source, health (full charge vs. design capacity) and charge cycles; power plans with one-click switching, plus "Next power plan" and "Battery status" commands. Windows 11's power *mode* slider has no documented API and is left to Windows Settings. *Plan switching runs in CI; the CI machine has no battery*
 - 🔧 This PC: computer and user name, Windows edition and build, uptime, processor and cores, memory in use, every local drive with free space (network drives are skipped so the page never stalls). Read from the registry and kernel counters, no WMI; click a value to copy it
 - 🔧 Network summary: connected adapters with IPv4 and gateway, public IP on request, count of open ports, buttons for the network window and Windows' network settings
 - 🔧 Every system command listed with its keys and a Run button

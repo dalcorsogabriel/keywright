@@ -63,9 +63,10 @@ pub struct General {
     /// Name of the profile these settings were loaded from or saved as
     /// ("" = none). See [`crate::profiles`].
     pub profile: String,
-    /// Look for a new version once a day (off: Keywright makes no network
-    /// request unless asked, D-034).
+    /// Look for a new version once a day (D-034, on by default since 0.3).
     pub check_updates: bool,
+    /// The "Keywright checks for updates" notice was shown once.
+    pub update_notice_shown: bool,
 }
 
 impl Default for General {
@@ -77,7 +78,8 @@ impl Default for General {
             welcome_done: false,
             osd: true,
             profile: String::new(),
-            check_updates: false,
+            check_updates: true,
+            update_notice_shown: false,
         }
     }
 }
@@ -194,6 +196,7 @@ pub fn default_shortcuts() -> Vec<Shortcut> {
         ("hyper+r", "macro.record_toggle"),
         ("hyper+p", "macro.play_last"),
         ("hyper+t", "window.toggle_topmost"),
+        ("hyper+g", "window.ghost"),
         ("hyper+enter", "window.maximize_in_zone"),
         ("hyper+c", "window.center"),
         ("hyper+n", "window.minimize"),
@@ -271,6 +274,8 @@ pub struct WindowsCfg {
     pub topmost_border: bool,
     /// Executable names (e.g. "photoshop.exe") never moved by gestures.
     pub exclude: Vec<String>,
+    /// Opacity of a ghost window, in percent (20–90).
+    pub ghost_opacity: u8,
 }
 
 impl Default for WindowsCfg {
@@ -293,6 +298,7 @@ impl Default for WindowsCfg {
             skip_fullscreen: true,
             topmost_border: true,
             exclude: Vec::new(),
+            ghost_opacity: 45,
         }
     }
 }
@@ -409,6 +415,10 @@ pub struct AudioCfg {
     pub step: u8,
     /// Where the mixer opens: "tray" (bottom right) or "center".
     pub mixer_position: String,
+    /// While a program uses the microphone (a call), lower the others.
+    pub duck_calls: bool,
+    /// How loud the others stay during a call, in percent of their volume.
+    pub duck_level: u8,
 }
 
 impl Default for AudioCfg {
@@ -417,6 +427,8 @@ impl Default for AudioCfg {
             enabled: true,
             step: 2,
             mixer_position: "tray".into(),
+            duck_calls: true,
+            duck_level: 30,
         }
     }
 }

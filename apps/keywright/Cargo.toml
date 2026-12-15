@@ -29,6 +29,7 @@ raw-window-handle = "0.6"
 # Already built for GPUI; used to keep clipboard images as PNG.
 image = { version = "0.25", default-features = false, features = ["png", "bmp"] }
 windows = { workspace = true, features = [
+    "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Devices_FunctionDiscovery",
     "Win32_Foundation",
     "Win32_Globalization",

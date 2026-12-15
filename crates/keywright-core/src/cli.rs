@@ -7,9 +7,11 @@ use crate::ipc::method;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
-    /// Start the app (tray). `keys` overrides the keyboard config file.
+    /// Start the app (tray). `keys` overrides the keyboard config file;
+    /// `background` (from "Start with Windows") never opens a window.
     Start {
         keys: Option<PathBuf>,
+        background: bool,
     },
     /// Validate a keys.toml and exit.
     Check(PathBuf),
@@ -32,6 +34,7 @@ Keywright — Windows power utilities
 usage:
   keywright                     start (tray icon); if already running, say so
   keywright --keys <file>       start with a specific keys.toml
+  keywright --background        start in the tray only, no window (used at sign-in)
   keywright status              show whether it runs, is paused, config errors
   keywright pause | resume      pause or resume keyboard features
   keywright reload              reload the configuration now
@@ -43,7 +46,20 @@ usage:
 ";
 
 pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Command {
-    let args: Vec<String> = args.into_iter().collect();
+    let mut args: Vec<String> = args.into_iter().collect();
+    let before = args.len();
+    args.retain(|a| a != "--background");
+    let background = args.len() != before;
+    match parse_rest(args) {
+        Command::Start { keys, .. } => Command::Start { keys, background },
+        _ if background => {
+            Command::Invalid("`--background` only goes with starting the app".into())
+        }
+        other => other,
+    }
+}
+
+fn parse_rest(args: Vec<String>) -> Command {
     let arg = |i: usize| args.get(i).cloned();
     let one = |cmd: Command| {
         if args.len() > 1 {
@@ -59,10 +75,14 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Command {
         })
     };
     match args.first().map(String::as_str) {
-        None => Command::Start { keys: None },
+        None => Command::Start {
+            keys: None,
+            background: false,
+        },
         Some("--keys") => match (arg(1), args.len()) {
             (Some(p), 2) => Command::Start {
                 keys: Some(PathBuf::from(p)),
+                background: false,
             },
             _ => Command::Invalid("`--keys` needs exactly one file".into()),
         },
@@ -99,13 +119,35 @@ mod tests {
 
     #[test]
     fn no_arguments_starts_the_app() {
-        assert_eq!(p(""), Command::Start { keys: None });
+        assert_eq!(
+            p(""),
+            Command::Start {
+                keys: None,
+                background: false
+            }
+        );
         assert_eq!(
             p("--keys my.toml"),
             Command::Start {
-                keys: Some("my.toml".into())
+                keys: Some("my.toml".into()),
+                background: false
             }
         );
+        assert_eq!(
+            p("--background"),
+            Command::Start {
+                keys: None,
+                background: true
+            }
+        );
+        assert_eq!(
+            p("--keys my.toml --background"),
+            Command::Start {
+                keys: Some("my.toml".into()),
+                background: true
+            }
+        );
+        assert!(matches!(p("status --background"), Command::Invalid(_)));
     }
 
     #[test]

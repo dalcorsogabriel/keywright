@@ -370,6 +370,19 @@ Research inputs: [Phase A](docs/research/01-phase-a-modules-1-3.md), [Phase B](d
 - **Decision.** `SHCreateDataObject` + `SetData` (HGLOBAL) + `SHDoDragDrop` with the shell's default drop source; images also go out as a PNG file in a temp folder we clean. The drag runs from a spawned task, never inside a GPUI event handler, because the OLE drag loop pumps window messages (D-023).
 - **Why.** No custom `IDropSource` / `IDataObject` COM classes to maintain; the shell's objects already handle formats and cursors.
 
+## D-036 · Update check on by default — `Accepted` (2026-12-15)
+
+- **Decision.** The daily update check (D-034) is on by default. Settings files from older versions are switched on once, at start, with a tray notification that says what is checked and where to turn it off; after that the user's choice stands.
+- **Why.** The user asked to be told about new versions without having to look. The request reads only the public release list on GitHub and sends nothing but what any HTTPS request carries (IP address, time, the generic User-Agent `Keywright`).
+- **Revises.** D-034's "off by default". Everything else in D-034 (one-click install, checksum, no silent install) stays.
+
+## D-037 · Lowering other sounds during calls — `Accepted` (2026-12-15)
+
+- **Decision.** Every 2 s Keywright asks Windows which programs have a running capture (microphone) session. While at least one does, other programs' audio sessions are set to 30% (setting) of their volume; the originals are restored when no program uses the microphone, on turning the option off, on pause and on exit. A volume the user changed during the call is not overwritten.
+- **Why.** Windows' own "communications activity" ducking only reacts to apps that open the communications device role, which many call apps in browsers do not. Session state is metadata; no audio is read, so this does not conflict with "never record outside a recording I started".
+- **Limits.** Sounds from the calling program itself are left alone, so a call in a browser does not lower other tabs of the same browser. Polling costs one short COM enumeration every 2 s.
+- **Rejected.** Muting instead of lowering; event-driven session notifications (more code for the same result at this interval).
+
 ## D-035 · Public IP only on request — `Accepted` (2026-12-14)
 
 - **Decision.** The public IP is looked up only when the user presses "Show" / "Refresh" (System page or network window) or runs "Copy my public IP". One HTTPS GET to `https://api.ipify.org` through WinHTTP with the generic User-Agent `Keywright`; the answer must parse as an IP address. The result stays in memory and is never written to disk or logs.

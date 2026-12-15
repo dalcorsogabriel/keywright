@@ -445,3 +445,105 @@ pub fn unmute_sessions(ids: &[String]) {
         }
     }
 }
+
+/// Programs using a microphone right now (an open, running capture
+/// stream on any active input device), by exe name. Reads session state
+/// only; no audio is touched.
+pub fn capturing_apps() -> Vec<String> {
+    use windows::Win32::Media::Audio::AudioSessionStateActive;
+    let me = std::process::id();
+    let mut out = Vec::new();
+    // SAFETY: COM calls on an initialised thread; interfaces are reference
+    // counted and dropped at the end of each iteration.
+    unsafe {
+        let Ok(e): windows::core::Result<IMMDeviceEnumerator> =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
+        else {
+            return out;
+        };
+        let Ok(devs) = e.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE) else {
+            return out;
+        };
+        for i in 0..devs.GetCount().unwrap_or(0) {
+            let Ok(d) = devs.Item(i) else { continue };
+            let Ok(m): windows::core::Result<IAudioSessionManager2> = d.Activate(CLSCTX_ALL, None)
+            else {
+                continue;
+            };
+            let Ok(list) = m.GetSessionEnumerator() else {
+                continue;
+            };
+            for j in 0..list.GetCount().unwrap_or(0) {
+                let Ok(c) = list.GetSession(j) else { continue };
+                if !c.GetState().is_ok_and(|s| s == AudioSessionStateActive) {
+                    continue;
+                }
+                let Ok(c2) = c.cast::<IAudioSessionControl2>() else {
+                    continue;
+                };
+                let pid = c2.GetProcessId().unwrap_or(0);
+                if pid == 0 || pid == me {
+                    continue;
+                }
+                if let Some(exe) = winutil::exe_of_pid(pid)
+                    && !out.contains(&exe)
+                {
+                    out.push(exe);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A session [`duck`] lowered: its id, the volume it had and the one it got.
+#[derive(Debug, Clone)]
+pub struct Ducked {
+    id: String,
+    before: f32,
+    after: f32,
+}
+
+/// Lowers every playing program except `except` to `level` (0–1) of its
+/// volume, skipping sessions already in `done`. Returns the new ones.
+pub fn duck(except: &[String], level: f32, done: &[Ducked]) -> Vec<Ducked> {
+    let mut out = Vec::new();
+    for (c, v) in sessions().unwrap_or_default() {
+        let Some(exe) = session_exe(&c) else {
+            continue; // system sounds stay as they are
+        };
+        if except.contains(&exe) {
+            continue;
+        }
+        let id = session_id(&c);
+        if done.iter().any(|d| d.id == id) {
+            continue;
+        }
+        // SAFETY: COM calls.
+        unsafe {
+            let before = v.GetMasterVolume().unwrap_or(1.0);
+            let after = (before * level).clamp(0.0, 1.0);
+            if v.SetMasterVolume(after, std::ptr::null::<GUID>()).is_ok() {
+                out.push(Ducked { id, before, after });
+            }
+        }
+    }
+    out
+}
+
+/// Gives back the volume [`duck`] took, unless the user changed it since.
+pub fn unduck(list: &[Ducked]) {
+    for (c, v) in sessions().unwrap_or_default() {
+        let id = session_id(&c);
+        let Some(d) = list.iter().find(|d| d.id == id) else {
+            continue;
+        };
+        // SAFETY: COM calls.
+        unsafe {
+            let now = v.GetMasterVolume().unwrap_or(d.after);
+            if (now - d.after).abs() < 0.02 {
+                let _ = v.SetMasterVolume(d.before, std::ptr::null::<GUID>());
+            }
+        }
+    }
+}

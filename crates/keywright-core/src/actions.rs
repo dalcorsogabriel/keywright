@@ -206,6 +206,22 @@ pub const ACTIONS: &[ActionInfo] = &[
         "Mantém a janela ativa acima das outras (aperte de novo para desfazer)."
     ),
     a!(
+        "window.ghost",
+        Windows,
+        "Ghost window",
+        "Janela fantasma",
+        "Makes the active window see-through, always on top, and lets clicks pass through it to what is behind. Use the tray menu or \"Restore ghost windows\" to bring it back.",
+        "Deixa a janela ativa transparente, sempre na frente, e os cliques passam através dela para o que está atrás. Use o menu da bandeja ou \"Restaurar janelas fantasma\" para voltar."
+    ),
+    a!(
+        "window.unghost_all",
+        Windows,
+        "Restore ghost windows",
+        "Restaurar janelas fantasma",
+        "Brings every ghost window back to normal.",
+        "Volta todas as janelas fantasma ao normal."
+    ),
+    a!(
         "window.maximize_in_zone",
         Windows,
         "Maximize or restore",
@@ -601,6 +617,22 @@ pub const ACTIONS: &[ActionInfo] = &[
         "Copiar meu IP público",
         "Asks api.ipify.org for the address the internet sees and copies it. Only runs when you ask.",
         "Pergunta ao api.ipify.org o endereço que a internet vê e o copia. Só roda quando você pede."
+    ),
+    a!(
+        "power.next_plan",
+        System,
+        "Next power plan",
+        "Próximo plano de energia",
+        "Switches to the next Windows power plan (e.g. Balanced → High performance → Power saver).",
+        "Troca para o próximo plano de energia do Windows (ex.: Equilibrado → Alto desempenho → Economia)."
+    ),
+    a!(
+        "power.battery",
+        System,
+        "Battery status",
+        "Estado da bateria",
+        "Shows charge, power source and battery health on screen.",
+        "Mostra carga, fonte de energia e saúde da bateria na tela."
     ),
     a!(
         "system.flush_dns",

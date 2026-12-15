@@ -376,7 +376,9 @@ impl Render for ClipboardView {
                     .context_menu({
                         let content = item.content.clone();
                         let pinned = item.pinned;
-                        move |menu, _, _| item_menu(menu, id, &content, pinned, pt)
+                        move |menu, window, cx| {
+                            item_menu(menu, window, cx, id, &content, pinned, pt)
+                        }
                     })
                     .into_any_element()
             })
@@ -693,7 +695,29 @@ pub fn toggle(cx: &mut App) {
 }
 
 /// Right-click menu of a history item.
-fn item_menu(mut menu: PopupMenu, id: u64, content: &Content, pinned: bool, pt: bool) -> PopupMenu {
+/// Label of a "Paste as" format.
+fn paste_as_label(format: &str, pt: bool) -> &'static str {
+    let (en, p) = match format {
+        "table_markdown" => ("Table (Markdown)", "Tabela (Markdown)"),
+        "table_csv" => ("Table as CSV (,)", "Tabela em CSV (,)"),
+        "table_csv_semicolon" => ("Table as CSV (;) for Excel", "Tabela em CSV (;) para Excel"),
+        "bullets" => ("Bulleted list", "Lista com marcadores"),
+        "numbered" => ("Numbered list", "Lista numerada"),
+        "one_line" => ("One line", "Uma linha só"),
+        _ => ("Text", "Texto"),
+    };
+    if pt { p } else { en }
+}
+
+fn item_menu(
+    mut menu: PopupMenu,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+    id: u64,
+    content: &Content,
+    pinned: bool,
+    pt: bool,
+) -> PopupMenu {
     let tr = move |en: &'static str, p: &'static str| if pt { p } else { en };
     menu = menu.item(
         PopupMenuItem::new(tr("Paste", "Colar"))
@@ -714,6 +738,25 @@ fn item_menu(mut menu: PopupMenu, id: u64, content: &Content, pinned: bool, pt: 
                 .on_click(move |_, _, cx| super::menus::copy_text(t.clone(), cx)),
         );
         let t2 = content.text().map(str::to_string).unwrap_or_default();
+        // Only on request: a submenu that lists what fits this text.
+        let formats = keywright_core::text::paste_as_options(&t2);
+        if !formats.is_empty() {
+            menu = menu.submenu(
+                tr("Paste as", "Colar como"),
+                window,
+                cx,
+                move |mut m, _, _| {
+                    for f in &formats {
+                        let f = *f;
+                        m = m.item(
+                            PopupMenuItem::new(paste_as_label(f, pt))
+                                .on_click(move |_, _, cx| app::pick_clip_as(id, f, cx)),
+                        );
+                    }
+                    m
+                },
+            );
+        }
         if t2.starts_with("http://") || t2.starts_with("https://") {
             let url = t2.trim().to_string();
             menu = menu.item(

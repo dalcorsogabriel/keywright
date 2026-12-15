@@ -757,3 +757,84 @@ pub fn running_processes() -> Vec<String> {
     out.dedup();
     out
 }
+
+/// What a window looked like before it became a ghost, to undo it exactly.
+#[derive(Clone, Copy, Debug)]
+pub struct Ghost {
+    ex_style: isize,
+    /// Alpha it had when it was already layered with LWA_ALPHA.
+    alpha: Option<u8>,
+    topmost: bool,
+}
+
+/// Makes a window see-through (`opacity` percent), always on top and
+/// transparent to the mouse: clicks reach whatever is behind it.
+pub fn ghost(h: HWND, opacity: u8) -> Ghost {
+    use windows::Win32::UI::WindowsAndMessaging::WS_EX_TRANSPARENT;
+    // SAFETY: style and layered-attribute calls on a window the caller
+    // checked (same user, not elevated).
+    unsafe {
+        let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+        let mut alpha = None;
+        if ex as u32 & WS_EX_LAYERED.0 != 0 {
+            let mut a = 255u8;
+            let mut flags = LAYERED_WINDOW_ATTRIBUTES_FLAGS(0);
+            if GetLayeredWindowAttributes(h, None, Some(&mut a), Some(&mut flags)).is_ok()
+                && flags.0 & LWA_ALPHA.0 != 0
+            {
+                alpha = Some(a);
+            }
+        }
+        let before = Ghost {
+            ex_style: ex,
+            alpha,
+            topmost: ex as u32 & WS_EX_TOPMOST.0 != 0,
+        };
+        SetWindowLongPtrW(
+            h,
+            GWL_EXSTYLE,
+            ex | (WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0) as isize,
+        );
+        let pct = u32::from(opacity.clamp(20, 90));
+        let _ = SetLayeredWindowAttributes(
+            h,
+            windows::Win32::Foundation::COLORREF(0),
+            (pct * 255 / 100) as u8,
+            LWA_ALPHA,
+        );
+        set_topmost(h, true);
+        before
+    }
+}
+
+/// Undoes [`ghost`]. Does nothing harmful if the window is gone.
+pub fn unghost(h: HWND, g: Ghost) {
+    use windows::Win32::UI::WindowsAndMessaging::IsWindow;
+    // SAFETY: as in `ghost`; IsWindow guards a window closed meanwhile.
+    unsafe {
+        if !IsWindow(Some(h)).as_bool() {
+            return;
+        }
+        // Keep the current topmost bit; SetWindowPos below owns it.
+        let now = GetWindowLongPtrW(h, GWL_EXSTYLE);
+        let topmost_bit = now & WS_EX_TOPMOST.0 as isize;
+        let restored = (g.ex_style & !(WS_EX_TOPMOST.0 as isize)) | topmost_bit;
+        SetWindowLongPtrW(h, GWL_EXSTYLE, restored);
+        if let Some(a) = g.alpha {
+            let _ = SetLayeredWindowAttributes(
+                h,
+                windows::Win32::Foundation::COLORREF(0),
+                a,
+                LWA_ALPHA,
+            );
+        }
+        set_topmost(h, g.topmost);
+    }
+}
+
+/// True while the window exists.
+pub fn exists(h: HWND) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::IsWindow;
+    // SAFETY: plain query.
+    unsafe { IsWindow(Some(h)).as_bool() }
+}

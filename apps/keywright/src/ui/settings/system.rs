@@ -6,13 +6,13 @@ use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use keywright_core::net::{Adapter, Listener};
-use keywright_core::sys::{SysInfo, uptime_text};
+use keywright_core::sys::{Battery, PowerPlan, SysInfo, uptime_text};
 
 use super::{SettingsView, pt, tr};
 use crate::ui::assets::Lucide;
 use crate::ui::menus::copy_text;
 use crate::ui::widgets::{self, card, group, row};
-use crate::win::{net, shell, system};
+use crate::win::{net, power, shell, system};
 
 /// What the page shows, read when it opens and on Refresh.
 #[derive(Clone)]
@@ -20,6 +20,8 @@ pub(super) struct Snapshot {
     info: SysInfo,
     adapters: Vec<Adapter>,
     listeners: Vec<Listener>,
+    plans: Vec<PowerPlan>,
+    battery: Option<Battery>,
 }
 
 impl Snapshot {
@@ -28,6 +30,8 @@ impl Snapshot {
             info: system::info(),
             adapters: net::adapters(),
             listeners: net::listeners(),
+            plans: power::plans(),
+            battery: power::battery(),
         }
     }
 }
@@ -210,6 +214,84 @@ impl SettingsView {
                 cx,
             ));
 
+        // Power.
+        let mut pw = card(cx);
+        if let Some(b) = &snap.battery {
+            let pct = b.percent;
+            pw = pw.child(row(
+                tr(p, "Battery", "Bateria"),
+                &b.health_text(p).unwrap_or_else(|| {
+                    tr(
+                        p,
+                        "Health not reported by the battery.",
+                        "A bateria não informa a saúde.",
+                    )
+                    .to_string()
+                }),
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(meter(pct, cx))
+                    .child(div().text_sm().child(b.status_text(p))),
+                narrow,
+                cx,
+            ));
+        }
+        let plan_desc = if snap.plans.len() < 2 {
+            tr(
+                p,
+                "Windows offers only this plan here (common on laptops with Modern Standby); the power mode in Windows Settings still works.",
+                "O Windows só oferece este plano aqui (comum em notebooks com Modern Standby); o modo de energia nas Configurações do Windows continua valendo.",
+            )
+        } else {
+            tr(
+                p,
+                "Click to switch. No administrator rights needed.",
+                "Clique para trocar. Não precisa de administrador.",
+            )
+        };
+        let mut plans = h_flex().gap_1().flex_wrap();
+        for (n, plan) in snap.plans.iter().enumerate() {
+            let id = plan.id.clone();
+            plans = plans.child(
+                Button::new(("plan", n))
+                    .small()
+                    .when(plan.active, |b| b.primary())
+                    .when(!plan.active, |b| b.outline())
+                    .label(plan.name.clone())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Err(e) = power::set_plan(&id) {
+                            crate::ui::osd::show(&e, cx);
+                        }
+                        this.system = None;
+                        cx.notify();
+                    })),
+            );
+        }
+        pw = pw
+            .child(row(
+                tr(p, "Power plan", "Plano de energia"),
+                plan_desc,
+                plans,
+                narrow,
+                cx,
+            ))
+            .child(row(
+                tr(
+                    p,
+                    "Windows power settings",
+                    "Configurações de energia do Windows",
+                ),
+                "",
+                Button::new("sys-power-ms")
+                    .ghost()
+                    .small()
+                    .label(tr(p, "Open", "Abrir"))
+                    .on_click(|_, _, _| shell::open_str("ms-settings:powersleep")),
+                narrow,
+                cx,
+            ));
+
         let refresh = Button::new("sys-refresh")
             .ghost()
             .small()
@@ -254,6 +336,12 @@ impl SettingsView {
                         cx,
                     ))
                     .child(nw),
+            )
+            .child(
+                v_flex()
+                    .gap_2()
+                    .child(group(tr(p, "Power", "Energia"), None, cx))
+                    .child(pw),
             )
     }
 }
