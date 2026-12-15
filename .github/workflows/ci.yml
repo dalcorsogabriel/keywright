@@ -160,6 +160,18 @@ jobs:
           Soft (T 'run','system.clean_temp') 0 'clean temp'
           Soft (T 'run','system.copy_ip') 0 'copy IP'
           Soft (T 'run','system.public_ip') 0 'public IP (network may be blocked; must not crash)'; Start-Sleep 3
+          # Start with Windows: the Run value must name this exe, and turning
+          # it on clears a "Disabled" left in Task Manager.
+          $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+          $approved = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
+          New-Item -Force $approved | Out-Null
+          New-ItemProperty -Force $approved -Name Keywright -PropertyType Binary -Value ([byte[]](3,0,0,0,0,0,0,0,0,0,0,0)) | Out-Null
+          Soft (T 'run','autostart.toggle') 0 'autostart on'
+          $cmd = (Get-ItemProperty $run -ErrorAction SilentlyContinue).Keywright
+          if ($cmd -ne "`"$exe`"") { $fails.Add("autostart value is '$cmd', expected the running exe") }
+          if ((Get-ItemProperty $approved -ErrorAction SilentlyContinue).Keywright) { $fails.Add('autostart left the Task Manager Disabled flag') }
+          Soft (T 'run','autostart.toggle') 0 'autostart off'
+          if ((Get-ItemProperty $run -ErrorAction SilentlyContinue).Keywright) { $fails.Add('autostart value still there after turning it off') }
           # Update check: a real HTTPS request through WinHTTP. While the
           # repository is private GitHub answers 404; the app must report it,
           # not crash.

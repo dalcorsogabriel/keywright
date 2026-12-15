@@ -2,6 +2,16 @@
 
 All notable changes to Keywright. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Fixed
+- Start with Windows silently stopped working when the exe was moved,
+  renamed (release files carry the version) or deleted. Keywright now
+  points the setting at itself on every start, and Settings → General says
+  when Windows would not start it (file missing, another copy, or disabled
+  in Task Manager). Turning the option on also clears a "Disabled" set in
+  Task Manager.
+
 ## 0.2.0 — 2026-12-14 (preview)
 
 Network tools and a System & network page, quick actions, right-click menus

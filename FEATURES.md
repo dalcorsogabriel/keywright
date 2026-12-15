@@ -147,6 +147,7 @@ To request a feature, add a line under "Requests".
 - 🔧 Every system command listed with its keys and a Run button
 
 ## Settings
+- 🔧 Start with Windows (HKCU Run, no admin): re-pointed at the running exe on every start; the General page warns when the registered file is missing, is another copy, or is disabled in Task Manager. *On/off and the Task Manager flag are checked in CI; a real sign-in is not*
 - 🔧 Each page ends with "Shortcuts for this section": its commands with their keys (click to change) and a Run button, so nothing is reachable only by keyboard. Commands that act on the window in front or the selected text show keys only, since from settings they would hit the settings window
 - 🔧 The Shortcuts page has the same Run buttons
 - 🔧 Number fields accept typed values (Enter or leaving the field saves; out-of-range values are clamped) as well as − / + buttons

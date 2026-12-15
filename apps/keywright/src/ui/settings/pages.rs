@@ -1309,6 +1309,11 @@ impl SettingsView {
         let p = pt(cx);
         let paused = cx.global::<Keywright>().paused;
         let autostart_on = autostart::is_on();
+        let autostart_problem = if autostart_on {
+            autostart::problem(p)
+        } else {
+            None
+        };
         let langs = vec![
             (
                 "auto".to_string(),
@@ -1357,6 +1362,9 @@ impl SettingsView {
                         narrow,
                         cx,
                     ))
+                    .when_some(autostart_problem, |c, msg| {
+                        c.child(div().px_4().pb_3().child(widgets::note(&msg, Tone::Warning, cx)))
+                    })
                     .child(row(
                         tr(p, "On-screen feedback", "Avisos na tela"),
                         tr(p, "A small pill near the bottom of the screen confirms volume, always-on-top, zones and other actions.", "Uma pequena pílula perto da base da tela confirma volume, sempre visível, zonas e outras ações."),

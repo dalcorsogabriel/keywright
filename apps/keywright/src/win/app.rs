@@ -281,6 +281,7 @@ pub fn run(keys: Option<PathBuf>) -> ExitCode {
     }
     let _keep = mutex;
     let crashed_before = crash::install(&dirs.data);
+    let autostart_note = autostart::repair();
     super::dragout::clean_temp();
     migrate_from_tramela(&dirs);
 
@@ -290,6 +291,9 @@ pub fn run(keys: Option<PathBuf>) -> ExitCode {
         .run(move |cx| {
             init(cx);
             start(cx, dirs, sid, keys, crashed_before);
+            if let Some(note) = &autostart_note {
+                cx.global_mut::<Keywright>().log.line(note);
+            }
         });
     ExitCode::SUCCESS
 }
