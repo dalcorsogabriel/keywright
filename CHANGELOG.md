@@ -2,7 +2,7 @@
 
 All notable changes to Keywright. Versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.3.1 — 2026-12-23 (preview)
 
 ### Added
 - Scoop bucket in this repository (`scoop bucket add keywright https://github.com/dalcorsogabriel/keywright`), updated by every release.
