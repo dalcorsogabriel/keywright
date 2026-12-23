@@ -9,6 +9,14 @@ All notable changes to Keywright. Versions follow [Semantic Versioning](https://
 - winget manifests for 0.3.0 in `packaging/winget/`, ready to submit.
 - README tour animation and release/download badges.
 
+### Fixed
+- "Keywright closed unexpectedly" no longer shows after every Windows shutdown
+  or sign-out. Windows ended the app before its clean-up ran; now it saves
+  history, macros and the shelf, brings ghost windows back and restores
+  volumes lowered for a call before the PC turns off.
+- That notice now appears only when there is a crash report to open; a power
+  cut or a kill from Task Manager is just a line in the log.
+
 ## 0.3.0 — 2026-12-15 (preview)
 
 ### Added

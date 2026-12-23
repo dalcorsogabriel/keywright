@@ -17,8 +17,8 @@ use windows::Win32::System::RemoteDesktop::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, RegisterClassW, RegisterWindowMessageW, WINDOW_EX_STYLE,
-    WM_APP, WM_CLIPBOARDUPDATE, WM_CONTEXTMENU, WM_COPYDATA, WM_ENDSESSION, WM_HOTKEY,
-    WM_LBUTTONUP, WM_POWERBROADCAST, WM_RBUTTONUP, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_OVERLAPPED,
+    WM_APP, WM_CLIPBOARDUPDATE, WM_CONTEXTMENU, WM_COPYDATA, WM_HOTKEY, WM_LBUTTONUP,
+    WM_POWERBROADCAST, WM_RBUTTONUP, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_OVERLAPPED,
 };
 use windows::core::w;
 
@@ -159,10 +159,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_WTSSESSION_CHANGE if wparam.0 == WTS_SESSION_UNLOCK => {
             emit(Event::Resumed);
-            LRESULT(0)
-        }
-        WM_ENDSESSION if wparam.0 != 0 => {
-            emit(Event::Action("core.quit".into()));
             LRESULT(0)
         }
         _ => {

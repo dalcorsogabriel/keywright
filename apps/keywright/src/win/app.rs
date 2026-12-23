@@ -164,6 +164,8 @@ pub struct Keywright {
     pub focused_app: Option<String>,
     pub awake: bool,
     pub crashed_before: bool,
+    /// `shut_down` already ran.
+    stopped: bool,
     /// Settings page to show when the window opens.
     pub settings_page: Option<String>,
     pub update: UpdateState,
@@ -286,7 +288,7 @@ pub fn run(keys: Option<PathBuf>, background: bool) -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let _keep = mutex;
-    let crashed_before = crash::install(&dirs.data);
+    let last_run = crash::install(&dirs.data);
     let autostart_note = autostart::repair();
     super::dragout::clean_temp();
     migrate_from_tramela(&dirs);
@@ -296,7 +298,7 @@ pub fn run(keys: Option<PathBuf>, background: bool) -> ExitCode {
         .with_quit_mode(QuitMode::Explicit)
         .run(move |cx| {
             init(cx);
-            start(cx, dirs, sid, keys, crashed_before, background);
+            start(cx, dirs, sid, keys, last_run, background);
             if let Some(note) = &autostart_note {
                 cx.global_mut::<Keywright>().log.line(note);
             }
@@ -448,7 +450,7 @@ fn start(
     dirs: Dirs,
     sid: String,
     keys: Option<PathBuf>,
-    crashed_before: bool,
+    last_run: crash::LastRun,
     background: bool,
 ) {
     audio::init_com();
@@ -458,8 +460,11 @@ fn start(
         keywright_core::VERSION,
         if dirs.portable { " (portable)" } else { "" }
     ));
-    if crashed_before {
-        log.line("the previous run did not end cleanly");
+    let crashed_before = last_run == crash::LastRun::Crashed;
+    match last_run {
+        crash::LastRun::Clean => {}
+        crash::LastRun::Cut => log.line("the previous run was cut short (power loss or killed)"),
+        crash::LastRun::Crashed => log.line("the previous run crashed; see crash-report.txt"),
     }
     let (mut settings, settings_error) = load_settings(&dirs.config.join(settings::FILE));
     // An explicit `--keys` file means the advanced keymap.
@@ -601,6 +606,7 @@ fn start(
         focused_app: None,
         awake: false,
         crashed_before,
+        stopped: false,
         settings_page: None,
         update: UpdateState::Idle,
         public_ip: PublicIp::Unknown,
@@ -618,6 +624,11 @@ fn start(
         )));
     }
     refresh_menu(cx);
+    cx.on_app_quit(|cx| {
+        shut_down(cx);
+        async {}
+    })
+    .detach();
     if crashed_before {
         let st = cx.global::<Keywright>();
         let body = st.tr(
@@ -2807,6 +2818,18 @@ fn unghost_all(cx: &mut App) -> usize {
 }
 
 fn quit_app(cx: &mut App) {
+    shut_down(cx);
+    cx.quit();
+}
+
+/// Everything that must happen before the process ends. Runs from `quit_app`
+/// and again from GPUI's quit callback, which is the only code that still
+/// runs when Windows signs out or shuts down: GPUI answers WM_ENDSESSION by
+/// running that callback and exiting at once.
+fn shut_down(cx: &mut App) {
+    if std::mem::replace(&mut cx.global_mut::<Keywright>().stopped, true) {
+        return;
+    }
     super::dragout::clean_temp();
     // A ghost left behind would stay unclickable after we are gone, and
     // sounds lowered for a call would stay low.
@@ -2833,5 +2856,4 @@ fn quit_app(cx: &mut App) {
     st.tray.remove();
     crash::clean_exit(&st.dirs.data);
     hidden::destroy(st.hwnd);
-    cx.quit();
 }

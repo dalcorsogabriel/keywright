@@ -80,6 +80,12 @@ jobs:
             [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc f, IntPtr l);
             [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
             [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+            [DllImport("user32.dll")] public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint ms, out IntPtr r);
+            // What Windows does to an app at sign-out: ask, then tell, every top-level window.
+            public static void EndSession(uint pid) {
+              foreach (uint m in new uint[] { 0x11, 0x16 })
+                EnumWindows((h, l) => { uint p; IntPtr r; GetWindowThreadProcessId(h, out p); if (p == pid) SendMessageTimeout(h, m, new IntPtr(1), IntPtr.Zero, 2, 5000, out r); return true; }, IntPtr.Zero);
+            }
             [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
             [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e);
             public static void Click(int x, int y) { SetCursorPos(x, y); mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
@@ -389,6 +395,25 @@ jobs:
           if (-not $p.WaitForExit(8000)) { throw 'did not quit' }
           if (Test-Path (Join-Path $env:LOCALAPPDATA 'Keywright\running.marker')) { $fails.Add('clean exit did not remove the running marker') }
           Expect (T 'status') 3 'status after quit'
+
+          # --- sign-out / shutdown: must count as a clean exit ---
+          $logFile = Join-Path $env:LOCALAPPDATA 'Keywright\keywright.log'
+          $marker = Join-Path $env:LOCALAPPDATA 'Keywright\running.marker'
+          $p = Start-Process $exe '--background' -PassThru; Start-Sleep 5
+          if (-not (Test-Path $marker)) { $fails.Add('no running marker after start') }
+          [W]::EndSession([uint32]$p.Id)
+          if (-not $p.WaitForExit(8000)) { $fails.Add('did not exit at end of session'); Stop-Process -Id $p.Id -Force }
+          if (Test-Path $marker) { $fails.Add('end of session left the running marker') }
+          $last = Get-Content $logFile -Tail 1
+          "end of session: last log line '$last'"
+          if ($last -notmatch ' stop$') { $fails.Add("end of session skipped the clean-up: '$last'") }
+          # Killed from outside: noted in the log, but not called a crash.
+          $p = Start-Process $exe '--background' -PassThru; Start-Sleep 5
+          Stop-Process -Id $p.Id -Force; Start-Sleep 1
+          $p = Start-Process $exe '--background' -PassThru; Start-Sleep 5
+          $tail = (Get-Content $logFile -Tail 6) -join "`n"
+          if ($tail -notmatch 'cut short') { $fails.Add("a killed run was not noted: $tail") }
+          Expect (T 'quit') 0 'quit after kill test'; [void]$p.WaitForExit(8000)
           "--- log ---"; Get-Content (Join-Path $env:LOCALAPPDATA 'Keywright\keywright.log')
           $line = "### Exe size: {0:N1} MB" -f ((Get-Item $exe).Length / 1MB); Write-Host $line; $line >> $env:GITHUB_STEP_SUMMARY
           if ($fails.Count -gt 0) { "--- FAILURES ---"; $fails; throw "$($fails.Count) smoke check(s) failed" }

@@ -8,8 +8,10 @@
 //! with it.
 //!
 //! A marker file says "running"; when it is still there at the next start,
-//! the previous run ended abnormally and the user is told where the report
-//! is. Reports hold no typed text, clipboard content or macro steps.
+//! the previous run was cut short. Only when that run also left a report was
+//! it a crash, and only then is the user told: a power cut or a kill from
+//! Task Manager just gets a log line. Reports hold no typed text, clipboard
+//! content or macro steps.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -20,13 +22,30 @@ static REPORT: OnceLock<PathBuf> = OnceLock::new();
 pub const MARKER: &str = "running.marker";
 pub const REPORT_FILE: &str = "crash-report.txt";
 
-/// Installs the panic hook and the crash filter. Returns true when the
-/// previous run did not end cleanly.
-pub fn install(data_dir: &Path) -> bool {
+/// How the previous run ended.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LastRun {
+    Clean,
+    /// Cut short without a report: power loss or killed from outside.
+    Cut,
+    /// Left a crash report.
+    Crashed,
+}
+
+/// Installs the panic hook and the crash filter. Returns how the previous
+/// run ended.
+pub fn install(data_dir: &Path) -> LastRun {
     let _ = std::fs::create_dir_all(data_dir);
     let _ = REPORT.set(data_dir.join(REPORT_FILE));
     let marker = data_dir.join(MARKER);
-    let crashed_before = marker.exists();
+    // The marker is written at start, so a report at least as new as it
+    // comes from that run and not from an older one.
+    let written = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let last = match (written(&marker), written(&data_dir.join(REPORT_FILE))) {
+        (None, _) => LastRun::Clean,
+        (Some(m), Some(r)) if r >= m => LastRun::Crashed,
+        _ => LastRun::Cut,
+    };
     let _ = std::fs::write(&marker, std::process::id().to_string());
 
     std::panic::set_hook(Box::new(|info| {
@@ -51,7 +70,7 @@ pub fn install(data_dir: &Path) -> bool {
         end_now(101);
     }));
     filter::install();
-    crashed_before
+    last
 }
 
 /// Removes the marker (clean exit).

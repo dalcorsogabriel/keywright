@@ -313,7 +313,8 @@ Research inputs: [Phase A](docs/research/01-phase-a-modules-1-3.md), [Phase B](d
 - **Problem.** Opening `snippets.toml` from settings froze the PC and then crashed the app. `ShellExecute` on the UI thread can pump messages and re-enter GPUI while it is mid-update; with the low-level hook on the same process, a stalled UI thread also stalls everyone's keyboard.
 - **Decision.**
   - Shell calls (open file/folder/URL, launchers), clipboard writes, focus changes and the audio default-device switch run on a dedicated worker thread (`win/shell.rs`). Results come back as events.
-  - A panic hook and an unhandled-exception filter write `crash-report.txt` and call `TerminateProcess`, so a crash never leaves a hook installed in a half-dead process. A `running.marker` file tells the next start that the last exit was not clean.
+  - A panic hook and an unhandled-exception filter write `crash-report.txt` and call `TerminateProcess`, so a crash never leaves a hook installed in a half-dead process. A `running.marker` file tells the next start that the last exit was not clean; the user is only told when that run also left a report.
+  - Clean-up (save, unghost, restore volumes, remove the marker) runs from GPUI's quit callback. At sign-out or shutdown GPUI answers `WM_ENDSESSION` by running that callback and exiting at once, so an event queued for later is never handled.
   - GPUI entities are never updated from inside their own update; such work goes through `cx.defer`.
   - Text files (`.toml`, `.txt`, `.log`…) open in Notepad directly when Windows has no app for the extension. CI showed that Windows 11 does not fail in that case: it opens the modal "Select an app to open this .toml file" dialog, which takes focus over everything. `shell::has_handler` asks the registry first (`AssocQueryStringW`) and treats `OpenWith.exe` as "no app".
 - **Rejected.** Catching panics and continuing: state may be inconsistent and the hook would stay live.
