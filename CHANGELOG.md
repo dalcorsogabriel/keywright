@@ -2,7 +2,7 @@
 
 All notable changes to Keywright. Versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.4.0 — 2026-12-24 (preview)
 
 ### Added
 - Keywright installs as a regular program: `Keywright-Setup-<version>.exe`
@@ -43,6 +43,7 @@ All notable changes to Keywright. Versions follow [Semantic Versioning](https://
 ### Fixed
 - Window commands chosen in the palette ("Center", "Minimize"...) said there
   was no active window; they now act on the window you came from.
+- No more white corners behind the recording indicator and on-screen notices.
 
 ## 0.3.1 — 2026-12-23 (preview)
 
