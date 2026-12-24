@@ -39,7 +39,7 @@ jobs:
       - run: cargo test --workspace --locked
 
   windows:
-    name: Build & test (Windows)
+    name: Lint & unit tests (Windows)
     runs-on: windows-latest
     steps:
       # This repository uses SHA-256 git objects, which actions/checkout cannot fetch.
@@ -58,6 +58,26 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+
+  # Beside the tests, not after them: the release build takes most of the time.
+  smoke:
+    name: Build & smoke test (Windows)
+    runs-on: windows-latest
+    steps:
+      # This repository uses SHA-256 git objects, which actions/checkout cannot fetch.
+      - name: Checkout (SHA-256 repository)
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
+          git -c http.extraheader="$auth" fetch -q --depth=1 origin "${{ github.sha }}"
+          git checkout -q --detach FETCH_HEAD
+          git log -1 --oneline
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
       - run: cargo build --release --locked -p keywright
       - name: Smoke test (CLI, tray app, modules, UI screenshots)
         shell: pwsh
@@ -88,6 +108,7 @@ jobs:
             }
             [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
             [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e);
+            public static void Wheel(int d) { mouse_event(0x800, 0, 0, unchecked((uint)d), UIntPtr.Zero); }
             public static void Click(int x, int y) { SetCursorPos(x, y); mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
             public static int Visible(uint pid) {
               int n = 0;
@@ -266,18 +287,69 @@ jobs:
             if ($r.code -ne 0 -and $r.out -notmatch 'microphone') { $fails.Add("audio.next_input: exit $($r.code) $($r.out)") }
           }
 
+          # --- saved desk: windows go back, and a closed app opens again ---
+          if ($h -ne [IntPtr]::Zero) {
+            $rc = New-Object W+RECT
+            [void][W]::MoveWindow($h, 60, 60, 640, 420, $true); Start-Sleep 1
+            Soft (T 'run','desk.save') 0 'save the desk'; Start-Sleep 3
+            [void][W]::MoveWindow($h, 260, 200, 500, 300, $true); Start-Sleep 1
+            Soft (T 'run','desk.restore') 0 'restore the desk'; Start-Sleep 4
+            [void][W]::GetWindowRect($h, [ref]$rc)
+            "notepad after desk.restore: $($rc.Left),$($rc.Top) $($rc.Right - $rc.Left)x$($rc.Bottom - $rc.Top)"
+            if ([Math]::Abs($rc.Left - 60) -gt 12 -or [Math]::Abs($rc.Top - 60) -gt 12 -or [Math]::Abs($rc.Right - $rc.Left - 640) -gt 12) { $fails.Add('desk.restore did not put notepad back') }
+            Stop-Process -Id $n.Id -Force; Start-Sleep 1
+            Soft (T 'run','desk.restore') 0 'restore with the app closed'
+            $n = $null
+            for ($k = 0; $k -lt 40 -and -not $n; $k++) { Start-Sleep -Milliseconds 500; $n = Get-Process notepad -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero } | Select-Object -First 1 }
+            Start-Sleep 3; Shot '01-desk-restored'
+            if (-not $n) { $fails.Add('desk.restore did not open notepad again'); $n = Start-Process notepad -PassThru; Start-Sleep 3; $n.Refresh() }
+            $h = $n.MainWindowHandle
+            [void][W]::GetWindowRect($h, [ref]$rc)
+            "notepad opened by desk.restore: $($rc.Left),$($rc.Top) $($rc.Right - $rc.Left)x$($rc.Bottom - $rc.Top)"
+            if ([Math]::Abs($rc.Left - 60) -gt 12 -or [Math]::Abs($rc.Right - $rc.Left - 640) -gt 12) { $fails.Add('desk.restore did not place the reopened notepad') }
+            $dv = Join-Path $env:LOCALAPPDATA 'Keywright\desks.vault'
+            if (-not (Test-Path $dv)) { $fails.Add('desks.vault not written') }
+
+            # --- paste in sequence: two copies, pasted in order into Notepad ---
+            Soft (T 'run','queue.toggle') 0 'start a sequence'
+            Set-Clipboard 'Alpha 111'; Start-Sleep 1; Set-Clipboard 'Bravo 222'; Start-Sleep 1
+            [void][W]::SetForegroundWindow($h); Start-Sleep 1; Shot '01-sequence-pill'
+            Soft (T 'run','queue.paste_next') 0 'paste first'; Start-Sleep 1
+            [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep -Milliseconds 300
+            Soft (T 'run','queue.paste_next') 0 'paste second'; Start-Sleep 1
+            Shot '01-sequence-pasted'
+            Set-Clipboard 'nothing copied'; Start-Sleep 1
+            [System.Windows.Forms.SendKeys]::SendWait('^a^c'); Start-Sleep 1
+            $got = (Get-Clipboard -Raw); "sequence pasted: $($got -replace '\r?\n', ' | ')"
+            if ($got -notmatch '(?s)^Alpha 111\s+Bravo 222') { $fails.Add("sequence pasted '$got'") }
+            [System.Windows.Forms.SendKeys]::SendWait('{END}'); Start-Sleep -Milliseconds 300
+
+            # --- text from the screen (the runner may lack an OCR language: report only) ---
+            [void][W]::GetWindowRect($h, [ref]$rc)
+            Set-Clipboard 'nothing read'; Start-Sleep 1
+            Soft (T 'run',"screen.copy_text:$($rc.Left + 10),$($rc.Top + 40),500,200") 0 'text from the screen'; Start-Sleep 5
+            Shot '01-screen-text'
+            "text read from the screen: $((Get-Clipboard -Raw) -replace '\r?\n', ' | ')"
+            if ($p.HasExited) { throw 'app crashed reading text from the screen' }
+            # The selection screen: opens, and Esc closes it.
+            Soft (T 'run','screen.copy_text') 0 'select an area'; Start-Sleep 2; Shot '01-screen-select'
+            [System.Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1
+          }
+
           # The on-screen notices from the zone/topmost actions must be gone by now.
-          Start-Sleep 3
+          Start-Sleep 5
           $left = [W]::Visible([uint32]$p.Id)
           "visible windows after notices: $left (before: $winsBefore)"
           if ($left -gt $winsBefore) { Shot '01-leftover-window'; $fails.Add("$($left - $winsBefore) window(s) stayed on screen after the notices") }
 
           # --- UI: open each window, screenshot, close ---
-          foreach ($a in @('palette.open','clipboard.open','audio.mixer','everything.search','network.open','shelf.toggle','settings.open')) {
+          foreach ($a in @('palette.open','clipboard.open','audio.mixer','everything.search','ring.open','network.open','shelf.toggle','settings.open')) {
             Soft (T 'run',$a) 0 "open $a"; Start-Sleep 2
             Shot ("02-" + $a)
             if ($p.HasExited) { throw "app crashed opening $a" }
           }
+          # The connection check runs in the network window; at most 10 s.
+          Soft (T 'run','network.check') 0 'check the connection'; Start-Sleep 11; Shot '02-network-check'
           $withUi = Mem $p
           $line = "### Private memory with all windows open: {0:N1} MB" -f $withUi; Write-Host $line; $line >> $env:GITHUB_STEP_SUMMARY
           [void](T 'run','popup.close'); [void](T 'run','shelf.toggle')
@@ -302,10 +374,26 @@ jobs:
             Write-Host $line; $line >> $env:GITHUB_STEP_SUMMARY
           }
 
+          # --- palette tools: a subnet is worked out while typing ---
+          Soft (T 'run','palette.open') 0 'palette for tools'; Start-Sleep 2
+          [System.Windows.Forms.SendKeys]::SendWait('192.168.1.10/26'); Start-Sleep 1; Shot '02-palette-subnet'
+          [System.Windows.Forms.SendKeys]::SendWait('^aport 445'); Start-Sleep 1
+          [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 2; Shot '02-palette-port'
+          [void](T 'run','popup.close'); Start-Sleep 1
+
           # --- every settings page renders (and a narrow window stacks instead of cutting) ---
           foreach ($pg in @('home','shortcuts','keyboard','apps','windows','clipboard','snippets','macros','audio','search','system','general','about')) {
             Soft (T 'run',"settings.page:$pg") 0 "settings page $pg"; Start-Sleep 1
             Shot ("04-settings-" + $pg)
+            # The long pages, further down.
+            if ($pg -in 'shortcuts','keyboard','windows','clipboard','system') {
+              $sr = New-Object W+RECT; [void][W]::GetWindowRect([W]::FindWindow([NullString]::Value, 'Keywright settings'), [ref]$sr)
+              [void][W]::SetCursorPos([int](($sr.Left + $sr.Right) / 2) + 60, [int](($sr.Top + $sr.Bottom) / 2))
+              foreach ($part in 2..$(if ($pg -eq 'shortcuts') { 2 } else { 5 })) {
+                foreach ($k in 1..4) { [W]::Wheel(-120); Start-Sleep -Milliseconds 60 }
+                Start-Sleep -Milliseconds 500; Shot ("04-settings-$pg-$part")
+              }
+            }
             if ($p.HasExited) { throw "app crashed on settings page $pg" }
           }
           # [NullString]: PowerShell would pass $null as "" (a class name that matches nothing).
@@ -366,6 +454,33 @@ jobs:
           "global shortcut: visible $base -> $hot"
           if ($hot -le $base) { $fails.Add('Ctrl+Alt+Shift+F9 did not open the clipboard popup') } else { [System.Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1 }
           $r = T 'status'; if ($r.out -match 'config error') { $fails.Add("shortcut settings rejected: $($r.out)") }
+
+          # --- mouse ring: number keys pick, Esc closes ---
+          Set-Content (Join-Path $cfgDir 'settings.toml') "[windows]`nzones = 'thirds'`n`n[ring]`nitems = ['shelf.toggle', 'palette.open']`n"; Start-Sleep 2
+          Soft (T 'run','ring.open') 0 'open the ring'; Start-Sleep 2
+          [System.Windows.Forms.SendKeys]::SendWait('1'); Start-Sleep 2
+          $sh = [W]::FindWindow([NullString]::Value, 'Shelf')
+          if ($sh -eq [IntPtr]::Zero -or -not [W]::IsWindowVisible($sh)) { Shot '06-ring-pick'; $fails.Add('1 in the ring did not open the shelf') } else { 'ring: 1 opened the shelf' }
+          [void](T 'run','shelf.close'); Start-Sleep 1
+          $base = [W]::Visible([uint32]$p.Id)
+          Soft (T 'run','ring.open') 0 'open the ring for Esc'; Start-Sleep 2
+          $open = [W]::Visible([uint32]$p.Id)
+          [System.Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 2
+          $closed = [W]::Visible([uint32]$p.Id)
+          "ring: base $base, open $open, after Esc $closed"
+          if ($open -le $base) { $fails.Add('ring did not appear') } elseif ($closed -ge $open) { $fails.Add('Esc did not close the ring') }
+
+          # --- DNS: this machine is an administrator, so the change is real; put back right after ---
+          $if = (Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Sort-Object RouteMetric | Select-Object -First 1).ifIndex
+          $dns0 = (Get-DnsClientServerAddress -InterfaceIndex $if -AddressFamily IPv4).ServerAddresses -join ','
+          Soft (T 'run','dns.set:cloudflare') 0 'change the DNS'; Start-Sleep 6
+          $dns1 = (Get-DnsClientServerAddress -InterfaceIndex $if -AddressFamily IPv4).ServerAddresses -join ','
+          Shot '06-dns-set'
+          Soft (T 'run','dns.set:auto') 0 'DNS back to automatic'; Start-Sleep 6
+          $dns2 = (Get-DnsClientServerAddress -InterfaceIndex $if -AddressFamily IPv4).ServerAddresses -join ','
+          "DNS: '$dns0' -> '$dns1' -> '$dns2'"
+          if ($dns1 -notmatch '1\.1\.1\.1') { $fails.Add("DNS not changed: '$dns1'") }
+          if ($dns2 -match '1\.1\.1\.1') { $fails.Add("DNS not back to automatic: '$dns2'"); Set-DnsClientServerAddress -InterfaceIndex $if -ResetServerAddresses }
 
           # --- profiles: switch to a saved one, refuse a missing one ---
           New-Item -ItemType Directory -Force (Join-Path $cfgDir 'profiles') | Out-Null
