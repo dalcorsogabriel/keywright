@@ -32,7 +32,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/tour.gif" width="720" alt="A short tour: settings, window moves, clipboard history, the command palette, snippets and the cheat sheet">
+  <img src="docs/images/tour.gif" width="720" alt="A short tour: settings, the live route, clipboard history, the command palette, window moves and the shortcut sheet">
 </p>
 
 ## Why Keywright
@@ -85,6 +85,8 @@ inside them, read on your PC.
 For the daily questions of anyone who works with networks, without opening a
 terminal. <sub>New in 0.5.0</sub>
 
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/network-route-dark.png"><img src="docs/images/network-route-light.png" alt="Live route: every hop with loss, delay and jitter, and where it gets worse"></picture></p>
+
 | Tab | What it answers |
 |---|---|
 | **Overview** | Addresses, gateway, DNS and Wi-Fi signal of this PC; "is it the internet or is it me?" |
@@ -94,6 +96,17 @@ terminal. <sub>New in 0.5.0</sub>
 | **Ports** | Which ports of a host answer, and which programs listen on this PC |
 | **Watch** | Tells you when one of your servers goes down or comes back |
 | **Subnet** | Range, mask, wildcard and splitting |
+
+<table>
+  <tr>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/network-ping-dark.png"><img src="docs/images/network-ping-light.png" alt="Live ping with a chart of the last two minutes"></picture></td>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/network-watch-dark.png"><img src="docs/images/network-watch-light.png" alt="Watched servers: which ones are up, since when"></picture></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Live ping, by ICMP or by port</sub></td>
+    <td align="center"><sub>Know when a server goes down</sub></td>
+  </tr>
+</table>
 
 It has its own Start menu entry, works from the palette (`route site.com`,
 `ping site.com:443`, `10.1.2.3/22`), needs no administrator rights, and runs
