@@ -40,6 +40,8 @@ All notable changes to Keywright. Versions follow [Semantic Versioning](https://
   did nothing. The time limit of macro recordings did not work either.
 - The shortcut sheet stayed open after Hyper was released.
 - Buttons and switches ignored the accent colour.
+- A hard black line on three sides of the clipboard history, the palette and
+  the other popups, most visible in the light theme.
 - Palette: `ping` accepts IPv6 addresses, `ping site.com:443` tests the port,
   and the answers are in the language of the app.
 - With the "system" theme, switching Windows between light and dark needed a

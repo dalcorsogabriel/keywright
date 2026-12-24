@@ -256,10 +256,13 @@ pub fn show<V: Render>(
                 if wants_focus {
                     let _ = handle.update(cx, |_, window, _| force_focus(window));
                 }
-                if p.is_transient() || p == Popup::Sheet {
+                // Not the ring: it is transparent, with nothing to frame.
+                if (p.is_transient() && p != Popup::Ring) || p == Popup::Sheet {
                     let _ = handle.update(cx, |_, window, _| {
                         if let Some(h) = hwnd_of(window) {
-                            winutil::hide_border(windows::Win32::Foundation::HWND(h as *mut _));
+                            crate::win::shell::run(move || {
+                                winutil::borderless(winutil::from_raw(h));
+                            });
                         }
                     });
                 }

@@ -40,6 +40,12 @@ public static class W {
     EnumWindows((h, l) => { uint p; RECT r; GetWindowThreadProcessId(h, out p); if (p == pid && IsWindowVisible(h) && GetWindowRect(h, out r) && r.Right - r.Left > 400) { found = h; return false; } return true; }, IntPtr.Zero);
     return found;
   }
+  // Pixels of a window that are frame, not content.
+  [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out RECT r);
+  public static int Frame(IntPtr h) {
+    RECT w, c; if (!GetWindowRect(h, out w) || !GetClientRect(h, out c)) return -1;
+    return (w.Right - w.Left - c.Right) + (w.Bottom - w.Top - c.Bottom);
+  }
   public static int Visible(uint pid) {
     int n = 0;
     EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (p == pid && IsWindowVisible(h)) n++; return true; }, IntPtr.Zero);

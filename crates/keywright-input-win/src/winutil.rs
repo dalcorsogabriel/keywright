@@ -23,10 +23,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowPlacement, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, HWND_BOTTOM,
     HWND_NOTOPMOST, HWND_TOPMOST, IsHungAppWindow, IsIconic, IsWindowVisible, IsZoomed,
     LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, PostMessageW, SC_CLOSE, SET_WINDOW_POS_FLAGS,
-    SHOW_WINDOW_CMD, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetLayeredWindowAttributes,
-    SetWindowLongPtrW, SetWindowPos, ShowWindowAsync, WINDOWPLACEMENT, WM_SYSCOMMAND, WS_CAPTION,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WindowFromPoint,
+    SHOW_WINDOW_CMD, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
+    SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindowAsync, WINDOWPLACEMENT,
+    WM_SYSCOMMAND, WS_CAPTION, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_POPUP, WindowFromPoint,
 };
 use windows::core::BOOL;
 
@@ -499,16 +500,40 @@ pub fn set_border_color(h: HWND, rgb: Option<u32>) {
     }
 }
 
-/// No border from Windows, for a window that draws its own.
-pub fn hide_border(h: HWND) {
-    let none = 0xFFFF_FFFEu32; // DWMWA_COLOR_NONE
-    // SAFETY: a 4-byte attribute value from a local.
+/// Takes the frame off a popup that draws its own border: a window made
+/// without a style gets a caption from Windows, and with it a line on three
+/// sides that nobody paints. Corners and shadow stay as Windows draws them.
+/// Sends messages to the window, so not from its own busy thread.
+pub fn borderless(h: HWND) {
+    let round = 2u32; // DWMWCP_ROUND
+    // SAFETY: only styles and attributes of a window; the attribute is a
+    // 4-byte value from a local.
     unsafe {
+        let style = GetWindowLongPtrW(h, GWL_STYLE) as u32;
+        if style == 0 {
+            return; // closed meanwhile
+        }
+        let bare = style & !WS_CAPTION.0 | WS_POPUP.0;
+        SetWindowLongPtrW(h, GWL_STYLE, bare as isize);
         let _ = DwmSetWindowAttribute(
             h,
-            DWMWINDOWATTRIBUTE(34),
-            &none as *const u32 as *const _,
+            DWMWINDOWATTRIBUTE(33),
+            &round as *const u32 as *const _,
             4,
+        );
+        let _ = SetWindowPos(
+            h,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE
+                | SWP_NOSIZE
+                | SWP_NOZORDER
+                | SWP_NOACTIVATE
+                | SWP_FRAMECHANGED
+                | SWP_ASYNCWINDOWPOS,
         );
     }
 }

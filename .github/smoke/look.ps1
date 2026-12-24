@@ -42,7 +42,14 @@ Soft (T 'run','help.cheatsheet') 0 'sheet'; Start-Sleep 1; Shot '09-sheet-dark'
 [void](T 'run','popup.close')
 # Portuguese has longer words.
 Set-Content $settings $base.Replace('THEME', "theme = `"light`"`nlanguage = `"pt`""); Start-Sleep 3
-Soft (T 'run','help.cheatsheet') 0 'sheet'; Start-Sleep 1; Shot '12-pt-sheet'; [void](T 'run','popup.close')
+foreach ($a in 'palette.open', 'clipboard.open', 'audio.mixer', 'help.cheatsheet') {
+  Soft (T 'run',$a) 0 $a; Start-Sleep 1; Shot "12-pt-$($a -replace '\..*')"
+  # A frame would show as a black line around a light popup.
+  $f = [W]::Frame([W]::First([uint32]$p.Id))
+  "frame of ${a}: $f px"
+  if ($f -ne 0 -and $a -ne 'audio.mixer') { $fails.Add("$a has a frame of $f px") }
+}
+[void](T 'run','popup.close')
 foreach ($tab in 'route:www.example.com', 'ping:www.example.com', 'dns:example.com', 'ports', 'watch', 'subnet') { Soft (T 'run',"network.$tab") 0 "pt $tab"; Start-Sleep 3; Shot "12-pt-$($tab -replace ':.*')" }
 foreach ($page in 'home', 'shortcuts', 'keyboard', 'apps', 'clipboard', 'snippets', 'windows', 'macros', 'audio', 'search', 'network', 'system', 'general', 'about') { Soft (T 'run',"settings.page:$page") 0 "pt $page"; Start-Sleep 1; Shot "13-pt-$page" }
 
