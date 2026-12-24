@@ -59,7 +59,14 @@ pub fn parse(text: &str) -> Option<Tool> {
     let (verb, rest) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
     let rest = rest.trim();
     match verb.to_lowercase().as_str() {
-        "ping" => host(rest).map(Tool::Ping),
+        // With a port, for servers that ignore ping: does it answer there?
+        "ping" => host_port(rest).map(|(h, p)| match p {
+            Some(port) => Tool::Port {
+                host: Some(h),
+                port,
+            },
+            None => Tool::Ping(h),
+        }),
         "route" | "rota" | "trace" | "tracert" | "traceroute" | "mtr" => {
             host(rest).map(Tool::Route)
         }
@@ -325,10 +332,15 @@ mod tests {
             "port example.com 443",
             "porta 443 example.com",
             "port example.com:443",
+            "ping example.com:443",
         ] {
             assert_eq!(parse(q), remote, "{q}");
         }
         assert_eq!(parse("ping ::1"), Some(Tool::Ping("::1".into())));
+        assert_eq!(
+            parse("ping https://example.com/a"),
+            Some(Tool::Ping("example.com".into()))
+        );
     }
 
     #[test]

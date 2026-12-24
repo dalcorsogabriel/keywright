@@ -3,12 +3,15 @@
 //! a calculator ("12*7+3" → Enter copies 87) and small network tools
 //! ("ping example.com", "port 443", "192.168.1.10/24"; D-038).
 
+use std::time::Duration;
+
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use keywright_core::actions::{ACTIONS, Group};
 use keywright_core::clip::Content;
+use keywright_core::net::Fault;
 use keywright_core::tools::{self, Tool};
 use keywright_core::{actions, calc, fuzzy};
 
@@ -16,7 +19,7 @@ use super::settings::Page;
 use super::{Nav, Navigable, Popup, widgets};
 use crate::ui::assets::Lucide;
 use crate::win::app::{self, Keywright};
-use crate::win::{diag, net, tasks};
+use crate::win::{diag, net, probe, tasks};
 
 #[derive(Clone)]
 struct Entry {
@@ -56,23 +59,18 @@ enum Answer {
 /// Runs a tool. Blocking; called on a thread.
 fn run_tool(t: &Tool, pt: bool) -> Vec<String> {
     let tr = |en: &'static str, p: &'static str| if pt { p } else { en };
-    let failed = |e: String| vec![format!("{} {e}", tr("Failed:", "Falhou:"))];
+    let failed = |e: Fault| vec![format!("{} {}", tr("Failed:", "Falhou:"), e.text(pt))];
     match t {
-        Tool::Ping(h) => {
-            let ip = match diag::resolve(h) {
-                Ok(list) => list.into_iter().find_map(|i| match i {
-                    std::net::IpAddr::V4(v4) => Some(v4),
-                    std::net::IpAddr::V6(_) => None,
-                }),
-                Err(e) => return failed(e),
-            };
-            match ip {
-                Some(ip) => vec![format!("{ip}: {}", diag::pings(ip, 4).text(pt))],
-                None => failed(tr("no IPv4 address", "sem endereço IPv4").into()),
-            }
-        }
+        Tool::Ping(h) => match probe::resolve(h) {
+            Ok(list) => list
+                .first()
+                .map(|ip| format!("{ip}: {}", diag::pings(*ip, 4).text(pt)))
+                .into_iter()
+                .collect(),
+            Err(e) => failed(e),
+        },
         Tool::Route(_) => Vec::new(), // opens the network window
-        Tool::Dns(h) => match diag::resolve(h) {
+        Tool::Dns(h) => match probe::resolve(h) {
             Ok(list) => list.iter().map(ToString::to_string).collect(),
             Err(e) => failed(e),
         },
@@ -105,9 +103,20 @@ fn run_tool(t: &Tool, pt: bool) -> Vec<String> {
         Tool::Port {
             host: Some(h),
             port,
-        } => match diag::connect(h, *port) {
-            Ok((ip, ms)) => vec![format!("{} · {ip} · {ms} ms", tr("Open", "Aberta"))],
-            Err(e) => vec![e],
+        } => match probe::resolve(h) {
+            Ok(list) => {
+                let mut why = String::new();
+                for ip in list.into_iter().take(4) {
+                    match probe::port(ip, *port, Duration::from_secs(3)) {
+                        Ok(ms) => {
+                            return vec![format!("{} · {ip} · {ms} ms", tr("Open", "Aberta"))];
+                        }
+                        Err(e) => why = format!("{ip}: {}", e.text(pt)),
+                    }
+                }
+                vec![why]
+            }
+            Err(e) => failed(e),
         },
         Tool::Subnet(s) => s
             .lines(pt)

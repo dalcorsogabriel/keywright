@@ -74,6 +74,17 @@ Start-Sleep 3; Shot '05-ports-tested'
 [void][W]::MoveWindow($h, 60, 40, 560, 620, $true); Start-Sleep 2; Shot '08-narrow-route'
 if ($p.HasExited) { throw 'the app is gone' }
 
+# In the palette: a port after ping tests that port; Enter again copies.
+Set-Clipboard 'nothing yet'
+Soft (T 'run','palette.open') 0 'palette'; Start-Sleep 1
+[System.Windows.Forms.SendKeys]::SendWait('ping www.example.com:443'); Start-Sleep 1
+[System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 2; Shot '09-palette-ping-port'
+[System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 1
+$copied = Get-Clipboard -Raw
+"palette ping with a port: $copied"
+if ($copied -notmatch '192\.0\.2\.80 . 31 ms') { $fails.Add("ping host:port in the palette gave '$copied'") }
+$h = Win; [void][W]::SetForegroundWindow($h); Start-Sleep 1
+
 # Closing the window ends every measurement.
 [System.Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 3
 if ((Win) -ne [IntPtr]::Zero) { $fails.Add('Esc did not close the network window') }

@@ -11,16 +11,13 @@ use keywright_core::net::{Kind, main_adapter};
 use windows::Win32::NetworkManagement::Dns::{
     DNS_QUERY_BYPASS_CACHE, DNS_TYPE_A, DnsFree, DnsFreeRecordList, DnsQuery_W,
 };
-use windows::Win32::NetworkManagement::IpHelper::{
-    ICMP_ECHO_REPLY, IcmpCloseHandle, IcmpCreateFile, IcmpSendEcho,
-};
 use windows::Win32::NetworkManagement::WiFi::{
     WlanCloseHandle, WlanEnumInterfaces, WlanFreeMemory, WlanOpenHandle, WlanQueryInterface,
     wlan_interface_state_connected, wlan_intf_opcode_rssi,
 };
 use windows::core::PCWSTR;
 
-use super::{http, net, wide};
+use super::{http, net, probe, wide};
 
 /// A resolver that answers ping and port 443 all over the world.
 const SERVER: Ipv4Addr = Ipv4Addr::new(1, 1, 1, 1);
@@ -29,41 +26,14 @@ const PAGE_HOST: &str = "www.msftconnecttest.com";
 const PAGE: &str = "http://www.msftconnecttest.com/connecttest.txt";
 const PAGE_TEXT: &[u8] = b"Microsoft Connect Test";
 
-/// Round trip of one ping in milliseconds.
-pub fn ping(to: Ipv4Addr, timeout_ms: u32) -> Option<u32> {
-    const DATA: &[u8] = b"keywright";
-    // Room for the reply, our data and an ICMP error, 8-byte aligned.
-    let mut buf = [0u64; 32];
-    // SAFETY: the handle is closed below; both buffers outlive the call and
-    // their sizes are passed; a reply is read only when one was counted.
-    unsafe {
-        let h = IcmpCreateFile().ok()?;
-        let n = IcmpSendEcho(
-            h,
-            u32::from_ne_bytes(to.octets()),
-            DATA.as_ptr().cast(),
-            DATA.len() as u16,
-            None,
-            buf.as_mut_ptr().cast(),
-            std::mem::size_of_val(&buf) as u32,
-            timeout_ms,
-        );
-        let _ = IcmpCloseHandle(h);
-        if n == 0 {
-            return None;
-        }
-        let r = &*(buf.as_ptr().cast::<ICMP_ECHO_REPLY>());
-        (r.Status == 0).then_some(r.RoundTripTime)
-    }
-}
-
-pub fn pings(to: Ipv4Addr, count: u32) -> Pings {
+pub fn pings(to: IpAddr, count: u32) -> Pings {
     let times: Vec<Option<u32>> = (0..count)
         .map(|i| {
             if i > 0 {
                 std::thread::sleep(Duration::from_millis(120));
             }
-            ping(to, 1500)
+            let e = probe::echo(to, 128, 1500);
+            e.ms.filter(|_| e.host)
         })
         .collect();
     Pings::from_times(&times)
@@ -172,13 +142,10 @@ pub fn probe() -> Probe {
     let Some(a) = main_adapter(&list) else {
         return Probe::default();
     };
-    let gateway = a.gateways.iter().find_map(|g| match g {
-        IpAddr::V4(v4) => Some(*v4),
-        IpAddr::V6(_) => None,
-    });
+    let gateway = a.gateways.iter().find(|g| g.is_ipv4()).copied();
     let limit = Duration::from_secs(8);
     let router = gateway.map(|g| within(limit, move || pings(g, 4)));
-    let internet = within(limit, || pings(SERVER, 4));
+    let internet = within(limit, || pings(SERVER.into(), 4));
     let tcp = within(limit, || {
         TcpStream::connect_timeout(&SocketAddr::from((SERVER, 443)), Duration::from_secs(4)).is_ok()
     });
@@ -216,23 +183,4 @@ pub fn resolve(host: &str) -> Result<Vec<IpAddr>, String> {
     }
     out.sort_by_key(IpAddr::is_ipv6);
     Ok(out)
-}
-
-/// Milliseconds to connect to a port, or why it did not work.
-pub fn connect(host: &str, port: u16) -> Result<(IpAddr, u32), String> {
-    let mut last = "no address".to_string();
-    for ip in resolve(host)?.into_iter().take(4) {
-        let started = Instant::now();
-        match TcpStream::connect_timeout(&SocketAddr::new(ip, port), Duration::from_secs(3)) {
-            Ok(_) => return Ok((ip, started.elapsed().as_millis() as u32)),
-            Err(e) => {
-                last = match e.kind() {
-                    std::io::ErrorKind::ConnectionRefused => "closed (refused)".into(),
-                    std::io::ErrorKind::TimedOut => "no answer (closed or filtered)".into(),
-                    _ => e.to_string(),
-                };
-            }
-        }
-    }
-    Err(last)
 }
