@@ -1,35 +1,35 @@
 {
-    "version": "0.3.0",
-    "description": "Hyper key, window moves, clipboard history, snippets, macros and audio for Windows. Local only.",
-    "homepage": "https://github.com/dalcorsogabriel/keywright",
-    "license": "GPL-3.0-or-later",
-    "notes": "Keywright keeps its settings and data in the Scoop persist folder (portable mode).",
-    "architecture": {
-        "64bit": {
-            "url": "https://github.com/dalcorsogabriel/keywright/releases/download/v0.3.0/Keywright-0.3.0-portable-x64.zip",
-            "hash": "1c04df27135c0f58fbd38d99f8826be98e5330e13650a2d6ed5120bd4c445624"
-        }
-    },
-    "bin": "keywright.exe",
-    "shortcuts": [
-        [
-            "keywright.exe",
-            "Keywright"
-        ]
-    ],
-    "persist": [
-        "config",
-        "data"
-    ],
-    "checkver": "github",
-    "autoupdate": {
-        "architecture": {
-            "64bit": {
-                "url": "https://github.com/dalcorsogabriel/keywright/releases/download/v$version/Keywright-$version-portable-x64.zip"
-            }
-        },
-        "hash": {
-            "url": "$baseurl/SHA256SUMS.txt"
-        }
+  "version": "0.3.1",
+  "description": "Hyper key, window moves, clipboard history, snippets, macros and audio for Windows. Local only.",
+  "homepage": "https://github.com/dalcorsogabriel/keywright",
+  "license": "GPL-3.0-or-later",
+  "notes": "Keywright keeps its settings and data in the Scoop persist folder (portable mode).",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/dalcorsogabriel/keywright/releases/download/v0.3.1/Keywright-0.3.1-portable-x64.zip",
+      "hash": "0ac6e65a94cee601466be586c0f1f837008e1598bbec2c7ed65dc2ad153b4ae7"
     }
+  },
+  "bin": "keywright.exe",
+  "shortcuts": [
+    [
+      "keywright.exe",
+      "Keywright"
+    ]
+  ],
+  "persist": [
+    "config",
+    "data"
+  ],
+  "checkver": "github",
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/dalcorsogabriel/keywright/releases/download/v$version/Keywright-$version-portable-x64.zip"
+      }
+    },
+    "hash": {
+      "url": "$baseurl/SHA256SUMS.txt"
+    }
+  }
 }
