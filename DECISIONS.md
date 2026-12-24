@@ -371,6 +371,13 @@ Research inputs: [Phase A](docs/research/01-phase-a-modules-1-3.md), [Phase B](d
 - **Decision.** `SHCreateDataObject` + `SetData` (HGLOBAL) + `SHDoDragDrop` with the shell's default drop source; images also go out as a PNG file in a temp folder we clean. The drag runs from a spawned task, never inside a GPUI event handler, because the OLE drag loop pumps window messages (D-023).
 - **Why.** No custom `IDropSource` / `IDataObject` COM classes to maintain; the shell's objects already handle formats and cursors.
 
+## D-044 · The exe installs itself — `Accepted` (2026-12-24)
+
+- **Decision.** `Keywright-Setup-<version>.exe` is the normal exe under another name: started without arguments it copies itself to `%LOCALAPPDATA%\Programs\Keywright`, creates the Start menu shortcut, writes the per-user "Installed apps" entry and starts the program. `keywright install` / `uninstall` do the same from a command line (`--quiet` for package managers), and a loose exe offers it with a button. Uninstalling asks first and, separately, whether to delete the user's data; the default keeps it.
+- **Why.** Users look for programs in the Start menu, not in Downloads. The one-click updater (D-034) already replaces a single exe, so an installer framework would bring a second update mechanism, a larger download and a dependency for a file copy, a shortcut and a dozen registry values.
+- **Revises.** D-013, which had chosen Velopack and `%LOCALAPPDATA%\Keywright.App`. `Programs\<name>` is Windows' folder for per-user programs. Data stays in `%LOCALAPPDATA%\Keywright`, outside the folder uninstall removes.
+- **Limits.** Still unsigned (D-014): SmartScreen may warn when the setup file is opened. winget keeps using the single exe until its first package is accepted.
+
 ## D-038 · Connection check and network tools run only on request — `Accepted` (2026-12-24)
 
 - **Decision.** "Is it the internet or is it me?" pings the router and `1.1.1.1`, resolves and fetches `www.msftconnecttest.com` (the page Windows itself uses for the same question). It runs when the user asks, never on a timer. Palette tools (`ping`, `dns`, `port`) run only after Enter; subnet sums are local.

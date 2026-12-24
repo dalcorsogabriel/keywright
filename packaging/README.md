@@ -1,5 +1,11 @@
 # Packaging
 
+## Setup file
+
+`Keywright-Setup-<version>.exe` is the normal exe; the name makes it install
+itself (D-044). Silent use: `keywright-<version>-x64.exe install --quiet` and
+`keywright uninstall --quiet` (keeps the user's data).
+
 ## Scoop
 
 The bucket lives in this repository: [`bucket/keywright.json`](../bucket/keywright.json).

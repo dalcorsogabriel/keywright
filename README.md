@@ -48,7 +48,7 @@ engine and one settings window**, and stays out of the way.
 | 🪶 **Light** | ~9 MB of memory and ~0.05 % CPU when idle; popups open in ~35 ms |
 | ⌨️ **Keyboard-first** | Every action has a shortcut and lives in the command palette |
 | 🔒 **Private** | No telemetry, no accounts, no network beyond the update check and what you ask for; clipboard and macros encrypted on disk |
-| 📦 **Portable** | A single exe; no installer, no administrator rights (Windows asks for them only if you change the DNS) |
+| 📦 **Easy to install or carry** | A one-click setup, or a single exe to run from anywhere; no administrator rights (Windows asks for them only if you change the DNS) |
 | 🎛️ **No config files needed** | Everything is set in the app; TOML files are there if you want them |
 
 <sub>Numbers measured on the Windows CI runner for every commit; see [docs/SPEC-AUDIT.md](docs/SPEC-AUDIT.md).</sub>
@@ -130,6 +130,11 @@ English and Portuguese UI, light and dark themes, works at 1366×768.
 
 Keywright installs per user and never asks for administrator rights.
 
+**Setup file (recommended):** download `Keywright-Setup-<version>.exe` from
+[Releases](https://github.com/dalcorsogabriel/keywright/releases) and open it.
+Keywright appears in the Start menu, in Windows search and in Installed apps,
+where you can also remove it.
+
 **With Scoop:**
 
 ```powershell
@@ -137,7 +142,7 @@ scoop bucket add keywright https://github.com/dalcorsogabriel/keywright
 scoop install keywright
 ```
 
-**By hand:**
+**Without installing:**
 
 1. Download the latest build from [Releases](https://github.com/dalcorsogabriel/keywright/releases).
 2. **Portable zip:** unzip anywhere and run `keywright.exe`; settings stay in that folder.

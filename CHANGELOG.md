@@ -5,6 +5,13 @@ All notable changes to Keywright. Versions follow [Semantic Versioning](https://
 ## Unreleased
 
 ### Added
+- Keywright installs as a regular program: `Keywright-Setup-<version>.exe`
+  puts it in the Start menu, Windows search and Installed apps, with an
+  uninstaller that asks whether to keep your settings. For your user only, no
+  administrator rights. A loose exe has an Install button (Home and General
+  pages) that keeps all settings. The portable zip is still there.
+- The program shows its name and version in Task Manager and in its file
+  properties.
 - Copy text from the screen (Hyper+Shift+C): select an area and the text in
   it goes to the clipboard, read by Windows' own OCR on this PC. The picture
   is never saved.
@@ -28,6 +35,8 @@ All notable changes to Keywright. Versions follow [Semantic Versioning](https://
   be turned off and cleared.
 
 ### Changed
+- Opened from the Start menu, the installed program shows its window; at
+  sign-in and after an update it stays in the tray.
 - "Hyper & keys" is now "Keys & mouse".
 - Long notices use a wider box and stay longer.
 

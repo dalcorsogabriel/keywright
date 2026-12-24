@@ -173,6 +173,7 @@ To request a feature, add a line under "Requests".
 - 🔧 Text transforms on the selected text (Hyper+Shift+U/L/T and more in the palette)
 
 ## Distribution
+- ✅ Setup file and Install button (D-044): Start menu, Windows search, Installed apps, uninstaller that keeps your data unless you say otherwise; per user, no admin. CI installs, installs over a running copy, uninstalls, and installs from inside the app
 - ✅ Portable single exe; per-user, no admin
 - ✅ Release workflow (`release.yml`): portable zip (exe, `keywright.portable`, LICENSE, third-party notices for 174 crates) + standalone exe + `SHA256SUMS.txt`; a dry run on 2026-12-14 built and verified all three. A `v*` tag publishes a pre-release (not done yet)
 - 📋 winget and Scoop: Scoop manifest template and steps are in `packaging/`; publishing needs the first public release

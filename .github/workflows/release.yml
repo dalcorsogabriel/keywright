@@ -1,7 +1,7 @@
 name: Release
 
-# Publishes a GitHub pre-release with the portable zip, the single exe and
-# their checksums. Three ways in:
+# Publishes a GitHub pre-release with the setup file, the portable zip, the
+# single exe and their checksums. Three ways in:
 # - a push to main that sets a new version in Cargo.toml: the release and
 #   its tag v<version> are created here, with that version's CHANGELOG
 #   section as notes (nothing happens when the tag already exists);
@@ -95,6 +95,8 @@ jobs:
           Copy-Item LICENSE, THIRD_PARTY_NOTICES.md, .github/release/README.txt "dist/$dir/"
           Compress-Archive -Path "dist/$dir/*" -DestinationPath "dist/$dir.zip"
           Copy-Item target/release/keywright.exe "dist/keywright-$v-x64.exe"
+          # The same exe: under this name it installs itself (D-044).
+          Copy-Item target/release/keywright.exe "dist/Keywright-Setup-$v.exe"
           Copy-Item THIRD_PARTY_NOTICES.md dist/
           Push-Location dist
           Get-ChildItem -File | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.Name -Algorithm SHA256).Hash.ToLower(), $_.Name } | Set-Content SHA256SUMS.txt
@@ -125,8 +127,9 @@ jobs:
           $notes = @"
           Keywright $v for Windows 11 (x64). No administrator rights needed.
 
+          - **Install (recommended):** ``Keywright-Setup-$v.exe`` — double-click it. Keywright goes to the Start menu, Windows search and Installed apps, where you can also remove it.
           - **Portable:** ``Keywright-$v-portable-x64.zip`` — unzip anywhere and run ``keywright.exe``; data stays in that folder.
-          - **Single exe:** ``keywright-$v-x64.exe`` — data goes to your user profile.
+          - **Single exe:** ``keywright-$v-x64.exe`` — runs from anywhere without installing; data goes to your user profile.
 
           Not code-signed yet: SmartScreen may warn on first run. Verify downloads with ``SHA256SUMS.txt``.
           What works and what still needs real-hardware testing: see FEATURES.md.
