@@ -5,6 +5,7 @@
 //! UI strings and the local log. The Windows shell in `apps/keywright` wires it
 //! to the tray, the named pipe and the file watcher.
 
+pub mod accents;
 pub mod actions;
 pub mod calc;
 pub mod cleanup;
@@ -12,6 +13,9 @@ pub mod cli;
 pub mod clip;
 pub mod coexist;
 pub mod debounce;
+pub mod desks;
+pub mod diag;
+pub mod dns;
 pub mod fuzzy;
 pub mod i18n;
 pub mod icon;
@@ -20,13 +24,18 @@ pub mod keyboard;
 pub mod log;
 pub mod macros;
 pub mod net;
+pub mod ocr;
 pub mod paths;
 pub mod profiles;
+pub mod queue;
+pub mod ring;
 pub mod settings;
 pub mod snippets;
 pub mod sys;
 pub mod text;
+pub mod tools;
 pub mod update;
+pub mod usage;
 pub mod vault;
 pub mod zones;
 
