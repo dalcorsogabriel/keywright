@@ -2,7 +2,7 @@
 
 All notable changes to Keywright. Versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.4.1 — 2026-12-24 (preview)
 
 ### Fixed
 - Dragging a window with Alt no longer lags or freezes slower apps (Brave,
