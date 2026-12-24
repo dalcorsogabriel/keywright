@@ -24,7 +24,7 @@ permissions:
 
 env:
   PACKAGE_ID: dalcorsogabriel.Keywright
-  TOPICS: windows windows-11 rust productivity clipboard-manager hotkeys text-expander window-manager capslock volume-mixer utilities powertoys-alternative
+  TOPICS: windows windows-11 rust productivity clipboard-manager hotkeys text-expander window-manager capslock volume-mixer utilities powertoys-alternative network-tools network-monitoring ping traceroute mtr dns
 
 jobs:
   promote:
