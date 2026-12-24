@@ -78,6 +78,9 @@ jobs:
           git log -1 --oneline
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+        with:
+          # A failed smoke check must not cost the next run a full rebuild.
+          cache-on-failure: true
       - run: cargo build --release --locked -p keywright
       - name: Smoke test (CLI, tray app, modules, UI screenshots)
         shell: pwsh
@@ -307,6 +310,11 @@ jobs:
             [void][W]::GetWindowRect($h, [ref]$rc)
             "notepad opened by desk.restore: $($rc.Left),$($rc.Top) $($rc.Right - $rc.Left)x$($rc.Bottom - $rc.Top)"
             if ([Math]::Abs($rc.Left - 60) -gt 12 -or [Math]::Abs($rc.Right - $rc.Left - 640) -gt 12) { $fails.Add('desk.restore did not place the reopened notepad') }
+            Get-Content (Join-Path $env:LOCALAPPDATA 'Keywright\keywright.log') -Tail 12 | Where-Object { $_ -match 'desk' }
+            # Only what was saved may be opened.
+            $edge = Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" | Where-Object CommandLine -notmatch '--type=' | Select-Object -First 1
+            if ($edge) { "msedge is running: $($edge.CommandLine) | started by: $((Get-Process -Id $edge.ParentProcessId -ErrorAction SilentlyContinue).ProcessName) at $($edge.CreationDate)" }
+            Get-Process | Where-Object MainWindowTitle | ForEach-Object { "  window: $($_.ProcessName) '$($_.MainWindowTitle)'" }
             $dv = Join-Path $env:LOCALAPPDATA 'Keywright\desks.vault'
             if (-not (Test-Path $dv)) { $fails.Add('desks.vault not written') }
 
@@ -319,7 +327,7 @@ jobs:
             Soft (T 'run','queue.paste_next') 0 'paste second'; Start-Sleep 1
             Shot '01-sequence-pasted'
             Set-Clipboard 'nothing copied'; Start-Sleep 1
-            [System.Windows.Forms.SendKeys]::SendWait('^a^c'); Start-Sleep 1
+            foreach ($c in '^(a)','^(c)') { [System.Windows.Forms.SendKeys]::SendWait($c); Start-Sleep -Milliseconds 400 }
             $got = (Get-Clipboard -Raw); "sequence pasted: $($got -replace '\r?\n', ' | ')"
             if ($got -notmatch '(?s)^Alpha 111\s+Bravo 222') { $fails.Add("sequence pasted '$got'") }
             [System.Windows.Forms.SendKeys]::SendWait('{END}'); Start-Sleep -Milliseconds 300
@@ -377,7 +385,7 @@ jobs:
           # --- palette tools: a subnet is worked out while typing ---
           Soft (T 'run','palette.open') 0 'palette for tools'; Start-Sleep 2
           [System.Windows.Forms.SendKeys]::SendWait('192.168.1.10/26'); Start-Sleep 1; Shot '02-palette-subnet'
-          [System.Windows.Forms.SendKeys]::SendWait('^aport 445'); Start-Sleep 1
+          [System.Windows.Forms.SendKeys]::SendWait('^(a)'); [System.Windows.Forms.SendKeys]::SendWait('port 445'); Start-Sleep 1
           [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 2; Shot '02-palette-port'
           [void](T 'run','popup.close'); Start-Sleep 1
 

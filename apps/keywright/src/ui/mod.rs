@@ -216,11 +216,12 @@ pub fn show<V: Render>(
         }
     }
     cx.default_global::<Opening>().0.insert(p, false);
-    let task = open_window(options, cx, build);
+    let task = open_root(options, cx, build);
     cx.spawn(async move |cx| {
         let result = task.await;
         let cancelled = cx.update(|cx| cx.default_global::<Opening>().0.remove(&p) == Some(true));
-        if let Ok((handle, _)) = result {
+        if let Ok(handle) = result {
+            let handle: AnyWindowHandle = handle.into();
             cx.update(|cx| {
                 if cancelled {
                     let _ = handle.update(cx, |_, window, _| window.remove_window());
@@ -237,6 +238,31 @@ pub fn show<V: Render>(
         }
     })
     .detach();
+}
+
+/// Like the kit's `open_window`, but a transparent window really is: the
+/// root normally paints the theme's background over the whole window, which
+/// showed as white corners behind rounded shapes.
+fn open_root<V: Render>(
+    options: WindowOptions,
+    cx: &mut App,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
+) -> Task<Result<WindowHandle<base::Root>>> {
+    let clear = matches!(
+        options.window_background,
+        WindowBackgroundAppearance::Transparent
+    );
+    cx.open_window(options, move |window, cx| {
+        let view = build(window, cx);
+        cx.new(|cx| {
+            let root = base::Root::new(view, window, cx);
+            if clear {
+                root.bg(transparent_black())
+            } else {
+                root
+            }
+        })
+    })
 }
 
 /// Where a popup should open.

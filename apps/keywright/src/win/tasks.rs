@@ -227,9 +227,10 @@ fn desk_restored(name: &str, r: &desk::Restored, cx: &mut App) {
     let st = cx.global_mut::<Keywright>();
     st.restoring = false;
     st.log.line(&format!(
-        "desk restored: {} placed, {} missing",
+        "desk restored: {} placed, {} missing, started [{}]",
         r.placed,
-        r.missing.len()
+        r.missing.len(),
+        r.started.join(", ")
     ));
     let mut msg = if st.pt() {
         format!("Mesa “{name}”: {} janela(s) no lugar", r.placed)

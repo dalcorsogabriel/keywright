@@ -72,6 +72,10 @@ fn snapshot() -> Vec<(HWND, Spot)> {
                 process_app_id(pid).unwrap_or_default()
             };
             let r = winutil::visible_rect(h);
+            // Helper windows some programs keep "visible" without a size.
+            if !winutil::is_minimized(h) && (r.w < 8 || r.h < 8) {
+                return None;
+            }
             let state = if winutil::is_minimized(h) {
                 State::Minimized
             } else if winutil::is_maximized(h) {
@@ -157,6 +161,8 @@ pub struct Restored {
     pub placed: usize,
     /// Programs that did not open or cannot be moved.
     pub missing: Vec<String>,
+    /// Programs that had to be started.
+    pub started: Vec<String>,
 }
 
 /// Puts the windows of a desk back and opens the programs that are missing.
@@ -184,11 +190,13 @@ pub fn restore(d: &Desk) -> Restored {
     let running: Vec<&str> = known.iter().map(Spot::app).collect();
     waiting.retain(|s| !running.contains(&s.app()));
     let mut started: Vec<&str> = Vec::new();
+    let mut names: Vec<String> = Vec::new();
     for s in &waiting {
         if started.contains(&s.app()) {
             continue;
         }
         started.push(s.app());
+        names.push(s.exe.clone());
         if let Some(target) = s.launch_target() {
             shell::launch(&s.exe, &target, "", "", s.state == State::Minimized);
         }
@@ -234,5 +242,9 @@ pub fn restore(d: &Desk) -> Restored {
             missing.push(s.exe.clone());
         }
     }
-    Restored { placed, missing }
+    Restored {
+        placed,
+        missing,
+        started: names,
+    }
 }
