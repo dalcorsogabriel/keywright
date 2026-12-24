@@ -1,5 +1,6 @@
-//! The recording indicator (D-017): visible the whole time a macro records
-//! or plays. It never takes focus.
+//! The indicator at the top of the screen (D-017): visible the whole time a
+//! macro records or plays, or a paste sequence collects copies. It never
+//! takes focus.
 
 use gpui_kit::component::button::Button;
 use gpui_kit::component::{ActiveTheme as _, h_flex};
@@ -16,19 +17,32 @@ impl Render for Pill {
         let st = cx.global::<Keywright>();
         let t = st.t;
         let recording = st.recording;
-        let red = super::theme::recording();
-        let text = if recording {
+        let sequence = !recording && !st.playing;
+        let color = if sequence {
+            cx.theme().primary
+        } else {
+            super::theme::recording()
+        };
+        let text = if sequence {
+            let n = st.queue.remaining();
+            let keys = st.keys_label_for("queue.paste_next").unwrap_or_default();
+            match (n, st.pt()) {
+                (0, true) => "Sequência: copie os itens em ordem".to_string(),
+                (0, false) => "Sequence: copy the items in order".to_string(),
+                (_, true) => format!("Sequência: {n} para colar · {keys}"),
+                (_, false) => format!("Sequence: {n} to paste · {keys}"),
+            }
+        } else if recording {
             format!("{} · {}", t.recording, t.recording_hint)
         } else {
             t.playing.to_string()
         };
-        let _ = cx.theme();
         h_flex()
             .size_full()
             .px_3()
             .gap_2()
             .rounded_full()
-            .bg(red)
+            .bg(color)
             .text_color(white())
             .text_sm()
             .child(div().size(px(10.)).rounded_full().bg(white()))
@@ -36,9 +50,15 @@ impl Render for Pill {
             .child(
                 Button::new("pill-stop")
                     .compact()
-                    .label(t.stop)
+                    .label(if sequence {
+                        st.tr("Cancel", "Cancelar")
+                    } else {
+                        t.stop
+                    })
                     .on_click(move |_, _, cx| {
-                        let action = if recording {
+                        let action = if sequence {
+                            "queue.toggle"
+                        } else if recording {
                             "macro.record_toggle"
                         } else {
                             "macro.stop"
@@ -52,7 +72,7 @@ impl Render for Pill {
 /// Shows or hides the pill to match the state.
 pub fn sync(cx: &mut App) {
     let st = cx.global::<Keywright>();
-    let want = st.recording || st.playing;
+    let want = st.recording || st.playing || st.queue.is_active();
     if !want {
         super::close(Popup::Pill, cx);
         return;

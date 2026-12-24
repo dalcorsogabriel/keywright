@@ -21,13 +21,17 @@ use keywright_core::keyboard::{self, Chord};
 use keywright_core::log::Log;
 use keywright_core::macros::{Library, Macro};
 use keywright_core::paths::Dirs;
+use keywright_core::queue::PasteQueue;
 use keywright_core::settings::{self, Launcher, Settings, Shortcut};
 use keywright_core::snippets::{self, Snippet, SnippetFile};
+use keywright_core::usage::{Usage, Via};
 use keywright_core::zones::{self, Dir};
 use keywright_input::Keymap;
 use keywright_input::config::DEFAULT_KEYS_TOML;
 use keywright_input::engine::PAUSE_COMMAND;
-use keywright_input_win::{ExpansionOptions, InputThread, Notice, Request, WindowOptions, winutil};
+use keywright_input_win::{
+    ExpansionOptions, InputThread, Notice, Request, RingOptions, WindowOptions, winutil,
+};
 use serde_json::{Value, json};
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND};
 use windows::Win32::Globalization::GetUserDefaultUILanguage;
@@ -43,7 +47,7 @@ use super::launch::{self, AppEntry};
 use super::pipe::{self, Call};
 use super::store::{self, Store};
 use super::tray::{Balloon, MenuItem, Tray};
-use super::{audio, autostart, clip, crash, everything, hidden, net, power, shell, system};
+use super::{audio, autostart, clip, crash, everything, hidden, net, power, shell, system, tasks};
 use crate::ui::{self, Popup, text::Text};
 
 const RELOAD_DEBOUNCE: Duration = Duration::from_millis(150);
@@ -78,6 +82,8 @@ pub enum Event {
     UpdateInstalled(Result<(), String>),
     /// Answer of the public IP lookup.
     PublicIp(Result<String, String>),
+    /// Something started from [`tasks`] finished.
+    Task(tasks::Done),
 }
 
 /// The public address, fetched only when the user asks (D-035).
@@ -114,6 +120,8 @@ pub enum Saved {
     History,
     Macros,
     Shelf,
+    Desks,
+    Usage,
 }
 
 type CaptureCallback = Box<dyn FnOnce(Option<String>, &mut App)>;
@@ -151,7 +159,7 @@ pub struct Keywright {
     denied_shown: HashSet<String>,
     _watcher: Option<notify::RecommendedWatcher>,
     pub events: UnboundedSender<Event>,
-    clip: clip::Worker,
+    pub(super) clip: clip::Worker,
     hotkeys: Hotkeys,
     /// Shortcuts that could not be set up, for the Keyboard page.
     pub keyboard_problems: Vec<String>,
@@ -176,6 +184,22 @@ pub struct Keywright {
     in_call: Option<InCall>,
     /// Copy the public IP to the clipboard when the lookup answers.
     copy_public_ip: bool,
+    /// Paste in sequence, with the pictures of queued images by blob id.
+    pub queue: PasteQueue,
+    pub(super) queue_images: HashMap<String, Vec<u8>>,
+    pub desks: keywright_core::desks::Desks,
+    pub restoring: bool,
+    pub usage: Usage,
+    pub check: tasks::Check,
+    /// The network window should show its check tab.
+    pub check_tab: bool,
+    pub dns_busy: bool,
+    /// Grows when the network settings changed under an open page.
+    pub net_generation: u64,
+    /// Slice under the pointer while the ring button is held.
+    pub ring_hover: Option<usize>,
+    /// Languages Windows can read from the screen, once asked.
+    pub ocr_languages: Option<Vec<(String, String)>>,
 }
 
 impl Global for Keywright {}
@@ -258,6 +282,23 @@ impl Keywright {
         } else {
             format!("{label} · {}", sc.app)
         })
+    }
+}
+
+fn ring_options(s: &Settings) -> RingOptions {
+    use keywright_core::macros::Button;
+    // SAFETY: plain query.
+    let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() } as i32;
+    RingOptions {
+        button: match s.ring.button.as_str() {
+            "middle" => Some(Button::Middle),
+            "x1" => Some(Button::X1),
+            "x2" => Some(Button::X2),
+            _ => None,
+        },
+        hold_ms: s.ring.hold_ms,
+        items: s.ring.items.len(),
+        dead_zone: 28 * dpi / 96,
     }
 }
 
@@ -549,6 +590,8 @@ fn start(
     let mut history: History = store.load(store::HISTORY);
     let macros: Library = store.load(store::MACROS);
     let shelf: Vec<String> = store.load(store::SHELF);
+    let desks = store.load(store::DESKS);
+    let usage: Usage = store.load(store::USAGE);
     if let Some(e) = store.error.take() {
         log.line(&format!("vault: {e}"));
     }
@@ -613,6 +656,17 @@ fn start(
         ghosts: Vec::new(),
         in_call: None,
         copy_public_ip: false,
+        queue: PasteQueue::default(),
+        queue_images: HashMap::new(),
+        desks,
+        restoring: false,
+        usage,
+        check: tasks::Check::Never,
+        check_tab: false,
+        dns_busy: false,
+        net_generation: 0,
+        ring_hover: None,
+        ocr_languages: None,
     });
     apply_keyboard(cx);
     {
@@ -622,6 +676,7 @@ fn start(
             &st.settings,
             &st.snippets,
         )));
+        st.send(Request::SetRing(ring_options(&st.settings)));
     }
     refresh_menu(cx);
     cx.on_app_quit(|cx| {
@@ -988,6 +1043,7 @@ pub fn apply_keyboard(cx: &mut App) {
         st.send(Request::SetKeymap(keymap));
     }
     st.send(Request::SetCheatSheet(st.settings.keyboard.cheat_sheet));
+    st.send(Request::SetAccents(st.settings.keyboard.accent_map.clone()));
     let hwnd = st.hwnd;
     problems.extend(st.hotkeys.set(hwnd, &global));
     if !problems.is_empty() {
@@ -1063,6 +1119,7 @@ pub fn refresh_menu(cx: &mut App) {
     );
     let mut quick = Vec::new();
     for id in [
+        "network.check",
         "network.open",
         "system.copy_ip",
         "system.public_ip",
@@ -1084,6 +1141,29 @@ pub fn refresh_menu(cx: &mut App) {
         st.tr("System and network…", "Sistema e rede…").to_string(),
         false,
     );
+    let mut desks = Vec::new();
+    add(
+        &mut desks,
+        "desk.save",
+        with_keys("desk.save", st.action_label("desk.save")),
+        false,
+    );
+    if !st.desks.desks.is_empty() {
+        desks.push(MenuItem::Separator);
+    }
+    for d in &st.desks.desks {
+        let id = format!("desk.restore:{}", d.name);
+        let text = with_keys(&id, st.action_label(&id));
+        add(&mut desks, &id, text, false);
+    }
+    let mut dns = Vec::new();
+    for id in tasks::dns_choices(&st.settings) {
+        let text = keywright_core::dns::label(&id, st.pt());
+        add(&mut dns, &format!("dns.set:{id}"), text, false);
+    }
+    for id in ["screen.copy_text", "queue.toggle"] {
+        add(&mut items, id, with_keys(id, st.action_label(id)), false);
+    }
     if !st.ghosts.is_empty() {
         let text = if st.pt() {
             format!("Restaurar janelas fantasma ({})", st.ghosts.len())
@@ -1095,6 +1175,19 @@ pub fn refresh_menu(cx: &mut App) {
     items.push(MenuItem::Submenu {
         text: st.tr("Quick actions", "Ações rápidas").to_string(),
         items: quick,
+    });
+    items.push(MenuItem::Submenu {
+        text: st.tr("Desks", "Mesas").to_string(),
+        items: desks,
+    });
+    items.push(MenuItem::Submenu {
+        text: st
+            .tr(
+                "Change DNS (asks for administrator)",
+                "Trocar DNS (pede administrador)",
+            )
+            .to_string(),
+        items: dns,
     });
     items.push(MenuItem::Separator);
     add(
@@ -1159,14 +1252,10 @@ fn handle(ev: Event, cx: &mut App) {
             })
             .detach();
         }
-        Event::Action(a) => {
-            if let Err(e) = run_action(&a, cx) {
-                report_action_error(&a, &e, cx);
-            }
-        }
+        Event::Action(a) => run_reported(&a, Via::Menu, cx),
         Event::ClipboardChanged => {
             let st = cx.global::<Keywright>();
-            if st.settings.clipboard.enabled && !st.capture_paused && !st.paused {
+            if keeps_history(st) || st.queue.is_active() {
                 st.clip.read(clip_limits(&st.settings));
             }
         }
@@ -1190,10 +1279,8 @@ fn handle(ev: Event, cx: &mut App) {
                 .hotkeys
                 .action(id)
                 .map(str::to_string);
-            if let Some(a) = action
-                && let Err(e) = run_action(&a, cx)
-            {
-                report_action_error(&a, &e, cx);
+            if let Some(a) = action {
+                run_reported(&a, Via::Shortcut, cx);
             }
         }
         Event::Apps(apps) => {
@@ -1210,6 +1297,7 @@ fn handle(ev: Event, cx: &mut App) {
         Event::Toast(msg) => ui::osd::show(&msg, cx),
         ev @ (Event::UpdateChecked { .. } | Event::UpdateInstalled(_)) => update_result(ev, cx),
         Event::PublicIp(r) => public_ip_result(r, cx),
+        Event::Task(d) => tasks::done(d, cx),
         Event::Resumed => {
             cx.global::<Keywright>().send(Request::Reinstall);
         }
@@ -1220,6 +1308,41 @@ fn handle(ev: Event, cx: &mut App) {
         }
     }
 }
+
+/// The clipboard history is on and not paused.
+fn keeps_history(st: &Keywright) -> bool {
+    st.settings.clipboard.enabled && !st.capture_paused && !st.paused
+}
+
+/// Runs an action the user asked for, counts it for the usage summary and
+/// says when it failed.
+pub fn run_reported(id: &str, via: Via, cx: &mut App) {
+    match run_action(id, cx) {
+        Ok(_) => tasks::count(id, via, cx),
+        Err(e) => report_action_error(id, &e, cx),
+    }
+}
+
+/// Runs an action chosen in a popup. Commands about the window in front run
+/// after the popup is gone and that window has the focus again.
+pub fn run_from_popup(p: Popup, action: String, cx: &mut App) {
+    ui::close(p, cx);
+    if !actions::acts_behind_popup(&action) {
+        run_reported(&action, Via::Menu, cx);
+        return;
+    }
+    if let Some(raw) = cx.global::<Keywright>().prev_foreground {
+        shell::run(move || winutil::force_foreground(winutil::from_raw(raw)));
+    }
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(POPUP_GONE).await;
+        cx.update(|cx| run_reported(&action, Via::Menu, cx));
+    })
+    .detach();
+}
+
+/// Time for a closed popup to leave the screen and the focus to go back.
+const POPUP_GONE: Duration = Duration::from_millis(180);
 
 fn report_action_error(action: &str, e: &ActionError, cx: &mut App) {
     cx.global_mut::<Keywright>()
@@ -1250,10 +1373,31 @@ fn notice(n: Notice, cx: &mut App) {
             cx.refresh_windows();
         }
         Notice::Command(c) if c == PAUSE_COMMAND => {}
-        Notice::Command(c) => {
-            if let Err(e) = run_action(&c, cx) {
-                report_action_error(&c, &e, cx);
+        Notice::Command(c) => run_reported(&c, Via::Shortcut, cx),
+        Notice::RingOpen { x, y } => {
+            remember_foreground(cx);
+            cx.global_mut::<Keywright>().ring_hover = None;
+            ui::ring::show_held(x, y, cx);
+        }
+        Notice::RingHover(i) => {
+            cx.global_mut::<Keywright>().ring_hover = i;
+            cx.refresh_windows();
+        }
+        Notice::RingPick(i) => {
+            let st = cx.global::<Keywright>();
+            match i.and_then(|i| st.settings.ring.items.get(i)).cloned() {
+                Some(action) => run_from_popup(Popup::RingHeld, action, cx),
+                None => ui::close(Popup::RingHeld, cx),
             }
+        }
+        Notice::WaitExpired(target) => {
+            let st = cx.global::<Keywright>();
+            let msg = if st.pt() {
+                format!("Macro parada: a janela {target} não apareceu")
+            } else {
+                format!("Macro stopped: the window {target} did not appear")
+            };
+            ui::osd::show(&msg, cx);
         }
         Notice::HookLatency { max_us, events } => {
             if events > 0 {
@@ -1444,12 +1588,12 @@ impl std::fmt::Display for ActionError {
     }
 }
 
-fn fail<T>(msg: impl Into<String>) -> Result<T, ActionError> {
+pub(super) fn fail<T>(msg: impl Into<String>) -> Result<T, ActionError> {
     Err(ActionError::Failed(msg.into()))
 }
 
 /// Remembers the active window before a popup takes the focus.
-fn remember_foreground(cx: &mut App) {
+pub(super) fn remember_foreground(cx: &mut App) {
     let fg = winutil::foreground().filter(|h| winutil::pid(*h) != std::process::id());
     if let Some(h) = fg {
         cx.global_mut::<Keywright>().prev_foreground = Some(winutil::to_raw(h));
@@ -1495,6 +1639,15 @@ pub fn run_action(name: &str, cx: &mut App) -> Result<String, ActionError> {
             cx.global_mut::<Keywright>().settings_page = Some(p.to_string());
             ui::settings::open(cx);
             return Ok("settings".into());
+        }
+        ("desk.save", Some(n)) => return tasks::desk_save(n, cx),
+        ("desk.restore", Some(n)) => return tasks::desk_restore(Some(n), cx),
+        ("dns.set", Some(id)) => return tasks::set_dns(id, cx),
+        ("screen.copy_text", Some(a)) => {
+            return match keywright_core::ocr::parse_area(a) {
+                Some(area) => tasks::copy_screen_text(Some(area), cx),
+                None => fail("use screen.copy_text:x,y,width,height"),
+            };
         }
         ("text", Some(t)) => {
             cx.global::<Keywright>().clip.transform(t);
@@ -1587,6 +1740,28 @@ pub fn run_action(name: &str, cx: &mut App) -> Result<String, ActionError> {
                 .map(winutil::to_raw);
             st.clip.write(item.content.clone(), None, true, target);
             Ok("pasted as plain text".into())
+        }
+        "queue.toggle" => tasks::queue_toggle(cx),
+        "queue.paste_next" => tasks::queue_next(cx),
+        "desk.save" => tasks::desk_save(keywright_core::desks::QUICK, cx),
+        "desk.restore" => tasks::desk_restore(None, cx),
+        "screen.copy_text" => tasks::copy_screen_text(None, cx),
+        "network.check" => tasks::check_network(cx),
+        "usage.show" => {
+            cx.global_mut::<Keywright>().settings_page = Some("shortcuts".into());
+            ui::settings::open(cx);
+            Ok("usage summary".into())
+        }
+        "ring.open" => {
+            if cx.global::<Keywright>().settings.ring.items.is_empty() {
+                return fail(cx.global::<Keywright>().tr(
+                    "The mouse ring has no actions yet",
+                    "O menu no mouse ainda não tem ações",
+                ));
+            }
+            remember_foreground(cx);
+            ui::ring::toggle(cx);
+            Ok("ring".into())
         }
         "everything.search" => {
             remember_foreground(cx);
@@ -2309,7 +2484,9 @@ fn apply_settings(cx: &mut App) {
         &st.settings,
         &st.snippets,
     )));
-    hidden::listen_clipboard(st.hwnd, st.settings.clipboard.enabled);
+    st.send(Request::SetRing(ring_options(&st.settings)));
+    let listen = st.settings.clipboard.enabled || st.queue.is_active();
+    hidden::listen_clipboard(st.hwnd, listen);
     let max = st.settings.clipboard.max_items as usize;
     for b in st.history.trim(max) {
         st.store.delete_blob(&b);
@@ -2478,10 +2655,22 @@ pub fn espanso_dir() -> Option<PathBuf> {
 }
 
 fn on_clipboard(r: clip::Read, cx: &mut App) {
+    let queued = cx.global::<Keywright>().queue.is_active();
+    if queued && let clip::Read::Skipped(why) = &r {
+        tasks::queue_skipped(why, cx);
+    }
     let st = cx.global_mut::<Keywright>();
     let now = now_secs();
+    if !keeps_history(st) {
+        // Read only for the paste sequence: nothing goes to the history.
+        if queued && let clip::Read::Got(c) = r {
+            tasks::queue_add(c.content, c.png, cx);
+        }
+        return;
+    }
     match r {
         clip::Read::Got(mut c) => {
+            let png = queued.then(|| c.png.clone()).flatten();
             if let Some(png) = c.png.take() {
                 match st.store.save_blob(&png) {
                     Ok(id) => {
@@ -2504,11 +2693,15 @@ fn on_clipboard(r: clip::Read, cx: &mut App) {
                     .unwrap_or_default()
             );
             let max = st.settings.clipboard.max_items as usize;
+            let copy = queued.then(|| c.content.clone());
             let (_, gone) = st.history.push(c.content, now, c.source, max);
             for b in gone {
                 st.store.delete_blob(&b);
             }
             st.last_capture = Some((now, format!("kept: {what}")));
+            if let Some(content) = copy {
+                tasks::queue_add(content, png, cx);
+            }
             schedule_save(Saved::History, cx);
             cx.refresh_windows();
         }
@@ -2578,6 +2771,26 @@ fn paste_converted(id: u64, cx: &mut App, convert: impl FnOnce(&str) -> String) 
         if paste { target } else { None },
     );
     ui::close(Popup::Clipboard, cx);
+}
+
+/// Copies text Keywright read from the screen. Unlike our other writes it is
+/// new to the user, so it joins the history under the same rules as a copy.
+pub fn copy_new_text(text: String, cx: &mut App) {
+    let st = cx.global_mut::<Keywright>();
+    let private =
+        st.settings.clipboard.skip_sensitive && keywright_core::clip::sensitive(&text).is_some();
+    if keeps_history(st) && !private {
+        let max = st.settings.clipboard.max_items as usize;
+        let source = Some("keywright.exe".to_string());
+        let (_, gone) = st
+            .history
+            .push(Content::Text(text.clone()), now_secs(), source, max);
+        for b in gone {
+            st.store.delete_blob(&b);
+        }
+        schedule_save(Saved::History, cx);
+    }
+    copy_content(Content::Text(text), cx);
 }
 
 /// Copies arbitrary content (shelf files, search paths).
@@ -2781,6 +2994,8 @@ fn save_now(what: Saved, st: &mut Keywright) {
         Saved::History => st.store.save(store::HISTORY, &st.history),
         Saved::Macros => st.store.save(store::MACROS, &st.macros),
         Saved::Shelf => st.store.save(store::SHELF, &st.shelf),
+        Saved::Desks => st.store.save(store::DESKS, &st.desks),
+        Saved::Usage => st.store.save(store::USAGE, &st.usage),
     };
     if let Err(e) = r {
         st.log.line(&format!("could not save {what:?}: {e}"));
@@ -2838,7 +3053,13 @@ fn shut_down(cx: &mut App) {
         audio::unduck(&call.ducked);
     }
     let st = cx.global_mut::<Keywright>();
-    for w in [Saved::History, Saved::Macros, Saved::Shelf] {
+    for w in [
+        Saved::History,
+        Saved::Macros,
+        Saved::Shelf,
+        Saved::Desks,
+        Saved::Usage,
+    ] {
         save_now(w, st);
     }
     if st.awake {

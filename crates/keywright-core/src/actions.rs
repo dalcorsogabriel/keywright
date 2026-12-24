@@ -4,7 +4,8 @@
 //!
 //! Dynamic actions carry an argument after a colon:
 //! `launch:<launcher id>`, `macro.play:<macro name>`,
-//! `snippet.insert:<trigger>`, `settings.page:<page>`, `profile.load:<name>`.
+//! `snippet.insert:<trigger>`, `settings.page:<page>`, `profile.load:<name>`,
+//! `desk.restore:<name>`, `dns.set:<preset or name>`.
 
 use crate::i18n::Lang;
 
@@ -196,6 +197,22 @@ pub const ACTIONS: &[ActionInfo] = &[
         "Delete every item that is not pinned.",
         "Apaga todos os itens não fixados."
     ),
+    a!(
+        "queue.toggle",
+        Clipboard,
+        "Paste in sequence: start or cancel",
+        "Colar em sequência: iniciar ou cancelar",
+        "Copy several things one after the other, then paste them in the same order. Good for forms.",
+        "Copie várias coisas, uma depois da outra, e cole na mesma ordem. Bom para formulários."
+    ),
+    a!(
+        "queue.paste_next",
+        Clipboard,
+        "Paste the next in the sequence",
+        "Colar o próximo da sequência",
+        "Pastes the oldest copy still waiting. With no sequence running, starts one.",
+        "Cola a cópia mais antiga que ainda espera. Sem sequência em andamento, inicia uma."
+    ),
     // Windows
     a!(
         "window.toggle_topmost",
@@ -300,6 +317,22 @@ pub const ACTIONS: &[ActionInfo] = &[
         "Monitor anterior",
         "Send the active window to the previous screen.",
         "Manda a janela ativa para a tela anterior."
+    ),
+    a!(
+        "desk.save",
+        Windows,
+        "Save the desk",
+        "Salvar a mesa",
+        "Remembers which apps are open and where each window is. Kept encrypted on this PC.",
+        "Guarda quais apps estão abertos e onde está cada janela. Fica criptografado neste PC."
+    ),
+    a!(
+        "desk.restore",
+        Windows,
+        "Restore the last desk",
+        "Restaurar a última mesa",
+        "Puts every window of the desk saved last back in its place and opens the apps that are missing.",
+        "Põe cada janela da última mesa salva no lugar e abre os apps que faltam."
     ),
     // Text
     a!(
@@ -538,6 +571,22 @@ pub const ACTIONS: &[ActionInfo] = &[
     ),
     // Tools
     a!(
+        "screen.copy_text",
+        Tools,
+        "Copy text from the screen",
+        "Copiar texto da tela",
+        "Select an area and the text in it goes to the clipboard: images, videos, error windows. Read by Windows on this PC; the picture is not kept.",
+        "Selecione uma área e o texto dela vai para a área de transferência: imagens, vídeos, janelas de erro. Lido pelo Windows neste PC; a imagem não é guardada."
+    ),
+    a!(
+        "ring.open",
+        Tools,
+        "Mouse ring",
+        "Menu no mouse",
+        "Your chosen actions in a circle around the pointer. Can also open by holding a mouse button.",
+        "Suas ações escolhidas num círculo em volta do ponteiro. Também abre segurando um botão do mouse."
+    ),
+    a!(
         "everything.search",
         Tools,
         "Search files (Everything)",
@@ -601,6 +650,22 @@ pub const ACTIONS: &[ActionInfo] = &[
         "Rede: endereços e portas abertas",
         "This PC's IP addresses, gateway, DNS and the ports programs listen on. Read locally.",
         "Endereços IP, gateway, DNS e as portas em que os programas escutam. Lido localmente."
+    ),
+    a!(
+        "network.check",
+        System,
+        "Is it the internet or is it me?",
+        "É a internet ou sou eu?",
+        "Tests the Wi-Fi or cable, the router, the internet, DNS and web pages, and says where the problem is. Contacts 1.1.1.1 and www.msftconnecttest.com, only when you ask.",
+        "Testa o Wi-Fi ou cabo, o roteador, a internet, o DNS e as páginas, e diz onde está o problema. Fala com 1.1.1.1 e www.msftconnecttest.com, só quando você pede."
+    ),
+    a!(
+        "usage.show",
+        General,
+        "Usage summary",
+        "Resumo de uso",
+        "Which commands you use most and which shortcuts you forgot. Counts names of commands only, on this PC.",
+        "Quais comandos você mais usa e quais atalhos esqueceu. Conta só nomes de comandos, neste PC."
     ),
     a!(
         "system.copy_ip",
@@ -733,6 +798,20 @@ pub fn label(id: &str, lang: Lang, launcher_name: impl Fn(&str) -> Option<String
                 format!("Switch to profile {p}")
             }
         }
+        ("desk.restore", Some(d)) => {
+            if pt {
+                format!(
+                    "Restaurar a mesa \u{201c}{}\u{201d}",
+                    crate::desks::label(d, pt)
+                )
+            } else {
+                format!(
+                    "Restore desk \u{201c}{}\u{201d}",
+                    crate::desks::label(d, pt)
+                )
+            }
+        }
+        ("dns.set", Some(d)) => format!("DNS: {}", crate::dns::label(d, pt)),
         ("settings.page", Some(p)) => {
             if pt {
                 format!("Configurações: {p}")
@@ -742,6 +821,22 @@ pub fn label(id: &str, lang: Lang, launcher_name: impl Fn(&str) -> Option<String
         }
         _ => id.to_string(),
     }
+}
+
+/// Commands about the window in front or what is on the screen. Run from a
+/// popup, they must wait until the popup is gone and the user's window is
+/// back.
+pub fn acts_behind_popup(id: &str) -> bool {
+    (id.starts_with("window.") && id != "window.unghost_all")
+        || id.starts_with("text.")
+        || id.starts_with("text:")
+        || id.starts_with("audio.app_")
+        || id.starts_with("macro.play")
+        || id.starts_with("screen.copy_text")
+        || matches!(
+            id,
+            "audio.solo" | "clipboard.paste_plain" | "queue.paste_next"
+        )
 }
 
 #[cfg(test)]
@@ -770,9 +865,26 @@ mod tests {
         assert_eq!(label("launch:app1", Lang::En, name), "Open Notepad");
         assert_eq!(label("launch:zz", Lang::Pt, |_| None), "Abrir zz");
         assert!(label("macro.play:Test", Lang::En, |_| None).contains("Test"));
+        assert_eq!(label("dns.set:auto", Lang::Pt, |_| None), "DNS: Automático");
         assert_eq!(
             label("clipboard.open", Lang::Pt, |_| None),
             "Histórico da área de transferência"
         );
+    }
+
+    #[test]
+    fn commands_about_the_window_in_front_wait_for_the_popup() {
+        for id in [
+            "window.center",
+            "text.upper",
+            "macro.play:Login",
+            "queue.paste_next",
+            "screen.copy_text",
+        ] {
+            assert!(acts_behind_popup(id), "{id}");
+        }
+        for id in ["window.unghost_all", "palette.open", "queue.toggle"] {
+            assert!(!acts_behind_popup(id), "{id}");
+        }
     }
 }

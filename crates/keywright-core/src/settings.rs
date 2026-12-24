@@ -5,13 +5,23 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::accents::{self, AccentKey};
+use crate::dns;
+
 pub const FILE: &str = "settings.toml";
 pub const SCHEMA_VERSION: u32 = 2;
+/// Grows when a release adds default shortcuts, so installs that already
+/// have a settings file get the new ones once (see [`NEW_DEFAULTS`]).
+pub const DEFAULTS_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub schema_version: u32,
+    /// Which default shortcuts this file already received. A file without
+    /// this line comes from 0.3 or older.
+    #[serde(default = "no_defaults")]
+    pub defaults_version: u32,
     pub general: General,
     pub keyboard: KeyboardCfg,
     /// Every shortcut, for built-in actions, launchers, macros and text
@@ -26,12 +36,20 @@ pub struct Settings {
     pub audio: AudioCfg,
     pub everything: EverythingCfg,
     pub shelf: ShelfCfg,
+    pub ring: RingCfg,
+    pub network: NetworkCfg,
+    pub screen_text: ScreenTextCfg,
+}
+
+fn no_defaults() -> u32 {
+    0
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Settings {
             schema_version: SCHEMA_VERSION,
+            defaults_version: DEFAULTS_VERSION,
             general: General::default(),
             keyboard: KeyboardCfg::default(),
             shortcuts: default_shortcuts(),
@@ -43,6 +61,9 @@ impl Default for Settings {
             audio: AudioCfg::default(),
             everything: EverythingCfg::default(),
             shelf: ShelfCfg::default(),
+            ring: RingCfg::default(),
+            network: NetworkCfg::default(),
+            screen_text: ScreenTextCfg::default(),
         }
     }
 }
@@ -67,6 +88,9 @@ pub struct General {
     pub check_updates: bool,
     /// The "Keywright checks for updates" notice was shown once.
     pub update_notice_shown: bool,
+    /// Count which commands run (names only, never keys; see
+    /// [`crate::usage`]).
+    pub usage_stats: bool,
 }
 
 impl Default for General {
@@ -80,6 +104,7 @@ impl Default for General {
             profile: String::new(),
             check_updates: true,
             update_notice_shown: false,
+            usage_stats: true,
         }
     }
 }
@@ -124,6 +149,10 @@ pub struct KeyboardCfg {
     pub advanced_file: bool,
     /// Key remaps, global or for one app.
     pub remaps: Vec<Remap>,
+    /// Hyper + Alt + letter types accented characters.
+    pub accents: bool,
+    /// Which characters each key gives (see [`crate::accents`]).
+    pub accent_map: Vec<AccentKey>,
 }
 
 impl Default for KeyboardCfg {
@@ -137,6 +166,8 @@ impl Default for KeyboardCfg {
             cheat_sheet: true,
             advanced_file: false,
             remaps: Vec::new(),
+            accents: true,
+            accent_map: accents::default_map(),
         }
     }
 }
@@ -179,7 +210,7 @@ impl Shortcut {
 /// Shortcuts of a fresh install. None of them collides with Windows or the
 /// usual app shortcuts: they all start with Hyper.
 pub fn default_shortcuts() -> Vec<Shortcut> {
-    [
+    let old = [
         ("hyper+space", "palette.open"),
         ("hyper+v", "clipboard.open"),
         ("hyper+shift+v", "clipboard.paste_plain"),
@@ -214,11 +245,24 @@ pub fn default_shortcuts() -> Vec<Shortcut> {
         ("hyper+comma", "settings.open"),
         ("hyper+slash", "help.cheatsheet"),
         ("hyper+esc", "core.toggle_pause"),
-    ]
-    .into_iter()
-    .map(|(k, a)| Shortcut::new(k, a))
-    .collect()
+    ];
+    old.iter()
+        .chain(NEW_DEFAULTS)
+        .map(|(k, a)| Shortcut::new(k, a))
+        .collect()
 }
+
+/// Default shortcuts added after 0.3. Existing settings files get them once,
+/// only where the keys and the action are both still free.
+const NEW_DEFAULTS: &[(&str, &str)] = &[
+    ("hyper+shift+c", "screen.copy_text"),
+    ("hyper+q", "queue.paste_next"),
+    ("hyper+shift+q", "queue.toggle"),
+    ("hyper+d", "desk.restore"),
+    ("hyper+shift+d", "desk.save"),
+    ("hyper+shift+w", "network.check"),
+    ("hyper+z", "ring.open"),
+];
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -468,6 +512,69 @@ impl Default for ShelfCfg {
     }
 }
 
+/// Buttons that can open the mouse ring.
+pub const RING_BUTTONS: &[&str] = &["none", "middle", "x1", "x2"];
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RingCfg {
+    /// Mouse button to hold: one of [`RING_BUTTONS`]. Off by default, so no
+    /// button changes until the user picks one.
+    pub button: String,
+    /// How long to hold it, in milliseconds.
+    pub hold_ms: u32,
+    /// Actions, clockwise from the top.
+    pub items: Vec<String>,
+}
+
+impl Default for RingCfg {
+    fn default() -> Self {
+        RingCfg {
+            button: "none".into(),
+            hold_ms: 220,
+            items: [
+                "clipboard.open",
+                "screen.copy_text",
+                "window.zone_right",
+                "audio.mixer",
+                "window.minimize",
+                "shelf.toggle",
+                "window.zone_left",
+                "palette.open",
+            ]
+            .map(String::from)
+            .to_vec(),
+        }
+    }
+}
+
+/// "Copy text from the screen".
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScreenTextCfg {
+    /// Language tag of an installed recogniser, or "auto" (the languages of
+    /// the Windows account).
+    pub language: String,
+    /// Keep line breaks; off joins everything into one paragraph.
+    pub keep_lines: bool,
+}
+
+impl Default for ScreenTextCfg {
+    fn default() -> Self {
+        ScreenTextCfg {
+            language: "auto".into(),
+            keep_lines: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NetworkCfg {
+    /// The user's own DNS servers, next to the built-in choices.
+    pub dns: Vec<dns::Custom>,
+}
+
 impl Settings {
     pub fn from_toml(text: &str) -> Result<Settings, String> {
         let s: Settings = toml::from_str(text).map_err(|e| e.to_string())?;
@@ -508,6 +615,12 @@ impl Settings {
             r.app = r.app.trim().to_lowercase();
         }
         k.remaps.retain(|r| !r.from.is_empty() && !r.to.is_empty());
+        for a in &mut k.accent_map {
+            a.key = a.key.trim().to_lowercase();
+            a.chars.retain(|c| !c.is_whitespace() && !c.is_control());
+        }
+        k.accent_map
+            .retain(|a| !a.key.is_empty() && !a.chars.is_empty());
         for s in &mut self.shortcuts {
             s.keys = s.keys.trim().to_lowercase();
             s.action = s.action.trim().to_string();
@@ -560,7 +673,38 @@ impl Settings {
             self.audio.mixer_position = "tray".into();
         }
         self.everything.max_results = self.everything.max_results.clamp(5, 500);
+        let r = &mut self.ring;
+        if !RING_BUTTONS.contains(&r.button.as_str()) {
+            r.button = "none".into();
+        }
+        r.hold_ms = r.hold_ms.clamp(100, 1000);
+        r.items.retain(|i| !i.trim().is_empty());
+        r.items.truncate(crate::ring::MAX_ITEMS);
+        for d in &mut self.network.dns {
+            // The name becomes part of an action id.
+            d.name = d.name.trim().replace(':', " ");
+            d.servers = d.servers.trim().to_string();
+        }
+        self.network.dns.retain(|d| !d.name.is_empty());
+        self.add_new_defaults();
         self
+    }
+
+    /// Gives an older file the default shortcuts added since, once.
+    fn add_new_defaults(&mut self) {
+        if self.defaults_version >= DEFAULTS_VERSION {
+            return;
+        }
+        self.defaults_version = DEFAULTS_VERSION;
+        for (keys, action) in NEW_DEFAULTS {
+            let taken = self
+                .shortcuts
+                .iter()
+                .any(|s| s.keys == *keys || s.action == *action);
+            if !taken {
+                self.shortcuts.push(Shortcut::new(keys, action));
+            }
+        }
     }
 
     /// The keys bound to an action (first match), for menus and hints.
@@ -633,6 +777,35 @@ mod tests {
             Settings::from_toml("[[launchers]]\nname = 'Notes'\ntarget = 'notepad.exe'").unwrap();
         assert_eq!(s.launchers[0].id, "app1");
         assert_eq!(s.launchers[0].mode, "focus");
+    }
+
+    #[test]
+    fn an_older_file_gets_new_shortcuts_once_and_keeps_its_own() {
+        let old = "[[shortcuts]]\naction = 'launch:app1'\nkeys = 'hyper+d'\n\
+                   [[shortcuts]]\naction = 'network.check'\nkeys = 'ctrl+alt+n'\n";
+        let mut s = Settings::from_toml(old).unwrap();
+        assert_eq!(s.keys_for("launch:app1"), Some("hyper+d"));
+        assert_eq!(s.keys_for("desk.restore"), None, "its key was taken");
+        assert_eq!(s.keys_for("network.check"), Some("ctrl+alt+n"));
+        assert_eq!(s.keys_for("queue.toggle"), Some("hyper+shift+q"));
+        // Removed by the user: it does not come back.
+        s.shortcuts.retain(|x| x.action != "queue.toggle");
+        let again = Settings::from_toml(&s.to_toml()).unwrap();
+        assert_eq!(again.keys_for("queue.toggle"), None);
+    }
+
+    #[test]
+    fn ring_and_dns_entries_are_tidied() {
+        let s = Settings::from_toml(
+            "[ring]\nbutton = 'left'\nhold_ms = 5\nitems = ['a.b', ' ', '1', '2', '3', '4', '5', '6', '7', '8']\n\
+             [[network.dns]]\nname = ' My: DNS '\nservers = '10.0.0.1'\n[[network.dns]]\nname = ''\n",
+        )
+        .unwrap();
+        assert_eq!(s.ring.button, "none");
+        assert_eq!(s.ring.hold_ms, 100);
+        assert_eq!(s.ring.items.len(), 8);
+        assert_eq!(s.network.dns.len(), 1);
+        assert_eq!(s.network.dns[0].name, "My  DNS");
     }
 
     #[test]

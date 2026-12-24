@@ -121,6 +121,51 @@ fn exec(
     }
 }
 
+/// Runs a program as administrator, hidden, and waits for it. Windows asks
+/// the user first; `Ok(None)` means they said no. Blocking: call it from a
+/// thread of its own.
+pub fn run_as_admin(file: &str, params: &str) -> Result<Option<u32>, String> {
+    use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, WAIT_OBJECT_0};
+    use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
+    use windows::Win32::UI::Shell::SEE_MASK_NOCLOSEPROCESS;
+    use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
+    let (file_w, params_w) = (wide(file), wide(params));
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC | SEE_MASK_NOCLOSEPROCESS,
+        lpVerb: w!("runas"),
+        lpFile: PCWSTR(file_w.as_ptr()),
+        lpParameters: PCWSTR(params_w.as_ptr()),
+        nShow: SW_HIDE.0,
+        ..Default::default()
+    };
+    // SAFETY: COM for this thread; every string outlives the call; the
+    // process handle is ours to close.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        if ShellExecuteExW(&mut info).is_err() {
+            let e = GetLastError();
+            return if e == ERROR_CANCELLED {
+                Ok(None)
+            } else {
+                Err(format!("Windows error {}", e.0))
+            };
+        }
+        if info.hProcess.is_invalid() {
+            return Err("the command did not start".into());
+        }
+        let done = WaitForSingleObject(info.hProcess, 60_000) == WAIT_OBJECT_0;
+        let mut code = 0u32;
+        let read = GetExitCodeProcess(info.hProcess, &mut code);
+        let _ = CloseHandle(info.hProcess);
+        if !done {
+            return Err("the command took too long".into());
+        }
+        read.map_err(|e| e.message())?;
+        Ok(Some(code))
+    }
+}
+
 /// Whether files with this path's extension have a program to open them.
 /// Windows 11 shows its "Select an app" dialog instead of failing when they
 /// don't, so this has to be asked first.

@@ -12,7 +12,8 @@
 
 #[cfg(not(windows))]
 use crossbeam_channel::Sender;
-use keywright_core::macros::{Macro, Step};
+use keywright_core::accents::AccentKey;
+use keywright_core::macros::{Button, Macro, Step};
 use keywright_core::snippets::Snippet;
 use keywright_input::Keymap;
 
@@ -53,6 +54,26 @@ pub enum Notice {
     Foreground(Option<String>),
     /// Modifier + wheel asked to change the volume by this many notches.
     Volume(i32),
+    /// The ring button was held: show the mouse ring around this point.
+    RingOpen { x: i32, y: i32 },
+    /// The pointer moved into another slice of the ring.
+    RingHover(Option<usize>),
+    /// The ring button was released over a slice (`None` = cancelled).
+    RingPick(Option<usize>),
+    /// A macro stopped because this window never appeared.
+    WaitExpired(String),
+}
+
+/// Options for the mouse ring.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct RingOptions {
+    /// The button to hold; `None` = off.
+    pub button: Option<Button>,
+    pub hold_ms: u32,
+    /// How many actions the ring has.
+    pub items: usize,
+    /// Radius of the middle that cancels, in screen pixels.
+    pub dead_zone: i32,
 }
 
 /// Options for window gestures, built from `settings.toml`.
@@ -140,6 +161,9 @@ pub enum Request {
     Capture(bool),
     /// Show the shortcut sheet when Hyper is held alone.
     SetCheatSheet(bool),
+    /// Characters of the Hyper + Alt accent layer.
+    SetAccents(Vec<AccentKey>),
+    SetRing(RingOptions),
     /// Keywright windows that Esc closes even when Windows did not give
     /// them the keyboard focus. `popups` (raw HWNDs of the palette,
     /// clipboard, mixer, search): Esc closes them unless one of them has the
@@ -163,6 +187,8 @@ mod hook;
 mod overlay;
 #[cfg(windows)]
 mod record;
+#[cfg(windows)]
+mod ring;
 #[cfg(windows)]
 pub mod send;
 #[cfg(windows)]

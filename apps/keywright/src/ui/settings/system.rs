@@ -12,6 +12,8 @@ use super::{SettingsView, pt, tr};
 use crate::ui::assets::Lucide;
 use crate::ui::menus::copy_text;
 use crate::ui::widgets::{self, card, group, row};
+use crate::win::app::Keywright;
+use crate::win::tasks::{self, Check};
 use crate::win::{net, power, shell, system};
 
 /// What the page shows, read when it opens and on Refresh.
@@ -74,6 +76,12 @@ fn meter(percent: u8, cx: &App) -> Div {
 impl SettingsView {
     pub(super) fn system(&mut self, narrow: bool, _: &mut Window, cx: &mut Context<Self>) -> Div {
         let p = pt(cx);
+        // Read again when a DNS change finished meanwhile.
+        let generation = cx.global::<Keywright>().net_generation;
+        if self.system_gen != generation {
+            self.system_gen = generation;
+            self.system = None;
+        }
         let snap = self.system.get_or_insert_with(Snapshot::read).clone();
         let i = &snap.info;
 
@@ -185,7 +193,42 @@ impl SettingsView {
         } else {
             format!("{open_ports} open ports, {exposed} reachable from other PCs on the network.")
         };
+        let check = &cx.global::<Keywright>().check;
+        let last = match check {
+            Check::Done(when, probe) => format!(
+                "{} · {}",
+                keywright_core::diag::judge(probe).title(p),
+                super::ago(*when, p)
+            ),
+            _ => tr(
+                p,
+                "Tests Wi-Fi or cable, router, internet, DNS and web pages, and says where the problem is.",
+                "Testa Wi-Fi ou cabo, roteador, internet, DNS e páginas, e diz onde está o problema.",
+            )
+            .to_string(),
+        };
+        let running = matches!(check, Check::Running);
         nw = nw
+            .child(row(
+                tr(
+                    p,
+                    "Is it the internet or is it me?",
+                    "É a internet ou sou eu?",
+                ),
+                &last,
+                Button::new("sys-check")
+                    .primary()
+                    .small()
+                    .loading(running)
+                    .label(tr(p, "Test", "Testar"))
+                    .on_click(|_, _, cx| {
+                        cx.defer(|cx| {
+                            let _ = tasks::check_network(cx);
+                        })
+                    }),
+                narrow,
+                cx,
+            ))
             .child(row(
                 tr(p, "Network and ports window", "Janela de rede e portas"),
                 &ports_desc,
@@ -337,6 +380,7 @@ impl SettingsView {
                     ))
                     .child(nw),
             )
+            .child(self.dns_card(&snap.adapters, narrow, cx))
             .child(
                 v_flex()
                     .gap_2()

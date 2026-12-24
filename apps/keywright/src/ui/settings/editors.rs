@@ -1,4 +1,4 @@
-//! Pages that edit lists: Shortcuts, Hyper & keys, App shortcuts, Snippets
+//! Pages that edit lists: Shortcuts, Keys & mouse, App shortcuts, Snippets
 //! and Macros, plus the small app-list editor used by several pages.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -10,7 +10,7 @@ use gpui_kit::*;
 use keywright_core::actions::{self, ACTIONS, Group};
 use keywright_core::i18n::Lang;
 use keywright_core::keyboard::{self, Chord};
-use keywright_core::macros::{Action, Step};
+use keywright_core::macros::{Action, Step, WaitWindow};
 use keywright_core::settings::{HYPER_KEYS, Launcher, Remap, Settings};
 use keywright_core::snippets::Snippet;
 
@@ -34,7 +34,7 @@ const GROUPS: [Group; 8] = [
 /// An action row: id, label, explanation.
 type Entry = (&'static str, &'static str, &'static str);
 
-fn sid(prefix: &str, key: &str) -> ElementId {
+pub(super) fn sid(prefix: &str, key: &str) -> ElementId {
     ElementId::Name(SharedString::from(format!("{prefix}-{key}")))
 }
 
@@ -44,21 +44,16 @@ use super::util::{exe_names, label_combo, speed_key, speed_options, step_text};
 /// window in front, the selected text or the app under the mouse would only
 /// hit the settings window itself.
 pub(super) fn runnable(id: &str) -> bool {
-    !(id.starts_with("window.")
-        || id.starts_with("text.")
-        || id.starts_with("audio.app_")
-        || id.starts_with("clipboard.paste")
-        || id.starts_with("macro.play")
-        || matches!(
-            id,
-            "audio.solo" | "core.quit" | "settings.open" | "app.install_update"
-        ))
+    id == "screen.copy_text"
+        || !(actions::acts_behind_popup(id)
+            || matches!(id, "core.quit" | "settings.open" | "app.install_update"))
 }
 
 /// Commands shown under "Shortcuts for this section" on a settings page.
 fn section_actions(page: Page) -> Vec<&'static actions::ActionInfo> {
     let pick = |a: &actions::ActionInfo| -> bool {
         match page {
+            Page::Keyboard => a.id == "ring.open",
             Page::Windows => a.group == Group::Windows,
             Page::Clipboard => {
                 a.group == Group::Clipboard || (a.group == Group::Text && a.id.starts_with("text."))
@@ -100,9 +95,7 @@ impl SettingsView {
                     // Deferred: some commands open or close windows,
                     // which is refused while this one handles the click.
                     cx.defer(move |cx| {
-                        if let Err(e) = app::run_action(&id, cx) {
-                            crate::ui::osd::show(&e.to_string(), cx);
-                        }
+                        app::run_reported(&id, keywright_core::usage::Via::Menu, cx);
                     });
                 }),
         )
@@ -356,8 +349,8 @@ impl SettingsView {
                 d.child(widgets::note(
                     tr(
                         p,
-                        "Advanced mode is on: shortcuts come from keys.toml. Changes here are saved but only used after you turn advanced mode off (Hyper & keys page).",
-                        "O modo avançado está ligado: os atalhos vêm do keys.toml. Mudanças aqui são salvas mas só valem depois de desligar o modo avançado (página Hyper e teclas).",
+                        "Advanced mode is on: shortcuts come from keys.toml. Changes here are saved but only used after you turn advanced mode off (Keys & mouse page).",
+                        "O modo avançado está ligado: os atalhos vêm do keys.toml. Mudanças aqui são salvas mas só valem depois de desligar o modo avançado (página Teclas e mouse).",
                     ),
                     Tone::Warning,
                     cx,
@@ -413,6 +406,9 @@ impl SettingsView {
                             })),
                     ),
             );
+        if q.is_empty() {
+            out = out.child(self.usage_card(narrow, cx));
+        }
         if groups.is_empty() && custom.is_empty() {
             out = out.child(widgets::muted(
                 tr(p, "No command matches.", "Nenhum comando encontrado."),
@@ -462,7 +458,6 @@ impl SettingsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let _ = window;
         let p = pt(cx);
         let k = cx.global::<Keywright>();
         let kb = k.settings.keyboard.clone();
@@ -693,6 +688,10 @@ impl SettingsView {
                 d.child(widgets::note(&format!("• {}", problems.join("\n• ")), Tone::Warning, cx))
             })
             .child(hyper_card)
+            .when(kb.hyper_key != "none", |d| {
+                d.child(self.accents_card(narrow, cx))
+            })
+            .child(self.ring_card(narrow, window, cx))
             .child(
                 v_flex()
                     .gap_2()
@@ -1926,6 +1925,7 @@ impl SettingsView {
                         .tooltip(tr(p, "Edit", "Editar"))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.mac_sel = Some(edit.clone());
+                            this.mac_at = None;
                             let n = edit.clone();
                             this.mac_name.update(cx, |s, cx| s.set_value(n, window, cx));
                             this.scroll_top();
@@ -2020,6 +2020,24 @@ impl SettingsView {
                             .text_sm()
                             .truncate()
                             .child(step_text(&s.action, lang)),
+                    )
+                    .child(
+                        Button::new(("m-step-at", i))
+                            .when(self.mac_at == Some(i + 1), |b| b.primary())
+                            .when(self.mac_at != Some(i + 1), |b| b.ghost())
+                            .xsmall()
+                            .icon(Lucide::Plus)
+                            .accessibility_label(tr(
+                                p,
+                                "Add after this step",
+                                "Adicionar depois deste passo",
+                            ))
+                            .tooltip(tr(p, "Add after this step", "Adicionar depois deste passo"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let here = Some(i + 1);
+                                this.mac_at = if this.mac_at == here { None } else { here };
+                                cx.notify();
+                            })),
                     )
                     .child(
                         Button::new(("m-step-del", i))
@@ -2193,11 +2211,18 @@ impl SettingsView {
                                 }),
                         ),
                 )
-                .child(label(tr(
-                    p,
-                    "Add a step at the end",
-                    "Adicionar um passo no fim",
-                )))
+                .child(label(&match (self.mac_at, p) {
+                    (Some(0), true) => "Adicionar um passo no começo".into(),
+                    (Some(0), false) => "Add a step at the start".into(),
+                    (Some(n), true) => format!("Adicionar um passo depois do passo {n}"),
+                    (Some(n), false) => format!("Add a step after step {n}"),
+                    (None, true) => {
+                        "Adicionar um passo no fim (ou clique no + de um passo para adicionar depois dele)".into()
+                    }
+                    (None, false) => {
+                        "Add a step at the end (or click the + of a step to add after it)".into()
+                    }
+                }))
                 .child(
                     h_flex()
                         .gap_2()
@@ -2219,12 +2244,7 @@ impl SettingsView {
                                     if text.is_empty() {
                                         return;
                                     }
-                                    app::update_macro(&n_text, cx, |m| {
-                                        m.steps.push(Step {
-                                            delay_ms: 50,
-                                            action: Action::Text(text),
-                                        })
-                                    });
+                                    this.add_step(&n_text, Action::Text(text), cx);
                                     this.mac_text
                                         .update(cx, |s, cx| s.set_value("", window, cx));
                                 })),
@@ -2244,13 +2264,9 @@ impl SettingsView {
                                         menu =
                                             menu.item(PopupMenuItem::new(label.clone()).on_click(
                                                 move |_, _, cx| {
-                                                    app::update_macro(&n, cx, |m| {
-                                                        m.steps.push(Step {
-                                                            delay_ms: 50,
-                                                            action: Action::Run(id.clone()),
-                                                        })
+                                                    let _ = view.update(cx, |this, cx| {
+                                                        this.add_step(&n, Action::Run(id.clone()), cx);
                                                     });
-                                                    let _ = view.update(cx, |_, cx| cx.notify());
                                                 },
                                             ));
                                     }
@@ -2258,6 +2274,7 @@ impl SettingsView {
                                 }),
                         ),
                 )
+                .child(self.wait_row(name, window, cx))
                 .child(
                     v_flex()
                         .rounded(px(6.))
@@ -2270,11 +2287,25 @@ impl SettingsView {
                                 .text_xs()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(t.muted_foreground)
-                                .child(if p {
+                                .items_center()
+                                .child(div().flex_1().child(if p {
                                     format!("{} passos", m.steps.len())
                                 } else {
                                     format!("{} steps", m.steps.len())
-                                }),
+                                }))
+                                .child(
+                                    Button::new("m-step-first")
+                                        .when(self.mac_at == Some(0), |b| b.primary())
+                                        .when(self.mac_at != Some(0), |b| b.ghost())
+                                        .xsmall()
+                                        .icon(Lucide::Plus)
+                                        .label(tr(p, "Add at the start", "Adicionar no começo"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.mac_at =
+                                                (this.mac_at != Some(0)).then_some(0);
+                                            cx.notify();
+                                        })),
+                                ),
                         )
                         .child(steps),
                 )
@@ -2295,6 +2326,124 @@ impl SettingsView {
 }
 
 impl SettingsView {
+    /// Adds a step where the editor points, and points after it.
+    fn add_step(&mut self, name: &str, action: Action, cx: &mut Context<Self>) {
+        let at = self.mac_at;
+        app::update_macro(name, cx, |m| {
+            let i = at.unwrap_or(m.steps.len()).min(m.steps.len());
+            m.steps.insert(
+                i,
+                Step {
+                    delay_ms: 50,
+                    action,
+                },
+            );
+        });
+        self.mac_at = at.map(|i| i + 1);
+        cx.notify();
+    }
+
+    /// "Wait for a window": the macro goes on when it is in front.
+    fn wait_row(&self, name: &str, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let p = pt(cx);
+        let view = cx.weak_entity();
+        let pick = view.clone();
+        let name = name.to_string();
+        h_flex()
+            .gap_2()
+            .flex_wrap()
+            .items_center()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(140.))
+                    .child(Input::new(&self.wait_exe).small()),
+            )
+            .child(
+                Button::new("m-wait-apps")
+                    .ghost()
+                    .small()
+                    .icon(Lucide::AppWindow)
+                    .accessibility_label(tr(p, "Pick an open app", "Escolher um app aberto"))
+                    .tooltip(tr(p, "Pick an open app", "Escolher um app aberto"))
+                    .dropdown_caret(true)
+                    .dropdown_menu(move |mut menu, _, _| {
+                        menu = menu.max_h(px(360.)).scrollable(true);
+                        let mut apps = keywright_input_win::winutil::running_apps();
+                        apps.retain(|x| x != "keywright.exe");
+                        for exe in apps {
+                            let pick = pick.clone();
+                            menu = menu.item(PopupMenuItem::new(exe.clone()).on_click(
+                                move |_, window, cx| {
+                                    let _ = pick.update(cx, |this, cx| {
+                                        let exe = exe.clone();
+                                        this.wait_exe
+                                            .update(cx, |s, cx| s.set_value(exe, window, cx));
+                                    });
+                                },
+                            ));
+                        }
+                        menu
+                    }),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(160.))
+                    .child(Input::new(&self.wait_title).small()),
+            )
+            .child(widgets::stepper(
+                "m-wait-s",
+                i64::from(self.wait_secs),
+                (1, 600, 5),
+                " s",
+                move |v, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        this.wait_secs = v as u32;
+                        cx.notify();
+                    });
+                },
+                window,
+                cx,
+            ))
+            .child(
+                Button::new("m-add-wait")
+                    .outline()
+                    .small()
+                    .icon(Lucide::Timer)
+                    .label(tr(p, "Wait for a window", "Esperar uma janela"))
+                    .tooltip(tr(
+                        p,
+                        "The macro continues when this window is in front, and stops if it never comes",
+                        "A macro continua quando esta janela estiver na frente, e para se ela não vier",
+                    ))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let exe = exe_names(&this.wait_exe.read(cx).value())
+                            .into_iter()
+                            .next()
+                            .unwrap_or_default();
+                        let title = this.wait_title.read(cx).value().to_string();
+                        let Some(w) = WaitWindow::new(&exe, &title, this.wait_secs) else {
+                            let p = pt(cx);
+                            this.say(
+                                tr(
+                                    p,
+                                    "Say which program or part of the title to wait for.",
+                                    "Diga qual programa ou parte do título esperar.",
+                                ),
+                                Tone::Warning,
+                                cx,
+                            );
+                            return;
+                        };
+                        this.add_step(&name, Action::WaitWindow(w), cx);
+                        for i in [&this.wait_exe, &this.wait_title] {
+                            i.update(cx, |s, cx| s.set_value("", window, cx));
+                        }
+                    })),
+            )
+    }
+
     /// Imports Espanso snippets: the user's Espanso folder when it exists,
     /// otherwise a file or folder they choose.
     fn import_espanso(&mut self, cx: &mut Context<Self>) {

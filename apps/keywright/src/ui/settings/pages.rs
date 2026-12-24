@@ -653,6 +653,7 @@ impl SettingsView {
         let excl = self.lists[0].clone();
         v_flex()
             .gap_5()
+            .child(self.desks_card(narrow, cx))
             .child(
                 v_flex()
                     .gap_2()
@@ -935,6 +936,7 @@ impl SettingsView {
                         ))
                     }),
             )
+            .child(self.screen_text_card(narrow, cx))
             .when(on, |d| {
                 d.child(
                     v_flex()

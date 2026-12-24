@@ -11,7 +11,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::Sender;
-use keywright_core::macros::{self, Action, Button, Macro, Step};
+use keywright_core::macros::{self, Action, Button, Macro, Step, WaitWindow};
 
 use crate::{Notice, send, winutil};
 
@@ -51,6 +51,10 @@ impl Recorder {
 
     pub fn key(&mut self, sc: u16, down: bool) {
         self.push(Action::Key { sc, down });
+    }
+
+    pub fn text(&mut self, text: String) {
+        self.push(Action::Text(text));
     }
 
     pub fn mouse_move(&mut self, x: i32, y: i32) {
@@ -182,6 +186,28 @@ fn wait(ms: u32, abort: &AtomicBool) -> bool {
     }
 }
 
+/// Holds the macro until a matching window is in front and ready for input.
+/// `None` when aborted, `Some(false)` when it never came.
+fn wait_window(w: &WaitWindow, abort: &AtomicBool) -> Option<bool> {
+    let end = Instant::now() + Duration::from_secs(u64::from(w.timeout_s.max(1)));
+    loop {
+        let here = winutil::foreground().is_some_and(|h| {
+            winutil::is_usable(h)
+                && w.matches(&winutil::exe_of(h).unwrap_or_default(), &winutil::title(h))
+        });
+        if here {
+            // A window that just appeared needs a moment to take keys.
+            return wait(150, abort).then_some(true);
+        }
+        if Instant::now() >= end {
+            return Some(false);
+        }
+        if !wait(60, abort) {
+            return None;
+        }
+    }
+}
+
 /// Plays all repetitions. Returns true when aborted.
 fn play(m: &Macro, abort: &AtomicBool, notices: &Sender<Notice>) -> bool {
     let repeat = m.repeat.clamp(1, 10_000);
@@ -223,6 +249,18 @@ fn play(m: &Macro, abort: &AtomicBool, notices: &Sender<Notice>) -> bool {
                 Action::Run(cmd) => {
                     let _ = notices.send(Notice::Command(cmd.clone()));
                 }
+                Action::WaitWindow(w) => match wait_window(w, abort) {
+                    Some(true) => {}
+                    Some(false) => {
+                        let _ = notices.send(Notice::WaitExpired(w.target()));
+                        aborted = true;
+                        break 'outer;
+                    }
+                    None => {
+                        aborted = true;
+                        break 'outer;
+                    }
+                },
             }
         }
     }

@@ -90,6 +90,22 @@ impl Render for Sheet {
                     .into_any_element()
             })
             .collect();
+        let kb = &st.settings.keyboard;
+        let accents: Option<String> = (kb.accents && kb.hyper_key != "none" && !kb.advanced_file)
+            .then(|| {
+                kb.accent_map
+                    .iter()
+                    .map(|a| {
+                        let first: String = a.chars.chars().take(5).collect();
+                        format!("{}  {first}", keywright_core::keyboard::key_label(&a.key))
+                    })
+                    .collect::<Vec<_>>()
+                    .join("   ·   ")
+            });
+        let accents_title = st.tr(
+            "Accents: Hyper + Alt + letter, again for the next one",
+            "Acentos: Hyper + Alt + letra, de novo para o próximo",
+        );
         let title = st.tr("Hyper shortcuts", "Atalhos Hyper");
         let hint = if self.auto {
             st.tr(
@@ -123,9 +139,28 @@ impl Render for Sheet {
                     .flex_wrap()
                     .gap_x_8()
                     .gap_y_4()
+                    .flex_1()
+                    .min_h_0()
                     .overflow_y_scroll()
                     .children(columns),
             )
+            .when_some(accents, |d, a| {
+                d.child(
+                    v_flex()
+                        .gap_1()
+                        .pt_2()
+                        .border_t_1()
+                        .border_color(t.border)
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(t.primary)
+                                .child(accents_title),
+                        )
+                        .child(div().text_sm().whitespace_normal().child(a)),
+                )
+            })
     }
 }
 

@@ -10,6 +10,7 @@ pub mod network;
 pub mod osd;
 pub mod palette;
 pub mod pill;
+pub mod ring;
 pub mod search;
 pub mod settings;
 pub mod sheet;
@@ -36,6 +37,10 @@ pub enum Popup {
     Osd,
     Sheet,
     Network,
+    /// The mouse ring as a popup.
+    Ring,
+    /// The mouse ring while its button is held; never takes the focus.
+    RingHeld,
 }
 
 impl Popup {
@@ -43,7 +48,7 @@ impl Popup {
     pub fn is_transient(self) -> bool {
         matches!(
             self,
-            Popup::Palette | Popup::Clipboard | Popup::Mixer | Popup::Search
+            Popup::Palette | Popup::Clipboard | Popup::Mixer | Popup::Search | Popup::Ring
         )
     }
 }
@@ -114,11 +119,12 @@ pub fn close(p: Popup, cx: &mut App) {
     }
 }
 
-const TRANSIENT: [Popup; 4] = [
+const TRANSIENT: [Popup; 5] = [
     Popup::Palette,
     Popup::Clipboard,
     Popup::Mixer,
     Popup::Search,
+    Popup::Ring,
 ];
 
 /// Closes every launcher-style popup.
@@ -367,6 +373,8 @@ pub enum Nav {
     Delete,
     /// Ctrl + a letter.
     Ctrl(char),
+    /// A digit without modifiers (typed text for popups with a field).
+    Digit(usize),
 }
 
 pub trait Navigable: Sized + 'static {
@@ -396,6 +404,7 @@ pub fn intercept<T: Navigable>(window: &mut Window, cx: &mut Context<T>) -> Subs
             s if ctrl && !k.modifiers.alt && s.chars().count() == 1 => {
                 s.chars().next().map(Nav::Ctrl)
             }
+            s if !ctrl && !k.modifiers.alt && s.len() == 1 => s.parse().ok().map(Nav::Digit),
             _ => None,
         };
         let Some(nav) = nav else { return };

@@ -6,6 +6,7 @@ use std::thread::JoinHandle;
 use std::time::Instant;
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
+use keywright_core::accents::{self, AccentKey, Cycle};
 use keywright_core::macros::Button;
 use keywright_input::{Binding, Engine, Hold, Key, KeyEvent, Keymap, Step};
 use windows::Win32::Foundation::{HINSTANCE, LPARAM, LRESULT, WPARAM};
@@ -27,6 +28,7 @@ use windows::core::PCWSTR;
 use crate::drag::{Decision, Drag};
 use crate::expand::{Expander, LastExpansion, Mods, Pending};
 use crate::record::{Player, Recorder};
+use crate::ring::{Ring, TIMER_RING};
 use crate::{ExpansionOptions, INJECTED_SIGNATURE, Notice, Request, WindowOptions, send, winutil};
 
 const WM_REQUEST: u32 = WM_APP + 1;
@@ -185,6 +187,9 @@ struct State {
     app: Option<String>,
     esc_popups: Vec<isize>,
     esc_shelf: Option<isize>,
+    accents: Vec<AccentKey>,
+    accent: Cycle,
+    ring: Ring,
 }
 
 /// Hyper held alone shows the shortcut sheet.
@@ -252,6 +257,9 @@ fn run(
             app: None,
             esc_popups: Vec::new(),
             esc_shelf: None,
+            accents: Vec::new(),
+            accent: Cycle::default(),
+            ring: Ring::new(),
         })
     });
     if let Err(e) = install_hooks() {
@@ -270,6 +278,9 @@ fn run(
             WM_TIMER if msg.wParam.0 == TIMER_ENGINE => on_timer(),
             WM_TIMER if msg.wParam.0 == TIMER_RECORD => check_recording(),
             WM_TIMER if msg.wParam.0 == TIMER_SHEET => sheet_due(),
+            WM_TIMER if msg.wParam.0 == TIMER_RING => {
+                with_state(|s| s.ring.due(&s.notices));
+            }
             WM_DEFERRED => run_deferred(),
             WM_REQUEST => {
                 let mut stop = false;
@@ -427,6 +438,7 @@ fn on_request(req: Request) -> bool {
         Request::SetPaused(p) => {
             with_state(|s| {
                 s.engine.set_paused(p);
+                s.ring.reset(&s.notices);
                 s.drag.clear_cache();
                 s.expander.reset();
                 let _ = s.notices.send(Notice::Paused(p));
@@ -446,6 +458,7 @@ fn on_request(req: Request) -> bool {
             with_state(|s| {
                 let step = s.engine.release_all();
                 send::keys(&step.keys);
+                s.ring.reset(&s.notices);
                 s.drag.clear_cache();
                 s.expander.reset();
                 s.phys = Physical::default();
@@ -517,6 +530,15 @@ fn on_request(req: Request) -> bool {
                     hide_sheet(s);
                 }
             });
+        }
+        Request::SetAccents(map) => {
+            with_state(|s| {
+                s.accents = map;
+                s.accent.reset();
+            });
+        }
+        Request::SetRing(o) => {
+            with_state(|s| s.ring.set_options(o, &s.notices));
         }
         Request::EscTargets { popups, shelf } => {
             with_state(|s| {
@@ -772,6 +794,12 @@ fn handle_key(info: &KBDLLHOOKSTRUCT) -> Option<bool> {
             return true;
         }
 
+        // Esc closes the mouse ring opened by holding a button.
+        if down && !repeat && sc == SC_ESC && s.ring.cancel(&s.notices) {
+            s.swallow_release.push(sc);
+            return true;
+        }
+
         // Esc during a window drag puts the window back.
         if down && sc == SC_ESC && s.drag.active() && s.drag.abort() {
             s.swallow_release.push(sc);
@@ -840,6 +868,14 @@ fn handle_key(info: &KBDLLHOOKSTRUCT) -> Option<bool> {
             swallow = true;
         }
 
+        // The next accent replaces the last one only while Hyper and Alt stay
+        // down and nothing else was typed.
+        let typed = down && !Key(sc).is_modifier();
+        let let_go = !down && (sc == SC_LALT || hyper_key(&s.engine) == Some(Key(sc)));
+        if let_go || (typed && !step.commands.iter().any(|c| accent_key(c).is_some())) {
+            s.accent.reset();
+        }
+
         apply_step(s, &step);
         rearm_timer(s, now);
         update_sheet(s);
@@ -899,6 +935,7 @@ fn handle_mouse(msg: u32, info: &MSLLHOOKSTRUCT) -> Option<bool> {
         };
         let decision = match msg {
             WM_MOUSEMOVE => {
+                s.ring.moved(x, y, &s.notices);
                 if s.drag.active() {
                     s.drag.moved(x, y, s.phys.shift(), s.phys.ctrl());
                 } else if let Some(r) = s.recorder.as_mut() {
@@ -908,7 +945,17 @@ fn handle_mouse(msg: u32, info: &MSLLHOOKSTRUCT) -> Option<bool> {
             }
             WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN => {
                 s.expander.reset();
+                s.accent.reset();
                 let b = button(msg)?;
+                let free = !paused
+                    && !held
+                    && !s.capture
+                    && !s.drag.active()
+                    && s.recorder.is_none()
+                    && !s.player.as_ref().is_some_and(Player::running);
+                if s.ring.down(b, x, y, free, &s.notices) {
+                    return Some(true);
+                }
                 let d = s.drag.button_down(b, x, y, held, &s.notices);
                 if matches!(d, Decision::Pass)
                     && s.recorder.is_some()
@@ -921,6 +968,9 @@ fn handle_mouse(msg: u32, info: &MSLLHOOKSTRUCT) -> Option<bool> {
             }
             WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_XBUTTONUP => {
                 let b = button(msg)?;
+                if s.ring.up(b, x, y, &s.notices) {
+                    return Some(true);
+                }
                 let d = s.drag.button_up(b, x, y);
                 if matches!(d, Decision::Pass)
                     && s.recorder.is_some()
@@ -956,11 +1006,44 @@ fn handle_mouse(msg: u32, info: &MSLLHOOKSTRUCT) -> Option<bool> {
     .flatten()
 }
 
+/// The key of an accent command: `accent.type:shift+a` → `shift+a`.
+fn accent_key(cmd: &str) -> Option<&str> {
+    cmd.strip_prefix(accents::COMMAND)?.strip_prefix(':')
+}
+
+/// Types an accented character, or swaps the one just typed for the next.
+fn type_accent(s: &mut State, key: &str) {
+    let (key, upper) = match key.strip_prefix("shift+") {
+        Some(k) => (k, true),
+        None => (key, false),
+    };
+    let Some(t) = s.accent.press(&s.accents, key, upper) else {
+        return;
+    };
+    if t.replace {
+        send::tap_vk(send::VK_BACK, 1);
+    }
+    let text = t.ch.to_string();
+    send::text(&text);
+    s.expander.reset();
+    if let Some(r) = s.recorder.as_mut() {
+        if t.replace {
+            r.key(SC_BACK, true);
+            r.key(SC_BACK, false);
+        }
+        r.text(text);
+    }
+}
+
 fn apply_step(s: &mut State, step: &Step) {
     send::keys(&step.keys);
     for cmd in &step.commands {
         if s.capture && cmd != keywright_input::engine::PAUSE_COMMAND {
             continue; // recording a shortcut: keys are being named, not used
+        }
+        if let Some(key) = accent_key(cmd) {
+            type_accent(s, key);
+            continue;
         }
         if cmd == keywright_input::engine::PAUSE_COMMAND {
             let paused = s.engine.is_paused();

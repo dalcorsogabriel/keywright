@@ -1,4 +1,5 @@
-//! Encrypted files in the data folder: clipboard history, macros, shelf.
+//! Encrypted files in the data folder: clipboard history, macros, shelf,
+//! saved desks and the usage summary.
 //! Each is one vault file (D-010), written atomically.
 
 use std::path::{Path, PathBuf};
@@ -16,6 +17,8 @@ pub struct Store {
 pub const HISTORY: &str = "clipboard.vault";
 pub const MACROS: &str = "macros.vault";
 pub const SHELF: &str = "shelf.vault";
+pub const DESKS: &str = "desks.vault";
+pub const USAGE: &str = "usage.vault";
 pub const KEY: &str = "vault.key";
 
 impl Store {

@@ -99,6 +99,14 @@ pub(super) fn step_text(a: &Action, lang: Lang) -> String {
             tr(pt, "Run", "Rodar"),
             actions::find(id).map_or(id.as_str(), |a| a.label(lang))
         ),
+        Action::WaitWindow(w) => {
+            let t = w.target();
+            if pt {
+                format!("Esperar a janela {t} (até {} s)", w.timeout_s)
+            } else {
+                format!("Wait for the window {t} (up to {} s)", w.timeout_s)
+            }
+        }
     }
 }
 

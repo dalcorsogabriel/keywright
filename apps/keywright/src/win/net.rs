@@ -1,5 +1,5 @@
 //! Reads network adapters and listening ports from Windows (IP Helper).
-//! Local only: nothing here talks to the network.
+//! Local only, except [`public_ip`], which runs when the user asks.
 
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -118,11 +118,49 @@ pub fn adapters() -> Vec<Adapter> {
                 addresses,
                 gateways,
                 dns,
+                index: a.Anonymous1.Anonymous.IfIndex,
+                manual_dns: has_manual_dns(a.AdapterName),
             });
             p = a.Next;
         }
     }
     tidy(out)
+}
+
+/// Whether DNS servers were typed in for this adapter. Windows keeps them
+/// in the registry, readable by everyone; empty means "from the router".
+fn has_manual_dns(guid: windows::core::PSTR) -> bool {
+    use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
+    use windows::core::PCWSTR;
+    if guid.is_null() {
+        return false;
+    }
+    // SAFETY: IP Helper strings are NUL-terminated and live in its buffer.
+    let guid = unsafe { guid.to_string() }.unwrap_or_default();
+    ["Tcpip", "Tcpip6"].iter().any(|service| {
+        let key = super::wide(&format!(
+            "SYSTEM\\CurrentControlSet\\Services\\{service}\\Parameters\\Interfaces\\{guid}"
+        ));
+        // The second one is what Windows 11 sets for a single Wi-Fi network.
+        ["NameServer", "ProfileNameServer"].iter().any(|value| {
+            let value = super::wide(value);
+            let mut buf = [0u16; 512];
+            let mut size = std::mem::size_of_val(&buf) as u32;
+            // SAFETY: NUL-terminated names, and a buffer with its byte size.
+            let r = unsafe {
+                RegGetValueW(
+                    HKEY_LOCAL_MACHINE,
+                    PCWSTR(key.as_ptr()),
+                    PCWSTR(value.as_ptr()),
+                    RRF_RT_REG_SZ,
+                    None,
+                    Some(buf.as_mut_ptr().cast()),
+                    Some(&mut size),
+                )
+            };
+            r.is_ok() && buf[0] != 0
+        })
+    })
 }
 
 /// Calls an IP Helper "extended table" function into an 8-byte aligned buffer.
@@ -227,6 +265,20 @@ fn process_names() -> HashMap<u32, String> {
 /// The computer's name.
 pub fn host_name() -> String {
     std::env::var("COMPUTERNAME").unwrap_or_default()
+}
+
+/// The System32 folder, asked from Windows (not from the environment, which
+/// other programs can change).
+pub fn system_dir() -> String {
+    let mut buf = [0u16; 260];
+    // SAFETY: the buffer length is passed with the slice.
+    let n =
+        unsafe { windows::Win32::System::SystemInformation::GetSystemDirectoryW(Some(&mut buf)) }
+            as usize;
+    if n == 0 || n >= buf.len() {
+        return "C:\\Windows\\System32".into();
+    }
+    String::from_utf16_lossy(&buf[..n])
 }
 
 /// Clears Windows' DNS cache with the built-in `ipconfig /flushdns`

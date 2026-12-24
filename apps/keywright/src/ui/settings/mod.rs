@@ -4,6 +4,7 @@
 //! settings.toml at once; the file stays hand-editable and hot-reloads.
 
 mod editors;
+mod extras;
 mod pages;
 mod system;
 mod util;
@@ -21,6 +22,7 @@ use super::Popup;
 use super::assets::Lucide;
 use super::widgets::{self, Tone};
 use crate::win::app::{self, Keywright};
+pub(crate) use pages::ago;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
@@ -100,7 +102,7 @@ impl Page {
         let (en, p) = match self {
             Page::Home => ("Home", "Início"),
             Page::Shortcuts => ("Shortcuts", "Atalhos"),
-            Page::Keyboard => ("Hyper & keys", "Hyper e teclas"),
+            Page::Keyboard => ("Keys & mouse", "Teclas e mouse"),
             Page::Launchers => ("App shortcuts", "Atalhos de apps"),
             Page::Windows => ("Windows", "Janelas"),
             Page::Clipboard => ("Clipboard", "Área de transferência"),
@@ -126,16 +128,16 @@ impl Page {
                 "Todos os comandos do Keywright e suas teclas. Clique nas teclas de um comando e pressione a nova combinação.",
             ),
             Page::Keyboard => (
-                "Choose the Hyper key, what it does when tapped, and remap keys.",
-                "Escolha a tecla Hyper, o que ela faz num toque rápido, e remapeie teclas.",
+                "The Hyper key, accents, the mouse ring and key remaps.",
+                "A tecla Hyper, os acentos, o menu no mouse e o remapeamento de teclas.",
             ),
             Page::Launchers => (
                 "Open, switch to or hide any program with a shortcut.",
                 "Abra, alterne ou esconda qualquer programa com um atalho.",
             ),
             Page::Windows => (
-                "Move and resize any window with a modifier and the mouse, with magnetic edges and zones.",
-                "Mova e redimensione qualquer janela com um modificador e o mouse, com bordas magnéticas e zonas.",
+                "Move and resize any window with a modifier and the mouse, with magnetic edges and zones, and save whole desks.",
+                "Mova e redimensione qualquer janela com um modificador e o mouse, com bordas magnéticas e zonas, e salve mesas inteiras.",
             ),
             Page::Clipboard => (
                 "History of what you copy: text, images and files, encrypted on this PC.",
@@ -158,8 +160,8 @@ impl Page {
                 "Ache arquivos na hora pelo Everything e deixe arquivos à mão na prateleira.",
             ),
             Page::System => (
-                "This PC, its network and ports, your public IP, and quick system commands.",
-                "Este PC, sua rede e portas, seu IP público e comandos rápidos do sistema.",
+                "This PC, its network, ports and DNS, a connection test, and quick system commands.",
+                "Este PC, sua rede, portas e DNS, um teste de conexão e comandos rápidos do sistema.",
             ),
             Page::General => (
                 "Language, look, startup and backups.",
@@ -214,6 +216,8 @@ pub struct SettingsView {
     overlaps: Option<Vec<keywright_core::coexist::Overlap>>,
     /// System page snapshot, read when the page opens.
     system: Option<system::Snapshot>,
+    /// Network generation the snapshot was read at.
+    system_gen: u64,
 
     // Shortcuts page.
     filter: Entity<InputState>,
@@ -222,6 +226,15 @@ pub struct SettingsView {
     remap_from: Entity<InputState>,
     remap_to: Entity<InputState>,
     remap_app: Entity<InputState>,
+    accent_key: Entity<InputState>,
+    accent_chars: Entity<InputState>,
+
+    // Windows page: name for a saved desk.
+    desk_name: Entity<InputState>,
+
+    // System page: a DNS of the user's own.
+    dns_name: Entity<InputState>,
+    dns_servers: Entity<InputState>,
 
     // App shortcuts page.
     launcher: Option<Launcher>,
@@ -247,6 +260,11 @@ pub struct SettingsView {
     mac_sel: Option<String>,
     mac_name: Entity<InputState>,
     mac_text: Entity<InputState>,
+    /// Where the next step goes; `None` = at the end.
+    mac_at: Option<usize>,
+    wait_exe: Entity<InputState>,
+    wait_title: Entity<InputState>,
+    wait_secs: u32,
 
     // General page: name for a new profile.
     profile_name: Entity<InputState>,
@@ -320,6 +338,7 @@ impl SettingsView {
             outputs: None,
             overlaps: None,
             system: None,
+            system_gen: 0,
             filter,
             remap_from: field(tr(p, "Key, e.g. f1", "Tecla, ex.: f1"), window, cx),
             remap_to: field(
@@ -336,6 +355,35 @@ impl SettingsView {
                     p,
                     "Only in app (optional), e.g. brave.exe",
                     "Só no app (opcional), ex.: brave.exe",
+                ),
+                window,
+                cx,
+            ),
+            accent_key: field(tr(p, "Key, e.g. a", "Tecla, ex.: a"), window, cx),
+            accent_chars: field(
+                tr(p, "Characters, e.g. áàãâ", "Caracteres, ex.: áàãâ"),
+                window,
+                cx,
+            ),
+            desk_name: field(
+                tr(
+                    p,
+                    "Name (optional), e.g. Work",
+                    "Nome (opcional), ex.: Trabalho",
+                ),
+                window,
+                cx,
+            ),
+            dns_name: field(
+                tr(p, "Name, e.g. Office", "Nome, ex.: Escritório"),
+                window,
+                cx,
+            ),
+            dns_servers: field(
+                tr(
+                    p,
+                    "Servers, e.g. 10.0.0.2, 10.0.0.3",
+                    "Servidores, ex.: 10.0.0.2, 10.0.0.3",
                 ),
                 window,
                 cx,
@@ -394,6 +442,22 @@ impl SettingsView {
             mac_sel: None,
             mac_name: field(tr(p, "Macro name", "Nome da macro"), window, cx),
             mac_text: field(tr(p, "Text to type", "Texto a digitar"), window, cx),
+            mac_at: None,
+            wait_exe: field(
+                tr(p, "Program, e.g. excel.exe", "Programa, ex.: excel.exe"),
+                window,
+                cx,
+            ),
+            wait_title: field(
+                tr(
+                    p,
+                    "Part of the title (optional)",
+                    "Parte do título (opcional)",
+                ),
+                window,
+                cx,
+            ),
+            wait_secs: 30,
             profile_name: field(
                 tr(
                     p,

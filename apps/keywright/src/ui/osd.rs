@@ -12,6 +12,8 @@ use super::Popup;
 use crate::win::app::Keywright;
 
 const SHOW_FOR: Duration = Duration::from_millis(1400);
+/// Messages longer than this get the wide window and more time to read.
+const SHORT: usize = 36;
 
 /// What the OSD shows. Kept outside the window so a message sent while the
 /// window is still being created is not lost, and only the newest message's
@@ -20,6 +22,7 @@ const SHOW_FOR: Duration = Duration::from_millis(1400);
 struct OsdState {
     text: String,
     level: Option<f32>,
+    wide: bool,
     generation: u64,
 }
 
@@ -75,6 +78,10 @@ pub fn level(value: f32, text: &str, cx: &mut App) {
     open(text.to_string(), Some(value), cx);
 }
 
+fn width(wide: bool) -> f32 {
+    if wide { 580. } else { 280. }
+}
+
 fn open(text: String, level: Option<f32>, cx: &mut App) {
     if !cx.global::<Keywright>().settings.general.osd {
         return;
@@ -82,8 +89,21 @@ fn open(text: String, level: Option<f32>, cx: &mut App) {
     let had_level = cx
         .try_global::<OsdState>()
         .is_some_and(|o| o.level.is_some());
+    let chars = text.chars().count();
+    let wide = chars > SHORT;
+    let was_wide = cx.try_global::<OsdState>().is_some_and(|o| o.wide);
+    if wide != was_wide {
+        // Another width means another place: a new window.
+        super::close(Popup::Osd, cx);
+    }
+    let show_for = if wide {
+        SHOW_FOR + Duration::from_millis(45 * (chars - SHORT).min(60) as u64)
+    } else {
+        SHOW_FOR
+    };
     let generation = {
         let st = cx.default_global::<OsdState>();
+        st.wide = wide;
         st.text = text;
         st.level = level;
         st.generation += 1;
@@ -94,7 +114,7 @@ fn open(text: String, level: Option<f32>, cx: &mut App) {
         h.update(cx, |_, window, _| {
             if had_level != level.is_some() {
                 let h = if level.is_some() { 56.0 } else { 44.0 };
-                window.resize(size(px(280.0), px(h)));
+                window.resize(size(px(width(wide)), px(h)));
             }
             window.refresh();
         })
@@ -104,7 +124,7 @@ fn open(text: String, level: Option<f32>, cx: &mut App) {
         if existing.is_some() {
             cx.global_mut::<Keywright>().windows.remove(&Popup::Osd);
         }
-        let w = 280.0;
+        let w = width(wide);
         let h = if level.is_some() { 56.0 } else { 44.0 };
         let size = size(px(w), px(h));
         let mut bounds = Bounds::centered(None, size, cx);
@@ -129,7 +149,7 @@ fn open(text: String, level: Option<f32>, cx: &mut App) {
         super::show(Popup::Osd, options, cx, |_, cx| cx.new(|_| Osd));
     }
     cx.spawn(async move |cx| {
-        cx.background_executor().timer(SHOW_FOR).await;
+        cx.background_executor().timer(show_for).await;
         cx.update(|cx| {
             if cx.try_global::<OsdState>().map(|o| o.generation) == Some(generation) {
                 super::close(Popup::Osd, cx);

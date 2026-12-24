@@ -1,6 +1,7 @@
 //! Command palette (Hyper+Space by default): every command, app shortcut,
 //! installed app, macro, snippet and settings page in one search box, plus
-//! a calculator ("12*7+3" → Enter copies 87).
+//! a calculator ("12*7+3" → Enter copies 87) and small network tools
+//! ("ping example.com", "port 443", "192.168.1.10/24"; D-038).
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, h_flex, v_flex};
@@ -8,12 +9,14 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use keywright_core::actions::{ACTIONS, Group};
 use keywright_core::clip::Content;
-use keywright_core::{calc, fuzzy};
+use keywright_core::tools::{self, Tool};
+use keywright_core::{actions, calc, fuzzy};
 
 use super::settings::Page;
 use super::{Nav, Navigable, Popup, widgets};
 use crate::ui::assets::Lucide;
 use crate::win::app::{self, Keywright};
+use crate::win::{diag, net, tasks};
 
 #[derive(Clone)]
 struct Entry {
@@ -34,9 +37,101 @@ pub struct Palette {
     shown: Vec<usize>,
     /// Calculator result for the current query.
     calc: Option<String>,
+    /// Network tool typed in the box, and its answer.
+    tool: Option<(Tool, Answer)>,
     selected: usize,
     scroll: ScrollHandle,
     _subs: Vec<Subscription>,
+}
+
+/// What a tool row shows.
+#[derive(Clone, PartialEq)]
+enum Answer {
+    /// Waits for Enter: it uses the network.
+    Ready,
+    Running,
+    Lines(Vec<String>),
+}
+
+/// Runs a tool. Blocking; called on a thread.
+fn run_tool(t: &Tool, pt: bool) -> Vec<String> {
+    let tr = |en: &'static str, p: &'static str| if pt { p } else { en };
+    let failed = |e: String| vec![format!("{} {e}", tr("Failed:", "Falhou:"))];
+    match t {
+        Tool::Ping(h) => {
+            let ip = match diag::resolve(h) {
+                Ok(list) => list.into_iter().find_map(|i| match i {
+                    std::net::IpAddr::V4(v4) => Some(v4),
+                    std::net::IpAddr::V6(_) => None,
+                }),
+                Err(e) => return failed(e),
+            };
+            match ip {
+                Some(ip) => vec![format!("{ip}: {}", diag::pings(ip, 4).text(pt))],
+                None => failed(tr("no IPv4 address", "sem endereço IPv4").into()),
+            }
+        }
+        Tool::Dns(h) => match diag::resolve(h) {
+            Ok(list) => list.iter().map(ToString::to_string).collect(),
+            Err(e) => failed(e),
+        },
+        Tool::Port { host: None, port } => {
+            let hits: Vec<String> = net::listeners()
+                .iter()
+                .filter(|l| l.port == *port)
+                .map(|l| {
+                    format!(
+                        "{} {} · {} ({})",
+                        l.proto.label(),
+                        l.endpoint(),
+                        l.process,
+                        l.pid
+                    )
+                })
+                .collect();
+            if hits.is_empty() {
+                vec![
+                    tr(
+                        "Nothing uses it: the port is free",
+                        "Ninguém usa: a porta está livre",
+                    )
+                    .into(),
+                ]
+            } else {
+                hits
+            }
+        }
+        Tool::Port {
+            host: Some(h),
+            port,
+        } => match diag::connect(h, *port) {
+            Ok((ip, ms)) => vec![format!("{} · {ip} · {ms} ms", tr("Open", "Aberta"))],
+            Err(e) => vec![e],
+        },
+        Tool::Subnet(s) => s
+            .lines(pt)
+            .into_iter()
+            .map(|(l, v)| format!("{l}: {v}"))
+            .collect(),
+    }
+}
+
+/// Icon of an action, by what it does.
+pub fn action_icon(id: &str) -> Icon {
+    match actions::split(id).0 {
+        "launch" => Lucide::Rocket.into(),
+        "macro.play" => Lucide::Play.into(),
+        "snippet.insert" => Lucide::WandSparkles.into(),
+        "profile.load" => Lucide::CircleUser.into(),
+        "dns.set" => Lucide::Globe.into(),
+        "desk.save" | "desk.restore" => Lucide::LayoutGrid.into(),
+        "palette.open" => Lucide::Command.into(),
+        "screen.copy_text" => Lucide::Type.into(),
+        "shelf.toggle" => Lucide::Layers.into(),
+        "everything.search" => Lucide::FolderSearch.into(),
+        "queue.toggle" | "queue.paste_next" => Lucide::ListPlus.into(),
+        a => actions::find(a).map_or(Lucide::Command.into(), |i| group_icon(i.group)),
+    }
 }
 
 fn group_icon(g: Group) -> Icon {
@@ -73,7 +168,7 @@ fn build(cx: &App) -> Vec<Entry> {
             action: a.id.to_string(),
             label: a.label(lang).to_string(),
             detail: a.group.label(lang).to_string(),
-            icon: group_icon(a.group),
+            icon: action_icon(a.id),
             keys: st.keys_label_for(a.id),
             rank: 1,
         });
@@ -109,6 +204,30 @@ fn build(cx: &App) -> Vec<Entry> {
             icon: Lucide::WandSparkles.into(),
             keys: None,
             rank: 3,
+        });
+    }
+    for d in &st.desks.desks {
+        let id = format!("desk.restore:{}", d.name);
+        out.push(Entry {
+            keys: st.keys_label_for(&id),
+            label: st.action_label(&id),
+            detail: d.summary(),
+            icon: action_icon(&id),
+            action: id,
+            rank: 2,
+        });
+    }
+    for choice in tasks::dns_choices(&st.settings) {
+        let id = format!("dns.set:{choice}");
+        out.push(Entry {
+            keys: st.keys_label_for(&id),
+            label: st.action_label(&id),
+            detail: st
+                .tr("asks for administrator", "pede administrador")
+                .to_string(),
+            icon: action_icon(&id),
+            action: id,
+            rank: 4,
         });
     }
     let current = &st.settings.general.profile;
@@ -190,6 +309,7 @@ impl Palette {
             entries,
             shown: Vec::new(),
             calc: None,
+            tool: None,
             selected: 0,
             scroll: ScrollHandle::new(),
             _subs: subs,
@@ -207,6 +327,21 @@ impl Palette {
             } else {
                 None
             };
+        let tool = tools::parse(q);
+        if self.tool.as_ref().map(|(t, _)| t) != tool.as_ref() {
+            let pt = cx.global::<Keywright>().pt();
+            self.tool = tool.map(|t| {
+                // Subnet sums need no network: show them at once.
+                let a = match &t {
+                    Tool::Subnet(_) => Answer::Lines(run_tool(&t, pt)),
+                    _ => Answer::Ready,
+                };
+                (t, a)
+            });
+        }
+        if self.tool.is_some() {
+            self.calc = None; // "192.168.1.10/24" is not a division
+        }
         self.shown = if q.is_empty() {
             // Commands and app shortcuts first; installed apps only when searched.
             (0..self.entries.len())
@@ -227,11 +362,63 @@ impl Palette {
     }
 
     fn rows(&self) -> usize {
-        self.shown.len() + usize::from(self.calc.is_some())
+        self.shown.len() + self.offset()
+    }
+
+    /// Rows above the commands: the sum or the tool.
+    fn offset(&self) -> usize {
+        usize::from(self.calc.is_some() || self.tool.is_some())
+    }
+
+    /// Enter on the tool row: run it, or copy what it found.
+    fn use_tool(&mut self, cx: &mut Context<Self>) {
+        let pt = cx.global::<Keywright>().pt();
+        let Some((tool, answer)) = &mut self.tool else {
+            return;
+        };
+        match answer {
+            Answer::Running => {}
+            Answer::Lines(l) => {
+                let text = l.join("\r\n");
+                cx.defer(move |cx| {
+                    super::close(Popup::Palette, cx);
+                    super::menus::copy_text(text, cx);
+                });
+            }
+            Answer::Ready => {
+                *answer = Answer::Running;
+                let job = tool.clone();
+                let (tx, rx) = futures::channel::oneshot::channel();
+                std::thread::spawn({
+                    let job = job.clone();
+                    move || {
+                        let _ = tx.send(run_tool(&job, pt));
+                    }
+                });
+                cx.spawn(async move |this, cx| {
+                    let Ok(lines) = rx.await else { return };
+                    let _ = this.update(cx, |this, cx| {
+                        // Only if the box still asks for the same thing.
+                        if let Some((t, a)) = &mut this.tool
+                            && *t == job
+                        {
+                            *a = Answer::Lines(lines);
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
+                cx.notify();
+            }
+        }
     }
 
     fn run(&mut self, row: usize, cx: &mut Context<Self>) {
         let pt = cx.global::<Keywright>().pt();
+        if self.tool.is_some() && row == 0 {
+            self.use_tool(cx);
+            return;
+        }
         if let Some(result) = self.calc.clone()
             && row == 0
         {
@@ -249,7 +436,7 @@ impl Palette {
                 return;
             }
         }
-        let ix = row - usize::from(self.calc.is_some());
+        let ix = row - self.offset();
         let Some(e) = self
             .shown
             .get(ix)
@@ -258,14 +445,7 @@ impl Palette {
         else {
             return;
         };
-        cx.defer(move |cx| {
-            super::close(Popup::Palette, cx);
-            if let Err(err) = app::run_action(&e.action, cx) {
-                let st = cx.global_mut::<Keywright>();
-                st.log.line(&format!("palette: {err}"));
-                super::osd::show(&err.to_string(), cx);
-            }
-        });
+        cx.defer(move |cx| app::run_from_popup(Popup::Palette, e.action, cx));
     }
 }
 
@@ -318,7 +498,75 @@ impl Render for Palette {
                     .into_any_element(),
             );
         }
-        let offset = usize::from(self.calc.is_some());
+        if let Some((tool, answer)) = &self.tool {
+            let active = self.selected == 0;
+            let hint = match answer {
+                Answer::Ready => {
+                    if pt {
+                        "Enter roda"
+                    } else {
+                        "Enter runs"
+                    }
+                }
+                Answer::Running => {
+                    if pt {
+                        "Medindo…"
+                    } else {
+                        "Measuring…"
+                    }
+                }
+                Answer::Lines(_) => {
+                    if pt {
+                        "Enter copia"
+                    } else {
+                        "Enter copies"
+                    }
+                }
+            };
+            let lines = match answer {
+                Answer::Lines(l) => l.clone(),
+                _ => Vec::new(),
+            };
+            rows.push(
+                h_flex()
+                    .id("tool")
+                    .items_start()
+                    .gap_3()
+                    .px_3()
+                    .py_2()
+                    .rounded(px(6.))
+                    .when(active, |d| d.bg(theme.list_active))
+                    .child(Icon::new(Lucide::Network).text_color(theme.primary))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(tool.title(pt)),
+                            )
+                            .children(
+                                lines
+                                    .into_iter()
+                                    .take(12)
+                                    .map(|l| div().text_sm().font_family("Cascadia Mono").child(l)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(hint),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.run(0, cx)))
+                    .into_any_element(),
+            );
+        }
+        let offset = self.offset();
         for (i, ix) in self.shown.iter().enumerate() {
             let row = i + offset;
             let e = &self.entries[*ix];
@@ -397,9 +645,9 @@ impl Render for Palette {
             )
             .child(super::hint(
                 if pt {
-                    "↑↓ escolher · Enter rodar · Esc fechar · digite uma conta para calcular"
+                    "↑↓ escolher · Enter rodar · também: 12*7 · ping site.com · dns site.com · porta 443 · 10.0.0.5/24"
                 } else {
-                    "↑↓ choose · Enter run · Esc close · type a sum to calculate"
+                    "↑↓ choose · Enter run · also: 12*7 · ping site.com · dns site.com · port 443 · 10.0.0.5/24"
                 },
                 cx,
             ))

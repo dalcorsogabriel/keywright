@@ -40,6 +40,48 @@ pub enum Action {
     Text(String),
     /// Runs a Keywright action (added in the editor), e.g. `launch:notes`.
     Run(String),
+    /// Holds the macro until a window is in front (added in the editor).
+    WaitWindow(WaitWindow),
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitWindow {
+    /// Exe name, with or without ".exe" ("" = any program).
+    pub exe: String,
+    /// Part of the title, any case ("" = any title).
+    pub title: String,
+    /// Give up, and stop the macro, after this many seconds.
+    pub timeout_s: u32,
+}
+
+impl WaitWindow {
+    /// `None` when neither the program nor the title says what to wait for.
+    pub fn new(exe: &str, title: &str, timeout_s: u32) -> Option<WaitWindow> {
+        let w = WaitWindow {
+            exe: exe.trim().to_lowercase(),
+            title: title.trim().to_string(),
+            timeout_s: timeout_s.clamp(1, 600),
+        };
+        (!w.exe.is_empty() || !w.title.is_empty()).then_some(w)
+    }
+
+    pub fn matches(&self, exe: &str, title: &str) -> bool {
+        let bare = |s: &str| {
+            let s = s.to_lowercase();
+            s.strip_suffix(".exe").map(str::to_string).unwrap_or(s)
+        };
+        (self.exe.is_empty() || bare(&self.exe) == bare(exe))
+            && title.to_lowercase().contains(&self.title.to_lowercase())
+    }
+
+    /// "notepad.exe “Report”" for lists.
+    pub fn target(&self) -> String {
+        match (self.exe.is_empty(), self.title.is_empty()) {
+            (false, false) => format!("{} \u{201c}{}\u{201d}", self.exe, self.title),
+            (false, true) => self.exe.clone(),
+            _ => format!("\u{201c}{}\u{201d}", self.title),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -246,6 +288,18 @@ mod tests {
     fn held_keys_are_found() {
         let steps = vec![key(0, 0x2A, true), key(0, 0x1E, true), key(0, 0x1E, false)];
         assert_eq!(held_at_end(&steps), vec![0x2A]);
+    }
+
+    #[test]
+    fn a_wait_matches_program_and_part_of_the_title() {
+        let w = WaitWindow::new(" Notepad ", "report", 0).unwrap();
+        assert_eq!(w.timeout_s, 1);
+        assert!(w.matches("notepad.exe", "My Report - Notepad"));
+        assert!(!w.matches("notepad.exe", "Untitled"));
+        assert!(!w.matches("notepad++.exe", "report"));
+        let any = WaitWindow::new("", "PRÉVIA", 10).unwrap();
+        assert!(any.matches("x.exe", "prévia de impressão"));
+        assert!(WaitWindow::new(" ", "", 10).is_none());
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! Network window: this PC's addresses and the ports programs listen on.
 //! Everything is read locally; the public IP is the one exception, and it
-//! is fetched only when the user presses its button (D-035).
+//! is fetched only when the user presses its button (D-035). The check tab
+//! ("is it the internet or is it me?") also runs only on request (D-038).
 
 use std::net::IpAddr;
 
@@ -16,12 +17,15 @@ use super::menus::copy_text;
 use super::{Nav, Navigable, Popup};
 use crate::ui::assets::Lucide;
 use crate::win::app::{self, Keywright, PublicIp};
+use crate::win::tasks::{self, Check};
 use crate::win::{net, shell};
+use keywright_core::diag;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Addresses,
     Ports,
+    Check,
 }
 
 pub struct NetworkView {
@@ -50,10 +54,19 @@ impl NetworkView {
                 }
             }),
             super::intercept(window, cx),
+            // "Check the connection" while the window is open.
+            cx.observe_global::<Keywright>(|this: &mut Self, cx| {
+                if cx.global::<Keywright>().check_tab {
+                    cx.global_mut::<Keywright>().check_tab = false;
+                    this.tab = Tab::Check;
+                }
+                cx.notify();
+            }),
         ];
+        let check = std::mem::take(&mut cx.global_mut::<Keywright>().check_tab);
         filter.update(cx, |i, cx| i.focus(window, cx));
         let mut v = NetworkView {
-            tab: Tab::Addresses,
+            tab: if check { Tab::Check } else { Tab::Addresses },
             host: net::host_name(),
             adapters: Vec::new(),
             listeners: Vec::new(),
@@ -96,10 +109,10 @@ impl Navigable for NetworkView {
         match nav {
             Nav::Escape => cx.defer(|cx| super::close(Popup::Network, cx)),
             Nav::Tab { .. } => {
-                let next = if self.tab == Tab::Addresses {
-                    Tab::Ports
-                } else {
-                    Tab::Addresses
+                let next = match self.tab {
+                    Tab::Addresses => Tab::Ports,
+                    Tab::Ports => Tab::Check,
+                    Tab::Check => Tab::Addresses,
                 };
                 self.switch(next, window, cx);
             }
@@ -113,6 +126,9 @@ impl Navigable for NetworkView {
                     let text = l.endpoint();
                     cx.defer(move |cx| copy_text(text, cx));
                 }
+            }
+            Nav::Enter { .. } | Nav::Ctrl('r') if self.tab == Tab::Check => {
+                cx.defer(tasks::start_check);
             }
             Nav::Ctrl('r') => {
                 self.refresh();
@@ -387,6 +403,150 @@ impl NetworkView {
     }
 }
 
+impl NetworkView {
+    fn check(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let st = cx.global::<Keywright>();
+        let pt = st.pt();
+        let tr = move |en: &'static str, p: &'static str| if pt { p } else { en };
+        let running = matches!(st.check, Check::Running);
+        let mut body = v_flex().gap_3().p_4();
+        match &st.check {
+            Check::Never => {
+                body = body.child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(tr(
+                    "Is it the internet or is it me?",
+                    "É a internet ou sou eu?",
+                )));
+            }
+            Check::Running => {
+                body = body.child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(tr(
+                    "Testing… (up to 10 seconds)",
+                    "Testando… (até 10 segundos)",
+                )));
+            }
+            Check::Done(when, probe) => {
+                let v = diag::judge(probe);
+                let (icon, color) = if v.is_good() {
+                    (Lucide::CircleCheck, theme.success)
+                } else {
+                    (Lucide::TriangleAlert, theme.warning)
+                };
+                let lines = diag::lines(probe, pt);
+                let mut copy = format!("{}\r\n{}\r\n", v.title(pt), v.advice(pt));
+                for l in &lines {
+                    copy.push_str(&format!("{}: {}\r\n", l.label, l.value));
+                }
+                body = body
+                    .child(
+                        h_flex()
+                            .items_start()
+                            .gap_3()
+                            .child(Icon::new(icon).text_color(color))
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_lg()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .whitespace_normal()
+                                            .child(v.title(pt)),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .whitespace_normal()
+                                            .text_color(theme.muted_foreground)
+                                            .child(v.advice(pt)),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        v_flex()
+                            .rounded(px(6.))
+                            .border_1()
+                            .border_color(theme.border)
+                            .children(lines.into_iter().map(|l| {
+                                let (mark, color) = match l.ok {
+                                    Some(true) => ("✓", theme.success),
+                                    Some(false) => ("✗", theme.danger),
+                                    None => ("–", theme.muted_foreground),
+                                };
+                                h_flex()
+                                    .px_3()
+                                    .py_1p5()
+                                    .gap_2()
+                                    .text_sm()
+                                    .child(div().w(px(16.)).text_color(color).child(mark))
+                                    .child(
+                                        div()
+                                            .w(px(110.))
+                                            .flex_none()
+                                            .text_color(theme.muted_foreground)
+                                            .child(l.label),
+                                    )
+                                    .child(
+                                        div().flex_1().min_w_0().whitespace_normal().child(l.value),
+                                    )
+                            })),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                Button::new("chk-copy")
+                                    .ghost()
+                                    .small()
+                                    .icon(Lucide::Copy)
+                                    .label(tr("Copy the result", "Copiar o resultado"))
+                                    .on_click(move |_, _, cx| copy_text(copy.clone(), cx)),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(super::settings::ago(*when, pt)),
+                            ),
+                    );
+            }
+        }
+        body = body
+            .child(
+                h_flex().child(
+                    Button::new("chk-run")
+                        .primary()
+                        .small()
+                        .loading(running)
+                        .label(if matches!(st.check, Check::Never) {
+                            tr("Test now", "Testar agora")
+                        } else {
+                            tr("Test again", "Testar de novo")
+                        })
+                        .on_click(|_, _, cx| cx.defer(tasks::start_check)),
+                ),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .whitespace_normal()
+                    .text_color(theme.muted_foreground)
+                    .child(tr(
+                        "Tests your adapter and router, then 1.1.1.1 and www.msftconnecttest.com, only when you press the button. Nothing about you is sent.",
+                        "Testa seu adaptador e roteador, depois o 1.1.1.1 e o www.msftconnecttest.com, só quando você aperta o botão. Nada sobre você é enviado.",
+                    )),
+            );
+        div()
+            .id("net-check")
+            .flex_1()
+            .overflow_y_scroll()
+            .child(body)
+            .into_any_element()
+    }
+}
+
 fn port_menu(
     mut menu: gpui_kit::component::menu::PopupMenu,
     l: &Listener,
@@ -465,6 +625,7 @@ impl Render for NetworkView {
         let body = match self.tab {
             Tab::Addresses => self.addresses(cx),
             Tab::Ports => self.ports(cx),
+            Tab::Check => self.check(cx),
         };
         super::frame(cx)
             // A click gives the keys back to the filter, so Esc, Tab and the
@@ -510,6 +671,12 @@ impl Render for NetworkView {
                             })),
                     )
                     .child(
+                        tab_button("tab-check", tr("Test", "Testar"), Tab::Check, self.tab)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.switch(Tab::Check, window, cx)
+                            })),
+                    )
+                    .child(
                         Button::new("net-refresh")
                             .ghost()
                             .small()
@@ -522,13 +689,15 @@ impl Render for NetworkView {
                             })),
                     ),
             )
-            .child(
-                div().p_2().border_b_1().border_color(theme.border).child(
-                    Input::new(&self.filter)
-                        .appearance(false)
-                        .prefix(Icon::new(IconName::Search)),
-                ),
-            )
+            .when(self.tab != Tab::Check, |d| {
+                d.child(
+                    div().p_2().border_b_1().border_color(theme.border).child(
+                        Input::new(&self.filter)
+                            .appearance(false)
+                            .prefix(Icon::new(IconName::Search)),
+                    ),
+                )
+            })
             .child(body)
             .child(
                 h_flex()

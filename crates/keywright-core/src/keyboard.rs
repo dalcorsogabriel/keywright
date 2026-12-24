@@ -6,6 +6,7 @@
 use keywright_input::{Key, Keymap};
 use toml::{Table, Value};
 
+use crate::accents;
 use crate::settings::{KeyboardCfg, Shortcut};
 
 /// A shortcut as typed in the settings: `hyper+shift+v`, `ctrl+alt+k`, or
@@ -428,6 +429,11 @@ pub fn keys_toml(
         hyper.insert("apps".into(), Value::Table(hyper_apps));
     }
     let mut layers = Table::new();
+    if hyper_on && kb.accents && !kb.accent_map.is_empty() {
+        let layer = accent_layer(kb, &mut problems);
+        hyper.insert("lalt".into(), s(&format!("layer:{}", accents::LAYER)));
+        layers.insert(accents::LAYER.into(), Value::Table(layer));
+    }
     layers.insert("hyper".into(), Value::Table(hyper));
     root.insert("layers".into(), Value::Table(layers));
     if !double.is_empty() {
@@ -439,6 +445,32 @@ pub fn keys_toml(
         toml::to_string_pretty(&root).unwrap_or_default()
     );
     (text, global, problems)
+}
+
+/// Hyper + Alt: keys with accents type them; the arrow letters stay
+/// Alt+arrow (browser back...); anything else falls through to Hyper.
+fn accent_layer(kb: &KeyboardCfg, problems: &mut Vec<String>) -> Table {
+    let mut t = Table::new();
+    t.insert("fallthrough".into(), Value::Boolean(true));
+    for (k, v) in navigation(&kb.navigation) {
+        t.insert((*k).into(), s(&format!("alt+{v}")));
+    }
+    for a in &kb.accent_map {
+        let Some(key) = Key::from_name(&a.key).filter(|k| !k.is_modifier()) else {
+            problems.push(format!("accents: unknown key \"{}\"", a.key));
+            continue;
+        };
+        let name = key.name().unwrap_or(&a.key);
+        t.insert(
+            name.into(),
+            s(&format!("cmd:{}:{}", accents::COMMAND, a.key)),
+        );
+        t.insert(
+            format!("shift+{name}"),
+            s(&format!("cmd:{}:shift+{}", accents::COMMAND, a.key)),
+        );
+    }
+    t
 }
 
 fn is_function_key(name: &str) -> bool {
@@ -748,5 +780,61 @@ mod tests {
         // Saved settings only mention the app when there is one.
         let text = toml::to_string(&Shortcut::new("hyper+v", "clipboard.open")).unwrap();
         assert!(!text.contains("app"), "{text}");
+    }
+
+    #[test]
+    fn accents_sit_on_hyper_alt_and_leave_the_rest_alone() {
+        let kb = KeyboardCfg::default();
+        let (text, _, problems) = keys_toml(&kb, &[Shortcut::new("hyper+v", "clipboard.open")]);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(text.contains("lalt = \"layer:accents\""), "{text}");
+        assert!(text.contains("a = \"cmd:accent.type:a\""));
+        assert!(text.contains("\"shift+a\" = \"cmd:accent.type:shift+a\""));
+        assert!(text.contains("h = \"alt+left\""));
+        let c = compile(&kb, &[]);
+        assert!(c.problems.is_empty(), "{:?}", c.problems);
+        let off = KeyboardCfg {
+            accents: false,
+            ..kb.clone()
+        };
+        assert!(!keys_toml(&off, &[]).0.contains("accent"));
+        let bad = KeyboardCfg {
+            accent_map: vec![crate::accents::AccentKey {
+                key: "zz".into(),
+                chars: "x".into(),
+            }],
+            ..kb
+        };
+        assert_eq!(compile(&bad, &[]).problems.len(), 1);
+    }
+
+    #[test]
+    fn hyper_alt_letter_reaches_the_app_as_an_accent() {
+        use keywright_input::{Engine, KeyEvent, keys};
+        let c = compile(
+            &KeyboardCfg::default(),
+            &[Shortcut::new("hyper+v", "clipboard.open")],
+        );
+        let mut e = Engine::new(c.keymap);
+        let k = |n: &str| Key::from_name(n).unwrap();
+        let mut got = Vec::new();
+        let press: [(Key, bool, u64); 7] = [
+            (keys::CAPS, true, 0),
+            (k("lalt"), true, 300),
+            (k("a"), true, 400),
+            (k("a"), false, 450),
+            (k("v"), true, 500),
+            (k("v"), false, 550),
+            (k("lalt"), false, 600),
+        ];
+        for (key, down, time) in press {
+            let ev = if down {
+                KeyEvent::down(key, time)
+            } else {
+                KeyEvent::up(key, time)
+            };
+            got.extend(e.process(ev).commands);
+        }
+        assert_eq!(got, ["accent.type:a", "clipboard.open"]);
     }
 }

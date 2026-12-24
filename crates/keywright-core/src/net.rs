@@ -50,6 +50,10 @@ pub struct Adapter {
     pub addresses: Vec<(IpAddr, u8)>,
     pub gateways: Vec<IpAddr>,
     pub dns: Vec<IpAddr>,
+    /// Windows' number for the adapter (`netsh` takes it as a name).
+    pub index: u32,
+    /// The DNS servers were set by hand instead of coming from the router.
+    pub manual_dns: bool,
 }
 
 impl Adapter {
@@ -66,6 +70,17 @@ impl Adapter {
             .find(IpAddr::is_ipv4)
             .or_else(|| self.addresses.first().map(|(a, _)| *a))
     }
+}
+
+/// The adapter the internet goes through: connected and with a gateway
+/// (virtual ones from Hyper-V, WSL or VPNs usually have none).
+pub fn main_adapter(list: &[Adapter]) -> Option<&Adapter> {
+    list.iter()
+        .find(|a| a.up && !a.gateways.is_empty())
+        .or_else(|| {
+            list.iter()
+                .find(|a| a.up && matches!(a.kind, Kind::Ethernet | Kind::WiFi))
+        })
 }
 
 /// Addresses people care about: no link-local IPv6 (`fe80::`), no APIPA
@@ -239,6 +254,8 @@ mod tests {
                 .unwrap_or_default(),
             gateways: vec![],
             dns: vec![],
+            index: 0,
+            manual_dns: false,
         };
         let out = tidy(vec![
             a("Bluetooth", false, Kind::Other, None),

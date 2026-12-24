@@ -1,13 +1,14 @@
 //! HTTPS GET through WinHTTP: the system's TLS, certificates and proxy
 //! settings, no extra crates. Used only for requests the user asked for
-//! (update check, public IP; D-034, D-035).
+//! (update check, public IP, connection test; D-034, D-035, D-038).
 
 use windows::Win32::Networking::WinHttp::{
-    INTERNET_DEFAULT_HTTPS_PORT, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_ADDREQ_FLAG_ADD,
-    WINHTTP_FLAG_SECURE, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
-    WinHttpAddRequestHeaders, WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest,
-    WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
-    WinHttpSetTimeouts,
+    INTERNET_DEFAULT_HTTP_PORT, INTERNET_DEFAULT_HTTPS_PORT, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+    WINHTTP_ADDREQ_FLAG_ADD, WINHTTP_DISABLE_REDIRECTS, WINHTTP_FLAG_SECURE,
+    WINHTTP_OPEN_REQUEST_FLAGS, WINHTTP_OPTION_DISABLE_FEATURE, WINHTTP_QUERY_FLAG_NUMBER,
+    WINHTTP_QUERY_STATUS_CODE, WinHttpAddRequestHeaders, WinHttpCloseHandle, WinHttpConnect,
+    WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse,
+    WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts,
 };
 use windows::core::{PCWSTR, w};
 
@@ -29,9 +30,31 @@ impl Drop for H {
 
 /// HTTPS GET; follows redirects (GitHub serves assets from another host).
 pub fn get(url: &str, accept: &str, max: usize) -> Result<Vec<u8>, String> {
+    if !url.starts_with("https://") {
+        return Err("only https addresses are used".into());
+    }
+    match request(url, accept, max, true)? {
+        (200, body) => Ok(body),
+        (404, _) => Err("not found (404)".into()),
+        (s @ (403 | 429), _) => Err(format!("the server refused for now ({s}); try later")),
+        (s, _) => Err(format!("HTTP {s}")),
+    }
+}
+
+/// One GET over http or https: the status and at most `max` bytes. Plain
+/// http is only for the sign-in page test, where being intercepted is the
+/// thing to find out.
+pub fn request(
+    url: &str,
+    accept: &str,
+    max: usize,
+    redirects: bool,
+) -> Result<(u32, Vec<u8>), String> {
+    let secure = url.starts_with("https://");
     let rest = url
         .strip_prefix("https://")
-        .ok_or("only https addresses are used")?;
+        .or_else(|| url.strip_prefix("http://"))
+        .ok_or("not a web address")?;
     let (host, path) = match rest.find('/') {
         Some(i) => (&rest[..i], &rest[i..]),
         None => (rest, "/"),
@@ -55,7 +78,11 @@ pub fn get(url: &str, accept: &str, max: usize) -> Result<Vec<u8>, String> {
         let connect = H(WinHttpConnect(
             session.0,
             PCWSTR(host_w.as_ptr()),
-            INTERNET_DEFAULT_HTTPS_PORT,
+            if secure {
+                INTERNET_DEFAULT_HTTPS_PORT
+            } else {
+                INTERNET_DEFAULT_HTTP_PORT
+            },
             0,
         ));
         if connect.0.is_null() {
@@ -68,10 +95,21 @@ pub fn get(url: &str, accept: &str, max: usize) -> Result<Vec<u8>, String> {
             PCWSTR::null(),
             PCWSTR::null(),
             std::ptr::null(),
-            WINHTTP_FLAG_SECURE,
+            if secure {
+                WINHTTP_FLAG_SECURE
+            } else {
+                WINHTTP_OPEN_REQUEST_FLAGS(0)
+            },
         ));
         if request.0.is_null() {
             return Err(fail("preparing the request"));
+        }
+        if !redirects {
+            let _ = WinHttpSetOption(
+                Some(request.0),
+                WINHTTP_OPTION_DISABLE_FEATURE,
+                Some(&WINHTTP_DISABLE_REDIRECTS.to_ne_bytes()),
+            );
         }
         let header: Vec<u16> = format!("Accept: {accept}").encode_utf16().collect();
         let _ = WinHttpAddRequestHeaders(request.0, &header, WINHTTP_ADDREQ_FLAG_ADD);
@@ -87,12 +125,6 @@ pub fn get(url: &str, accept: &str, max: usize) -> Result<Vec<u8>, String> {
             &mut len,
             std::ptr::null_mut(),
         );
-        match status {
-            200 => {}
-            404 => return Err("not found (404)".into()),
-            403 | 429 => return Err(format!("GitHub refused for now ({status}); try later")),
-            s => return Err(format!("HTTP {s}")),
-        }
         let mut out = Vec::new();
         let mut buf = vec![0u8; 64 * 1024];
         loop {
@@ -112,6 +144,6 @@ pub fn get(url: &str, accept: &str, max: usize) -> Result<Vec<u8>, String> {
                 return Err("the download is larger than expected".into());
             }
         }
-        Ok(out)
+        Ok((status, out))
     }
 }

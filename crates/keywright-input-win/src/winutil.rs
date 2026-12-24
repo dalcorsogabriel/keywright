@@ -18,15 +18,15 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, EnumWindows, GA_ROOT, GWL_EXSTYLE, GWL_STYLE, GetAncestor, GetClassNameW,
-    GetForegroundWindow, GetLayeredWindowAttributes, GetWindowLongPtrW, GetWindowPlacement,
-    GetWindowRect, GetWindowThreadProcessId, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST,
-    IsHungAppWindow, IsIconic, IsWindowVisible, IsZoomed, LAYERED_WINDOW_ATTRIBUTES_FLAGS,
-    LWA_ALPHA, PostMessageW, SC_CLOSE, SET_WINDOW_POS_FLAGS, SHOW_WINDOW_CMD, SW_MAXIMIZE,
-    SW_MINIMIZE, SW_RESTORE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_NOZORDER, SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos,
-    ShowWindowAsync, WINDOWPLACEMENT, WM_SYSCOMMAND, WS_CAPTION, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WindowFromPoint,
+    BringWindowToTop, EnumWindows, GA_ROOT, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetAncestor,
+    GetClassNameW, GetForegroundWindow, GetLayeredWindowAttributes, GetWindow, GetWindowLongPtrW,
+    GetWindowPlacement, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, HWND_BOTTOM,
+    HWND_NOTOPMOST, HWND_TOPMOST, IsHungAppWindow, IsIconic, IsWindowVisible, IsZoomed,
+    LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, PostMessageW, SC_CLOSE, SET_WINDOW_POS_FLAGS,
+    SHOW_WINDOW_CMD, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetLayeredWindowAttributes,
+    SetWindowLongPtrW, SetWindowPos, ShowWindowAsync, WINDOWPLACEMENT, WM_SYSCOMMAND, WS_CAPTION,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WindowFromPoint,
 };
 use windows::core::BOOL;
 
@@ -82,6 +82,45 @@ pub fn class_name(h: HWND) -> String {
     // SAFETY: buffer sized above.
     let n = unsafe { GetClassNameW(h, &mut buf) };
     String::from_utf16_lossy(&buf[..n.max(0) as usize])
+}
+
+/// Title-bar text. Windows keeps a copy, so a hung app cannot block this.
+pub fn title(h: HWND) -> String {
+    let mut buf = [0u16; 512];
+    // SAFETY: the buffer is ours; the call writes at most its length.
+    let n = unsafe { GetWindowTextW(h, &mut buf) };
+    String::from_utf16_lossy(&buf[..n.max(0) as usize])
+}
+
+/// The windows a person would call "open": top-level, titled, on this
+/// desktop, not tool windows and not the shell. Front-most first; minimized
+/// ones included.
+pub fn app_windows() -> Vec<HWND> {
+    unsafe extern "system" fn each(h: HWND, data: LPARAM) -> BOOL {
+        // SAFETY: `data` is the Vec below, alive for the call.
+        let out = unsafe { &mut *(data.0 as *mut Vec<HWND>) };
+        // SAFETY: plain queries.
+        let candidate = unsafe {
+            IsWindowVisible(h).as_bool()
+                && GetWindow(h, GW_OWNER).is_err()
+                && GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 == 0
+        };
+        if candidate && !title(h).is_empty() && !is_cloaked(h) && !is_shell(h) {
+            out.push(h);
+        }
+        BOOL(1)
+    }
+    let mut out: Vec<HWND> = Vec::new();
+    // SAFETY: the callback only touches `out` during the call.
+    unsafe {
+        let _ = EnumWindows(Some(each), LPARAM(&mut out as *mut Vec<HWND> as isize));
+    }
+    out
+}
+
+pub fn is_minimized(h: HWND) -> bool {
+    // SAFETY: plain query.
+    unsafe { IsIconic(h).as_bool() }
 }
 
 /// Desktop, taskbar and similar shell windows that gestures must ignore.

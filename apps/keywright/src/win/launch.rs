@@ -4,17 +4,13 @@
 use futures::channel::mpsc::UnboundedSender;
 use keywright_core::settings::Launcher;
 use keywright_input_win::winutil;
-use windows::Win32::Foundation::{HWND, LPARAM};
+use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::UI::Shell::{
     BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, KF_FLAG_DEFAULT,
     SHGetKnownFolderItem, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
 };
-use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GW_OWNER, GWL_EXSTYLE, GetWindow, GetWindowLongPtrW, GetWindowTextLengthW,
-    IsIconic, IsWindowVisible, SW_MINIMIZE, SW_RESTORE, ShowWindowAsync, WS_EX_TOOLWINDOW,
-};
-use windows::core::BOOL;
+use windows::Win32::UI::WindowsAndMessaging::{IsIconic, SW_MINIMIZE, SW_RESTORE, ShowWindowAsync};
 
 use super::app::Event;
 use super::shell;
@@ -91,34 +87,9 @@ fn exe_name(target: &str) -> Option<String> {
 
 /// Top-level app windows of a program, front-most first.
 fn windows_of(exe: &str) -> Vec<HWND> {
-    struct Ctx<'a> {
-        exe: &'a str,
-        out: Vec<HWND>,
-    }
-    unsafe extern "system" fn each(h: HWND, data: LPARAM) -> BOOL {
-        // SAFETY: `data` is the Ctx below, alive for the call.
-        let ctx = unsafe { &mut *(data.0 as *mut Ctx) };
-        // SAFETY: plain queries.
-        let candidate = unsafe {
-            IsWindowVisible(h).as_bool()
-                && GetWindow(h, GW_OWNER).is_err()
-                && GetWindowTextLengthW(h) > 0
-                && GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 == 0
-        };
-        if candidate && !winutil::is_cloaked(h) && winutil::exe_of(h).as_deref() == Some(ctx.exe) {
-            ctx.out.push(h);
-        }
-        BOOL(1)
-    }
-    let mut ctx = Ctx {
-        exe,
-        out: Vec::new(),
-    };
-    // SAFETY: the callback only touches `ctx` during the call.
-    unsafe {
-        let _ = EnumWindows(Some(each), LPARAM(&mut ctx as *mut Ctx as isize));
-    }
-    ctx.out
+    let mut v = winutil::app_windows();
+    v.retain(|h| winutil::exe_of(*h).as_deref() == Some(exe));
+    v
 }
 
 /// Runs a launcher: start the program, or switch to it when it already runs
