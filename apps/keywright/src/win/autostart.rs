@@ -157,6 +157,10 @@ pub fn repair() -> Option<String> {
     if old.exists() && !old_name.starts_with("keywright") {
         return None;
     }
+    // The installed program is the one to start, whatever copy runs now.
+    if super::setup::installed_exe().is_some_and(|i| same_file(&i, &old)) {
+        return None;
+    }
     match set(true) {
         Ok(()) => Some(format!(
             "autostart pointed to {}, now {}",
@@ -164,6 +168,17 @@ pub fn repair() -> Option<String> {
             exe.display()
         )),
         Err(e) => Some(format!("autostart repair failed: {e}")),
+    }
+}
+
+/// Uninstalling: removes the entry if it starts this exe.
+pub fn forget(exe: &std::path::Path) {
+    if registered_exe().is_some_and(|r| same_file(&r, exe)) {
+        let _ = set(false);
+        // SAFETY: constant strings.
+        unsafe {
+            let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, APPROVED, VALUE);
+        }
     }
 }
 

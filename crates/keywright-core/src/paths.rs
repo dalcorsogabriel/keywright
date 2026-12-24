@@ -2,7 +2,8 @@
 //!
 //! * Installed: config in `%APPDATA%\Keywright`, data and log in
 //!   `%LOCALAPPDATA%\Keywright`. The program itself lives in
-//!   `%LOCALAPPDATA%\Keywright.App`, so uninstalling never touches user data.
+//!   `%LOCALAPPDATA%\Programs\Keywright` (D-044), so uninstalling never
+//!   touches user data.
 //! * Portable: if a file named [`PORTABLE_MARKER`] sits next to the exe,
 //!   everything lives beside it in `config\` and `data\`.
 
@@ -81,7 +82,7 @@ mod tests {
     #[test]
     fn installed_layout_splits_roaming_config_and_local_data() {
         let d = Dirs::resolve(
-            Some(Path::new(r"C:\Users\a\AppData\Local\Keywright.App\current")),
+            Some(Path::new(r"C:\Users\a\AppData\Local\Programs\Keywright")),
             false,
             Some(PathBuf::from(r"C:\Users\a\AppData\Roaming")),
             Some(PathBuf::from(r"C:\Users\a\AppData\Local")),
@@ -97,7 +98,12 @@ mod tests {
             Path::new(r"C:\Users\a\AppData\Local").join("Keywright")
         );
         // The data folder must never be the install folder (uninstall deletes it).
-        assert_ne!(d.data.file_name().unwrap(), "Keywright.App");
+        assert_ne!(
+            d.data,
+            Path::new(r"C:\Users\a\AppData\Local")
+                .join("Programs")
+                .join("Keywright")
+        );
     }
 
     #[test]

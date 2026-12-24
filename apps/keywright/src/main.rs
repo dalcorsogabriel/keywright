@@ -19,7 +19,14 @@ mod ui;
 mod win;
 
 fn main() -> ExitCode {
-    let command = cli::parse(std::env::args().skip(1));
+    let mut command = cli::parse(std::env::args().skip(1));
+    let setup = std::env::current_exe().is_ok_and(|e| {
+        e.file_name()
+            .is_some_and(|n| cli::is_setup_file(&n.to_string_lossy()))
+    });
+    if setup && std::env::args().len() < 2 {
+        command = Command::Install { quiet: false };
+    }
     #[cfg(windows)]
     if !matches!(command, Command::Start { .. }) {
         win::console::attach();
@@ -32,6 +39,8 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Command::Remote { method, name } => remote(method, name),
+        Command::Install { quiet } => install(quiet),
+        Command::Uninstall { quiet } => uninstall(quiet),
         Command::Version => {
             println!("keywright {}", keywright_core::VERSION);
             ExitCode::SUCCESS
@@ -79,6 +88,28 @@ fn start(keys: Option<std::path::PathBuf>, background: bool) -> ExitCode {
 #[cfg(windows)]
 fn remote(method: &'static str, name: Option<String>) -> ExitCode {
     win::pipe::cli_call(method, name)
+}
+
+#[cfg(windows)]
+fn install(quiet: bool) -> ExitCode {
+    win::setup::install(quiet)
+}
+
+#[cfg(windows)]
+fn uninstall(quiet: bool) -> ExitCode {
+    win::setup::uninstall(quiet)
+}
+
+#[cfg(not(windows))]
+fn install(_quiet: bool) -> ExitCode {
+    eprintln!("Keywright runs on Windows.");
+    ExitCode::FAILURE
+}
+
+#[cfg(not(windows))]
+fn uninstall(_quiet: bool) -> ExitCode {
+    eprintln!("Keywright runs on Windows.");
+    ExitCode::FAILURE
 }
 
 #[cfg(not(windows))]

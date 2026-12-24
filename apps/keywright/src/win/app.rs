@@ -47,7 +47,9 @@ use super::launch::{self, AppEntry};
 use super::pipe::{self, Call};
 use super::store::{self, Store};
 use super::tray::{Balloon, MenuItem, Tray};
-use super::{audio, autostart, clip, crash, everything, hidden, net, power, shell, system, tasks};
+use super::{
+    audio, autostart, clip, crash, everything, hidden, net, power, setup, shell, system, tasks,
+};
 use crate::ui::{self, Popup, text::Text};
 
 const RELOAD_DEBOUNCE: Duration = Duration::from_millis(150);
@@ -82,6 +84,8 @@ pub enum Event {
     UpdateInstalled(Result<(), String>),
     /// Answer of the public IP lookup.
     PublicIp(Result<String, String>),
+    /// The exe installed itself and started the installed copy.
+    Installed(Result<(), String>),
     /// Something started from [`tasks`] finished.
     Task(tasks::Done),
 }
@@ -308,6 +312,21 @@ pub fn now_secs() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
+/// Name of the mutex the running app holds.
+pub fn mutex_name(sid: &str) -> String {
+    format!("Local\\Keywright-{sid}")
+}
+
+/// The language chosen in the settings, for messages outside the app.
+pub fn language(dirs: &Dirs) -> Lang {
+    pick_lang(
+        &load_settings(&dirs.config.join(settings::FILE))
+            .0
+            .general
+            .language,
+    )
+}
+
 pub fn run(keys: Option<PathBuf>, background: bool) -> ExitCode {
     let Some(dirs) = Dirs::from_env() else {
         return ExitCode::FAILURE;
@@ -318,7 +337,7 @@ pub fn run(keys: Option<PathBuf>, background: bool) -> ExitCode {
     let sid = pipe::user_sid().unwrap_or_else(|_| "unknown".into());
 
     // Single instance (D-011): a second launch asks the first to show itself.
-    let mutex_name = HSTRING::from(format!("Local\\Keywright-{sid}"));
+    let mutex_name = HSTRING::from(mutex_name(&sid));
     // SAFETY: named mutex; the handle is kept for the life of the process.
     let mutex: HANDLE = unsafe { CreateMutexW(None, false, &mutex_name) }.unwrap_or_default();
     // SAFETY: reads the thread's last error, set by CreateMutexW.
@@ -330,7 +349,7 @@ pub fn run(keys: Option<PathBuf>, background: bool) -> ExitCode {
     }
     let _keep = mutex;
     let last_run = crash::install(&dirs.data);
-    let autostart_note = autostart::repair();
+    let notes = [autostart::repair(), setup::refresh()];
     super::dragout::clean_temp();
     migrate_from_tramela(&dirs);
 
@@ -340,7 +359,7 @@ pub fn run(keys: Option<PathBuf>, background: bool) -> ExitCode {
         .run(move |cx| {
             init(cx);
             start(cx, dirs, sid, keys, last_run, background);
-            if let Some(note) = &autostart_note {
+            for note in notes.iter().flatten() {
                 cx.global_mut::<Keywright>().log.line(note);
             }
         });
@@ -693,8 +712,10 @@ fn start(
         st.balloon_info("Keywright", body);
     }
     // The welcome page opens once, on a start by hand; a start at sign-in
-    // (--background) stays in the tray.
-    if !background && !cx.global::<Keywright>().settings.general.welcome_done {
+    // (--background) stays in the tray. Opened from the Start menu, the
+    // installed program always shows its window, like any other.
+    let welcome = !cx.global::<Keywright>().settings.general.welcome_done;
+    if !background && (welcome || setup::is_installed_copy()) {
         ui::settings::open(cx);
         update_settings(cx, |s| s.general.welcome_done = true);
     }
@@ -1298,6 +1319,21 @@ fn handle(ev: Event, cx: &mut App) {
         ev @ (Event::UpdateChecked { .. } | Event::UpdateInstalled(_)) => update_result(ev, cx),
         Event::PublicIp(r) => public_ip_result(r, cx),
         Event::Task(d) => tasks::done(d, cx),
+        Event::Installed(Ok(())) => {
+            cx.global_mut::<Keywright>()
+                .log
+                .line("installed as a program, restarting from there");
+            quit_app(cx);
+        }
+        Event::Installed(Err(e)) => {
+            let st = cx.global_mut::<Keywright>();
+            st.log.line(&format!("install: {e}"));
+            let msg = format!(
+                "{} {e}",
+                st.tr("Could not install:", "Não foi possível instalar:")
+            );
+            ui::osd::show(&msg, cx);
+        }
         Event::Resumed => {
             cx.global::<Keywright>().send(Request::Reinstall);
         }
@@ -1676,6 +1712,20 @@ pub fn run_action(name: &str, cx: &mut App) -> Result<String, ActionError> {
                 reload(c, true, cx).map_err(ActionError::Failed)?;
             }
             Ok("configuration reloaded".into())
+        }
+        "app.install" => {
+            let st = cx.global::<Keywright>();
+            if !setup::can_install(&st.dirs) {
+                return fail(st.tr(
+                    "Nothing to install: already installed, portable, or managed by Scoop or winget",
+                    "Nada para instalar: já está instalado, é portátil ou é cuidado pelo Scoop ou winget",
+                ));
+            }
+            let events = st.events.clone();
+            std::thread::spawn(move || {
+                let _ = events.unbounded_send(Event::Installed(setup::install_from_app()));
+            });
+            Ok("installing".into())
         }
         "core.quit" => {
             cx.defer(quit_app);

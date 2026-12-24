@@ -92,6 +92,8 @@ pub fn install(r: &Release) -> Result<(), String> {
     }
     const DETACHED_PROCESS: u32 = 0x0000_0008;
     std::process::Command::new(&exe)
+        // The user is in the middle of something: come back in the tray.
+        .arg("--background")
         .env(WAIT_PID_VAR, std::process::id().to_string())
         .creation_flags(DETACHED_PROCESS)
         .spawn()

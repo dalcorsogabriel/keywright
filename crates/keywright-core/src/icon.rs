@@ -134,7 +134,10 @@ pub fn dib(size: u32) -> Vec<u8> {
 
 /// The compiled-resource (.res) file the linker embeds: the icon group as
 /// resource 1 (Windows and GPUI use it for the exe, taskbar and title bar).
-pub fn res_file(sizes: &[u32]) -> Vec<u8> {
+///
+/// Also the version block, which gives the program its name in Task Manager,
+/// in "Startup apps" and in the file's properties.
+pub fn res_file(sizes: &[u32], version: &str) -> Vec<u8> {
     fn header(out: &mut Vec<u8>, data_len: u32, kind: u16, name: u16, flags: u16) {
         out.extend_from_slice(&data_len.to_le_bytes());
         out.extend_from_slice(&32u32.to_le_bytes());
@@ -175,7 +178,94 @@ pub fn res_file(sizes: &[u32]) -> Vec<u8> {
     header(&mut out, group.len() as u32, 14, 1, 0x1030); // RT_GROUP_ICON 1
     out.extend_from_slice(&group);
     pad(&mut out);
+    let info = version_info(version);
+    header(&mut out, info.len() as u32, 16, 1, 0x0030); // RT_VERSION 1
+    out.extend_from_slice(&info);
+    pad(&mut out);
     out
+}
+
+fn utf16(s: &str) -> Vec<u8> {
+    s.encode_utf16()
+        .chain(std::iter::once(0))
+        .flat_map(u16::to_le_bytes)
+        .collect()
+}
+
+/// One node of a version block: header, key, value and children, each
+/// starting on a 4-byte boundary. `text` values are counted in characters.
+fn version_node(key: &str, value: &[u8], text: bool, children: &[Vec<u8>]) -> Vec<u8> {
+    fn pad(out: &mut Vec<u8>) {
+        while !out.len().is_multiple_of(4) {
+            out.push(0);
+        }
+    }
+    let count = if text { value.len() / 2 } else { value.len() };
+    let mut out = vec![0, 0];
+    out.extend_from_slice(&(count as u16).to_le_bytes());
+    out.extend_from_slice(&u16::from(text).to_le_bytes());
+    out.extend_from_slice(&utf16(key));
+    if !value.is_empty() {
+        pad(&mut out);
+        out.extend_from_slice(value);
+    }
+    for c in children {
+        pad(&mut out);
+        out.extend_from_slice(c);
+    }
+    let len = (out.len() as u16).to_le_bytes();
+    out[..2].copy_from_slice(&len);
+    out
+}
+
+/// `VS_VERSIONINFO` for a version such as `0.4.0`.
+fn version_info(version: &str) -> Vec<u8> {
+    let mut n = version
+        .split(['.', '-', '+'])
+        .map(|p| p.parse::<u16>().unwrap_or(0));
+    let [a, b, c] = std::array::from_fn(|_| u32::from(n.next().unwrap_or(0)));
+    let mut fixed = Vec::new();
+    for v in [
+        0xFEEF_04BD, // signature
+        0x0001_0000, // structure version
+        a << 16 | b,
+        c << 16,
+        a << 16 | b,
+        c << 16,
+        0x3F, // flags mask
+        0,
+        0x0004_0004, // Windows NT, 32-bit API
+        1,           // application
+        0,
+        0,
+        0,
+    ] {
+        fixed.extend_from_slice(&u32::to_le_bytes(v));
+    }
+    let strings: Vec<Vec<u8>> = [
+        ("CompanyName", "dalcorsogabriel"),
+        ("FileDescription", "Keywright"),
+        ("FileVersion", version),
+        ("InternalName", "keywright"),
+        ("LegalCopyright", "GPL-3.0-or-later"),
+        ("OriginalFilename", "keywright.exe"),
+        ("ProductName", "Keywright"),
+        ("ProductVersion", version),
+    ]
+    .iter()
+    .map(|(k, v)| version_node(k, &utf16(v), true, &[]))
+    .collect();
+    let table = version_node("040904B0", &[], true, &strings);
+    let translation = version_node("Translation", &[0x09, 0x04, 0xB0, 0x04], false, &[]);
+    version_node(
+        "VS_VERSION_INFO",
+        &fixed,
+        false,
+        &[
+            version_node("StringFileInfo", &[], true, &[table]),
+            version_node("VarFileInfo", &[], true, &[translation]),
+        ],
+    )
 }
 
 #[cfg(test)]
@@ -185,6 +275,16 @@ mod tests {
     fn px(img: &[u8], size: u32, x: u32, y: u32) -> [u8; 4] {
         let i = ((y * size + x) * 4) as usize;
         [img[i], img[i + 1], img[i + 2], img[i + 3]]
+    }
+
+    #[test]
+    fn the_version_block_is_well_formed() {
+        let v = version_info("0.4.0");
+        assert_eq!(usize::from(u16::from_le_bytes([v[0], v[1]])), v.len());
+        assert_eq!(u16::from_le_bytes([v[2], v[3]]), 52);
+        // 6 bytes of header + 16 UTF-16 units = 38, so the value starts at 40.
+        assert_eq!(v[40..44], 0xFEEF_04BDu32.to_le_bytes());
+        assert_eq!(v[48..52], 4u32.to_le_bytes());
     }
 
     #[test]

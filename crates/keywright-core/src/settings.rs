@@ -91,6 +91,8 @@ pub struct General {
     /// Count which commands run (names only, never keys; see
     /// [`crate::usage`]).
     pub usage_stats: bool,
+    /// Offer to install a loose exe on the Home page.
+    pub offer_install: bool,
 }
 
 impl Default for General {
@@ -105,6 +107,7 @@ impl Default for General {
             check_updates: true,
             update_notice_shown: false,
             usage_stats: true,
+            offer_install: true,
         }
     }
 }

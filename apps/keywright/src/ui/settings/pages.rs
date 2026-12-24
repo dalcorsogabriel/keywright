@@ -13,7 +13,7 @@ use super::{Page, SettingsView, pt, st, tr};
 use crate::ui::assets::Lucide;
 use crate::ui::widgets::{self, Tone, card, group, row};
 use crate::win::app::{self, Keywright};
-use crate::win::{audio, autostart, crash, everything, shell};
+use crate::win::{audio, autostart, crash, everything, setup, shell};
 
 /// A switch bound to a settings field.
 macro_rules! sw {
@@ -100,6 +100,17 @@ fn open_button(id: &'static str, label: &'static str, action: &'static str) -> B
         .label(label)
         .on_click(move |_, _, cx| {
             let _ = app::run_action(action, cx);
+        })
+}
+
+/// Installs the loose exe as a program and restarts from there.
+fn install_button(id: &'static str, p: bool) -> Button {
+    Button::new(id)
+        .primary()
+        .small()
+        .label(tr(p, "Install", "Instalar"))
+        .on_click(|_, _, cx| {
+            cx.defer(|cx| app::run_reported("app.install", keywright_core::usage::Via::Menu, cx))
         })
 }
 
@@ -262,6 +273,33 @@ impl SettingsView {
             );
             let msg = format!("{head}\n• {}", k.keyboard_problems.join("\n• "));
             alerts = alerts.child(widgets::note(&msg, Tone::Warning, cx));
+        }
+        if k.settings.general.offer_install && setup::can_install(&k.dirs) {
+            alerts = alerts.child(
+                h_flex()
+                    .gap_2()
+                    .flex_wrap()
+                    .items_center()
+                    .child(div().flex_1().min_w(px(260.)).child(widgets::note(
+                        tr(
+                            p,
+                            "Keywright is running as a loose file. Install it to have it in the Start menu, in Windows search and in Installed apps. Your settings stay; no administrator needed.",
+                            "O Keywright está rodando como arquivo solto. Instale para ele aparecer no menu Iniciar, na busca do Windows e em Aplicativos instalados. Suas configurações ficam; não precisa de administrador.",
+                        ),
+                        Tone::Info,
+                        cx,
+                    )))
+                    .child(install_button("home-install", p))
+                    .child(
+                        Button::new("home-install-no")
+                            .ghost()
+                            .small()
+                            .label(tr(p, "Not now", "Agora não"))
+                            .on_click(|_, _, cx| {
+                                app::update_settings(cx, |s| s.general.offer_install = false)
+                            }),
+                    ),
+            );
         }
         if k.paused {
             alerts = alerts.child(
@@ -1356,6 +1394,40 @@ impl SettingsView {
             ],
         );
         let confirm = self.confirm.as_deref() == Some("reset");
+        let dirs = cx.global::<Keywright>().dirs.clone();
+        let program = if setup::is_installed_copy() {
+            Some(row(
+                tr(p, "Windows program", "Programa do Windows"),
+                tr(
+                    p,
+                    "Installed: in the Start menu, in Windows search and in Installed apps, where you can also remove it.",
+                    "Instalado: aparece no menu Iniciar, na busca do Windows e em Aplicativos instalados, onde também dá para remover.",
+                ),
+                Button::new("g-apps")
+                    .outline()
+                    .small()
+                    .label(tr(p, "Installed apps", "Aplicativos instalados"))
+                    .on_click(|_, _, _| {
+                        shell::launch("Settings", "ms-settings:appsfeatures", "", "", false)
+                    }),
+                narrow,
+                cx,
+            ))
+        } else if setup::can_install(&dirs) {
+            Some(row(
+                tr(p, "Windows program", "Programa do Windows"),
+                tr(
+                    p,
+                    "Now a loose file. Installing adds it to the Start menu, Windows search and Installed apps. Your settings stay; no administrator needed.",
+                    "Agora é um arquivo solto. Instalar o coloca no menu Iniciar, na busca do Windows e em Aplicativos instalados. Suas configurações ficam; não precisa de administrador.",
+                ),
+                install_button("g-install", p),
+                narrow,
+                cx,
+            ))
+        } else {
+            None
+        };
         v_flex()
             .gap_5()
             .child(
@@ -1374,6 +1446,7 @@ impl SettingsView {
                         narrow,
                         cx,
                     ))
+                    .children(program)
                     .child(row(
                         tr(p, "Start with Windows", "Iniciar com o Windows"),
                         tr(p, "Starts quietly in the tray when you sign in. No administrator rights needed.", "Inicia discretamente na bandeja ao entrar no Windows. Não precisa de administrador."),

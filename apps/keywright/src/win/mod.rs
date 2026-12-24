@@ -20,6 +20,7 @@ pub mod net;
 pub mod ocr;
 pub mod pipe;
 pub mod power;
+pub mod setup;
 pub mod shell;
 pub mod store;
 pub mod system;

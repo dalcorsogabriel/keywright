@@ -22,6 +22,13 @@ pub enum Command {
         method: &'static str,
         name: Option<String>,
     },
+    /// Install for this user; `quiet` shows no messages.
+    Install {
+        quiet: bool,
+    },
+    Uninstall {
+        quiet: bool,
+    },
     Version,
     Help,
     /// Bad usage; the text says what was wrong.
@@ -42,8 +49,17 @@ usage:
   keywright quit                stop the running instance
   keywright check <file>        validate a keys.toml
   keywright print-defaults      print the default keys.toml
+  keywright install [--quiet]   install for this user (Start menu, Installed apps)
+  keywright uninstall [--quiet] remove the installed program; --quiet keeps your data
   keywright version
 ";
+
+/// The release's setup file is this same exe under another name: started
+/// without arguments, it installs. Browsers may add " (1)" to the name.
+pub fn is_setup_file(file_name: &str) -> bool {
+    let n = file_name.to_ascii_lowercase();
+    n.starts_with("keywright") && n.contains("setup")
+}
 
 pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Command {
     let mut args: Vec<String> = args.into_iter().collect();
@@ -90,6 +106,18 @@ fn parse_rest(args: Vec<String>) -> Command {
             (Some(p), 2) => Command::Check(PathBuf::from(p)),
             _ => Command::Invalid("`check` needs exactly one file".into()),
         },
+        Some(verb @ ("install" | "uninstall")) => {
+            let quiet = match (arg(1).as_deref(), args.len()) {
+                (None, _) => false,
+                (Some("--quiet"), 2) => true,
+                _ => return Command::Invalid(format!("`{verb}` only takes `--quiet`")),
+            };
+            if verb == "install" {
+                Command::Install { quiet }
+            } else {
+                Command::Uninstall { quiet }
+            }
+        }
         Some("print-defaults") => one(Command::PrintDefaults),
         Some("status") => remote(method::STATUS),
         Some("pause") => remote(method::PAUSE),
@@ -166,6 +194,18 @@ mod tests {
                 name: Some("window.toggle_topmost".into())
             }
         );
+    }
+
+    #[test]
+    fn installing_is_a_verb_or_a_file_name() {
+        assert_eq!(p("install"), Command::Install { quiet: false });
+        assert_eq!(p("uninstall --quiet"), Command::Uninstall { quiet: true });
+        assert!(matches!(p("uninstall --all"), Command::Invalid(_)));
+        assert!(is_setup_file("Keywright-Setup-0.4.0.exe"));
+        assert!(is_setup_file("keywright-setup-0.4.0 (1).exe"));
+        assert!(!is_setup_file("keywright.exe"));
+        assert!(!is_setup_file("keywright-0.4.0-x64.exe"));
+        assert!(!is_setup_file("setup.exe"));
     }
 
     #[test]
