@@ -371,6 +371,13 @@ Research inputs: [Phase A](docs/research/01-phase-a-modules-1-3.md), [Phase B](d
 - **Decision.** `SHCreateDataObject` + `SetData` (HGLOBAL) + `SHDoDragDrop` with the shell's default drop source; images also go out as a PNG file in a temp folder we clean. The drag runs from a spawned task, never inside a GPUI event handler, because the OLE drag loop pumps window messages (D-023).
 - **Why.** No custom `IDropSource` / `IDataObject` COM classes to maintain; the shell's objects already handle formats and cursors.
 
+## D-045 · Drags are paced by the app being dragged — `Accepted` (2026-12-24)
+
+- **Decision.** During a drag the hook only stores the newest window position. A worker thread per drag passes it on with a synchronous `SetWindowPos`, waits for the next screen composition (`DwmFlush`) and takes the newest position again. The end of the drag (snap, zone, maximize, put back) goes through the same worker, so nothing arrives out of order. Keywright's own windows still get asynchronous moves (D-032), at the same pace.
+- **Why.** Each mouse report used to post its own asynchronous move. Mice report 125 to 1000 times a second; an app that needs longer per move built up a queue and kept replaying it after the hand had stopped.
+- **Limits.** An app that hangs in the middle of a drag keeps that one worker waiting until it answers; the hook and other drags are unaffected.
+- **Rejected.** A fixed limit such as 60 moves a second: still too fast for a slow app and too slow for a 144 Hz screen.
+
 ## D-044 · The exe installs itself — `Accepted` (2026-12-24)
 
 - **Decision.** `Keywright-Setup-<version>.exe` is the normal exe under another name: started without arguments it copies itself to `%LOCALAPPDATA%\Programs\Keywright`, creates the Start menu shortcut, writes the per-user "Installed apps" entry and starts the program. `keywright install` / `uninstall` do the same from a command line (`--quiet` for package managers), and a loose exe offers it with a button. Uninstalling asks first and, separately, whether to delete the user's data; the default keeps it.

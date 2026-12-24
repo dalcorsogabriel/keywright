@@ -67,6 +67,7 @@ To request a feature, add a line under "Requests".
 
 ## 3 · Windows (behavior inspired by AltSnap; no DLL injection)
 - 🔧 Alt (or Win, or Alt+Win) + left-drag anywhere moves a window; right-drag resizes from the nearest corner/edge
+- ✅ Drags follow the pointer without a backlog in slow apps: only the newest position is sent, at most once per frame (D-045). CI drags a deliberately slow window both ways and compares
 - 🔧 Magnet: windows stick to screen edges and to other windows' edges while you drag or resize; hold Ctrl to place freely; pull distance setting
 - 🔧 Drag to a screen edge to snap (halves, quarters, top = maximize) with a preview overlay
 - 🔧 Shift while dragging drops into a zone; layouts: halves, thirds, 60/40, 40/60, quarters, focus, 3×2 and 4×2 grids, rows; gap setting

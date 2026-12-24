@@ -14,7 +14,8 @@
 //! * After a gesture, releasing Alt/Win would open a menu or Start; the
 //!   hook masks that with an unassigned key.
 //!
-//! Every call that reaches another app's window is asynchronous, and hung
+//! The hook thread never waits for another app: a drag hands its positions
+//! to a worker (see [`crate::mover`]), other calls are asynchronous, and hung
 //! or elevated windows are skipped, so a frozen app can never stall input.
 //! No DLL is injected into other processes (D-004).
 
@@ -25,6 +26,7 @@ use keywright_core::macros::Button;
 use keywright_core::zones::{self, Rect, Snap};
 use windows::Win32::Foundation::HWND;
 
+use crate::mover::{End, Mover};
 use crate::overlay::Overlay;
 use crate::{Notice, WindowOptions, send, winutil};
 
@@ -53,6 +55,8 @@ struct Gesture {
     was_maximized: bool,
     margins: (i32, i32, i32, i32),
     dragging: bool,
+    /// Moves the window once the drag has begun.
+    mover: Option<Mover>,
     target: Option<Snap>,
     /// Visible frames of the other windows the magnet can stick to.
     others: Vec<Rect>,
@@ -136,8 +140,7 @@ impl Drag {
         }
         let exe = winutil::exe_of(h).unwrap_or_default();
         // Keywright's own windows (settings, shelf, mixer…) move like any
-        // other; every move of them is asynchronous (see `place_visible`), so
-        // the hook thread never waits on our own UI thread.
+        // other; the hook thread never waits on our own UI thread.
         if self.opts.exclude.contains(&exe) {
             return None;
         }
@@ -204,6 +207,7 @@ impl Drag {
                     was_maximized: winutil::is_maximized(h),
                     margins: winutil::frame_margins(h),
                     dragging: false,
+                    mover: None,
                     target: None,
                     others: Vec::new(),
                 });
@@ -266,14 +270,12 @@ impl Drag {
             if opts.magnet && opts.magnet_windows {
                 g.others = winutil::snap_targets(g.hwnd, MAGNET_WINDOWS);
             }
+            let mover = Mover::start(g.hwnd, g.kind == Kind::Move && g.was_maximized);
             if g.kind == Kind::Move {
                 let key = winutil::to_raw(g.hwnd);
                 let remembered = self.pre_snap.remove(&key);
                 if g.was_maximized || remembered.is_some() {
                     let (nw, nh) = remembered.unwrap_or_else(|| winutil::normal_size(g.hwnd));
-                    if g.was_maximized {
-                        winutil::restore(g.hwnd);
-                    }
                     let r = zones::unsnap_under_cursor(
                         winutil::window_rect(g.hwnd),
                         nw,
@@ -281,12 +283,11 @@ impl Drag {
                         g.start.0,
                         g.start.1,
                     );
-                    // Restoring is asynchronous: until the window reports its
-                    // normal frame, use the margins it had before.
-                    winutil::set_window_rect(g.hwnd, r);
+                    mover.move_and_size(r);
                     g.start_rect = r;
                 }
             }
+            g.mover = Some(mover);
         }
         let dist = if opts.magnet && !free {
             opts.magnet_distance.clamp(0, 64)
@@ -308,7 +309,9 @@ impl Drag {
                 } else {
                     moved
                 };
-                winutil::move_window(g.hwnd, placed.x, placed.y);
+                if let Some(m) = &g.mover {
+                    m.move_to(placed);
+                }
                 g.target = if shift {
                     let zs = zones::layout(&opts.zones, work, opts.zone_gap);
                     zones::zone_at(&zs, x, y).map(|i| Snap::Rect(zs[i]))
@@ -339,7 +342,9 @@ impl Drag {
                 } else {
                     r
                 };
-                winutil::set_window_rect(g.hwnd, r);
+                if let Some(m) = &g.mover {
+                    m.move_and_size(r);
+                }
             }
         }
     }
@@ -374,18 +379,21 @@ impl Drag {
             return Decision::Swallow;
         }
         self.last_click = None;
-        match g.target {
+        let end = match g.target {
             Some(Snap::Maximize) => {
                 self.pre_snap
                     .insert(winutil::to_raw(g.hwnd), (g.start_rect.w, g.start_rect.h));
-                winutil::maximize(g.hwnd);
+                End::Maximize
             }
             Some(Snap::Rect(r)) => {
                 self.pre_snap
                     .insert(winutil::to_raw(g.hwnd), (g.start_rect.w, g.start_rect.h));
-                winutil::place_visible(g.hwnd, r, g.margins, true);
+                End::Place(to_window(r, g.margins))
             }
-            None => {}
+            None => End::Stay,
+        };
+        if let Some(m) = g.mover {
+            m.finish(end);
         }
         Decision::Swallow
     }
@@ -436,12 +444,12 @@ impl Drag {
             return false;
         };
         self.overlay.hide();
-        if g.dragging {
-            if g.was_maximized {
-                winutil::maximize(g.hwnd);
+        if let Some(m) = g.mover {
+            m.finish(if g.was_maximized {
+                End::BackToMaximized
             } else {
-                winutil::set_window_rect(g.hwnd, g.original);
-            }
+                End::Place(g.original)
+            });
         }
         if !self.swallow_up.contains(&g.button) {
             self.swallow_up.push(g.button);

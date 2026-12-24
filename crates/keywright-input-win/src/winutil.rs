@@ -264,35 +264,23 @@ pub fn place_visible(
     }
 }
 
-/// Moves a window by its top-left (window coordinates), keeping its size.
-pub fn move_window(h: HWND, x: i32, y: i32) {
-    // SAFETY: plain SetWindowPos.
-    unsafe {
-        let _ = SetWindowPos(
-            h,
-            None,
-            x,
-            y,
-            0,
-            0,
-            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
-        );
+/// Moves (and with `size` resizes) by window coordinates and returns once the
+/// app has taken it. Never call it from the hook or UI thread.
+pub fn place_and_wait(h: HWND, r: Rect, size: bool) {
+    if is_hung(h) {
+        return;
     }
-}
-
-/// Moves and resizes by window coordinates.
-pub fn set_window_rect(h: HWND, r: Rect) {
+    let mut flags: SET_WINDOW_POS_FLAGS = SWP_NOZORDER | SWP_NOACTIVATE;
+    if !size {
+        flags |= SWP_NOSIZE;
+    }
+    // Our own UI thread must get it between two messages of its own (D-032).
+    if pid(h) == std::process::id() && !cfg!(test) {
+        flags |= SWP_ASYNCWINDOWPOS;
+    }
     // SAFETY: plain SetWindowPos.
     unsafe {
-        let _ = SetWindowPos(
-            h,
-            None,
-            r.x,
-            r.y,
-            r.w,
-            r.h,
-            SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
-        );
+        let _ = SetWindowPos(h, None, r.x, r.y, r.w, r.h, flags);
     }
 }
 

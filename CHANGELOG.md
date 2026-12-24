@@ -2,6 +2,14 @@
 
 All notable changes to Keywright. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Fixed
+- Dragging a window with Alt no longer lags or freezes slower apps (Brave,
+  Claude and other Chromium-based ones). Every mouse position was sent to the
+  app one by one and piled up; now the window goes straight to the newest
+  one, at most once per screen frame. Resizing works the same way.
+
 ## 0.4.0 — 2026-12-24 (preview)
 
 ### Added

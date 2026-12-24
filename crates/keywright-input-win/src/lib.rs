@@ -183,6 +183,7 @@ mod drag;
 mod expand;
 #[cfg(windows)]
 mod hook;
+mod mover;
 #[cfg(windows)]
 mod overlay;
 #[cfg(windows)]
