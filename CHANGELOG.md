@@ -2,7 +2,7 @@
 
 All notable changes to Keywright. Versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.5.0 — 2026-12-24 (preview)
 
 ### Added
 - Network tools, in a window of their own (Hyper+W, the tray, the palette, or
