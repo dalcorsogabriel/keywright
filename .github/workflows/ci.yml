@@ -63,6 +63,7 @@ jobs:
   smoke:
     name: Build & smoke test (Windows)
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       # This repository uses SHA-256 git objects, which actions/checkout cannot fetch.
       - name: Checkout (SHA-256 repository)
@@ -542,8 +543,15 @@ jobs:
           $home1 = Join-Path $env:LOCALAPPDATA 'Programs\Keywright\keywright.exe'
           $lnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'Keywright.lnk'
           $unKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Keywright'
+          # Not Start-Process -Wait: that also waits for the program the installer starts.
+          function Finish($what, $file, $line) {
+            $x = Start-Process $file $line -PassThru; $null = $x.Handle
+            if (-not $x.WaitForExit(30000)) { Shot '07-stuck'; $x.Kill(); $fails.Add("$what did not finish"); return }
+            "$what -> exit $($x.ExitCode)"
+            if ($x.ExitCode -ne 0) { $fails.Add("$what exited with $($x.ExitCode)") }
+          }
           function Up { for ($k = 0; $k -lt 40; $k++) { Start-Sleep -Milliseconds 500; if ((T 'status').code -eq 0) { return $true } }; return $false }
-          $i = Start-Process $setup -PassThru  # as a double click: no arguments
+          $i = Start-Process $setup -PassThru; $null = $i.Handle  # as a double click: no arguments
           if (-not $i.WaitForExit(30000)) { Shot '07-install-stuck'; $i.Kill(); $fails.Add('the setup file did not finish') }
           elseif ($i.ExitCode -ne 0) { $fails.Add("the setup file exited with $($i.ExitCode)") }
           if (-not (Up)) { $fails.Add('the installed program did not start') }
@@ -563,14 +571,12 @@ jobs:
           # Again over the running program, quietly: it is replaced and comes back.
           Expect (T 'quit') 0 'quit installed'; Start-Sleep 3
           $i = Start-Process $home1 '--background' -PassThru; if (-not (Up)) { $fails.Add('installed copy did not start by hand') }
-          $i2 = Start-Process $setup 'install --quiet' -PassThru -Wait
-          if ($i2.ExitCode -ne 0) { $fails.Add("quiet install over a running copy exited with $($i2.ExitCode)") }
+          Finish 'quiet install over a running copy' $setup 'install --quiet'
           if (-not $i.HasExited) { $fails.Add('quiet install left the old copy running') }
           if (-not (Up)) { $fails.Add('quiet install did not start the program again') }
           # Uninstall as Windows does it: program, shortcut and entry go; user data stays.
           Soft (T 'run','autostart.toggle') 0 'autostart for the installed copy'
-          $u = Start-Process $home1 'uninstall --quiet' -PassThru -Wait
-          if ($u.ExitCode -ne 0) { $fails.Add("uninstall exited with $($u.ExitCode)") }
+          Finish 'uninstall' $home1 'uninstall --quiet'
           Start-Sleep 7
           foreach ($gone in $home1, (Split-Path $home1), $lnk, $unKey) { if (Test-Path $gone) { $fails.Add("uninstall left $gone") } }
           if ((Get-ItemProperty $run -ErrorAction SilentlyContinue).Keywright) { $fails.Add('uninstall left the autostart entry') }
@@ -586,8 +592,8 @@ jobs:
           $run2 = Get-Process keywright -ErrorAction SilentlyContinue | Select-Object -First 1
           if ($run2.Path -ne $home1) { $fails.Add("after the install button it runs from '$($run2.Path)'") }
           Soft (T 'run','settings.page:general') 0 'general page, installed'; Start-Sleep 2; Shot '07-general-installed'
-          $u = Start-Process $home1 'uninstall --quiet' -PassThru -Wait; Start-Sleep 1
-          if ($u.ExitCode -ne 0 -or (Test-Path $home1)) { $fails.Add('second uninstall failed') }
+          Finish 'second uninstall' $home1 'uninstall --quiet'; Start-Sleep 1
+          if (Test-Path $home1) { $fails.Add('second uninstall left the program') }
           "--- log ---"; Get-Content (Join-Path $env:LOCALAPPDATA 'Keywright\keywright.log')
           $line = "### Exe size: {0:N1} MB" -f ((Get-Item $exe).Length / 1MB); Write-Host $line; $line >> $env:GITHUB_STEP_SUMMARY
           if ($fails.Count -gt 0) { "--- FAILURES ---"; $fails; throw "$($fails.Count) smoke check(s) failed" }
