@@ -256,6 +256,13 @@ pub fn show<V: Render>(
                 if wants_focus {
                     let _ = handle.update(cx, |_, window, _| force_focus(window));
                 }
+                if p.is_transient() || p == Popup::Sheet {
+                    let _ = handle.update(cx, |_, window, _| {
+                        if let Some(h) = hwnd_of(window) {
+                            winutil::hide_border(windows::Win32::Foundation::HWND(h as *mut _));
+                        }
+                    });
+                }
                 if p.is_transient() || p == Popup::Shelf {
                     sync_esc(cx);
                 }

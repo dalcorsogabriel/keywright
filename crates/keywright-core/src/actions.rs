@@ -210,7 +210,7 @@ pub const ACTIONS: &[ActionInfo] = &[
         "queue.toggle",
         Clipboard,
         "Paste in sequence: start or cancel",
-        "Colar em sequência: iniciar ou cancelar",
+        "Colar em sequência: iniciar/parar",
         "Copy several things one after the other, then paste them in the same order. Good for forms.",
         "Copie várias coisas, uma depois da outra, e cole na mesma ordem. Bom para formulários."
     ),
@@ -493,7 +493,7 @@ pub const ACTIONS: &[ActionInfo] = &[
         "audio.app_up",
         Audio,
         "Volume up for the app in front",
-        "Aumentar volume do app em primeiro plano",
+        "Aumentar volume do app em uso",
         "Raise only the volume of the app you are using (its own mixer slider).",
         "Aumenta só o volume do app que você está usando (o controle dele no mixer)."
     ),
@@ -501,7 +501,7 @@ pub const ACTIONS: &[ActionInfo] = &[
         "audio.app_down",
         Audio,
         "Volume down for the app in front",
-        "Diminuir volume do app em primeiro plano",
+        "Diminuir volume do app em uso",
         "Lower only the volume of the app you are using.",
         "Diminui só o volume do app que você está usando."
     ),
@@ -509,7 +509,7 @@ pub const ACTIONS: &[ActionInfo] = &[
         "audio.app_mute",
         Audio,
         "Mute the app in front",
-        "Silenciar o app em primeiro plano",
+        "Silenciar o app em uso",
         "Mute or unmute only the app you are using.",
         "Silencia ou reativa só o app que você está usando."
     ),
@@ -517,7 +517,7 @@ pub const ACTIONS: &[ActionInfo] = &[
         "audio.solo",
         Audio,
         "Only hear the app in front",
-        "Ouvir só o app em primeiro plano",
+        "Ouvir só o app em uso",
         "Mutes every other app; run it again to bring their sound back.",
         "Silencia todos os outros apps; rode de novo para trazer o som deles de volta."
     ),

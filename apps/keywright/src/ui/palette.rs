@@ -656,9 +656,9 @@ impl Render for Palette {
             )
             .child(super::hint(
                 if pt {
-                    "↑↓ escolher · Enter rodar · também: 12*7 · ping site.com · dns site.com · porta 443 · 10.0.0.5/24"
+                    "↑↓ escolher · Enter rodar · também: 12*7 · ping site.com · rota site.com · porta 443 · 10.0.0.5/24"
                 } else {
-                    "↑↓ choose · Enter run · also: 12*7 · ping site.com · dns site.com · port 443 · 10.0.0.5/24"
+                    "↑↓ choose · Enter run · also: 12*7 · ping site.com · route site.com · port 443 · 10.0.0.5/24"
                 },
                 cx,
             ))

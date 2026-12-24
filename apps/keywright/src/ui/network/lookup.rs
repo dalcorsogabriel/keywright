@@ -41,7 +41,7 @@ pub(super) struct Lookup {
 impl NetworkView {
     /// Address of the server to ask.
     fn dns_server(&self, cx: &App) -> Option<IpAddr> {
-        let own = || main_adapter(&self.adapters).and_then(|a| a.dns_server());
+        let own = || main_adapter(&self.adapters).and_then(|a| a.dns.first().copied());
         if self.lookup.server.is_empty() {
             return own();
         }
@@ -159,7 +159,7 @@ impl NetworkView {
         );
         let custom = cx.global::<Keywright>().settings.network.dns.clone();
         let own = main_adapter(&self.adapters)
-            .and_then(|a| a.dns_server())
+            .and_then(|a| a.dns.first())
             .map(|ip| format!(" ({ip})"))
             .unwrap_or_default();
         let mut servers = vec![(

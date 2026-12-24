@@ -373,7 +373,13 @@ impl Finding {
                 ),
             ),
             Finding::Loss(i, loss) => (
-                if pt {
+                if i + 1 == r.hops.len() {
+                    if pt {
+                        format!("Perda de {} só no {}", percent(loss), who(i))
+                    } else {
+                        format!("{} loss only at {}", percent(loss), who(i))
+                    }
+                } else if pt {
                     format!("Perda de {} a partir do {}", percent(loss), who(i))
                 } else {
                     format!("{} loss from {} on", percent(loss), who(i))

@@ -457,13 +457,13 @@ impl SettingsView {
                 "clipboard.open",
                 Lucide::Clipboard,
                 Hue::Text,
-                tr(p, "Clipboard", "Área de transferência"),
+                tr(p, "Clipboard", "Cópias"),
             ),
             (
                 "network.open",
                 Lucide::Network,
                 Hue::Network,
-                tr(p, "Network tools", "Ferramentas de rede"),
+                tr(p, "Network", "Rede"),
             ),
             (
                 "help.cheatsheet",

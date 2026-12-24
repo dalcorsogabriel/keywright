@@ -62,19 +62,6 @@ impl Adapter {
         (!self.up, self.addresses.is_empty(), self.kind)
     }
 
-    /// The DNS server a question can be sent to. Link-local ones (`fe80::`)
-    /// only work together with the adapter they belong to, and `fec0::` ones
-    /// are placeholders Windows lists when there is none.
-    pub fn dns_server(&self) -> Option<IpAddr> {
-        self.dns
-            .iter()
-            .find(|ip| {
-                is_useful(ip)
-                    && !matches!(ip, IpAddr::V6(v6) if (v6.segments()[0] & 0xffc0) == 0xfec0)
-            })
-            .copied()
-    }
-
     /// The address to copy when "the IP" is asked for: IPv4 first.
     pub fn main_ip(&self) -> Option<IpAddr> {
         self.addresses
@@ -94,6 +81,11 @@ pub fn main_adapter(list: &[Adapter]) -> Option<&Adapter> {
             list.iter()
                 .find(|a| a.up && matches!(a.kind, Kind::Ethernet | Kind::WiFi))
         })
+}
+
+/// The `fec0::` addresses Windows lists when an adapter has no DNS server.
+pub fn is_placeholder_dns(a: &IpAddr) -> bool {
+    matches!(a, IpAddr::V6(v6) if (v6.segments()[0] & 0xffc0) == 0xfec0)
 }
 
 /// Addresses people care about: no link-local IPv6 (`fe80::`), no APIPA
@@ -342,23 +334,10 @@ mod tests {
     }
 
     #[test]
-    fn dns_servers_that_cannot_be_asked_are_skipped() {
-        let with = |l: &[&str]| Adapter {
-            name: "Ethernet".into(),
-            description: String::new(),
-            kind: Kind::Ethernet,
-            up: true,
-            mac: String::new(),
-            addresses: Vec::new(),
-            gateways: Vec::new(),
-            dns: l.iter().map(|s| s.parse().unwrap()).collect(),
-            index: 1,
-            manual_dns: false,
-        };
-        let a = with(&["fe80::1", "fec0:0:0:ffff::1", "192.168.1.1"]);
-        assert_eq!(a.dns_server(), Some("192.168.1.1".parse().unwrap()));
-        assert_eq!(with(&["fe80::1"]).dns_server(), None);
-        assert_eq!(with(&[]).dns_server(), None);
+    fn placeholder_dns_servers_are_known() {
+        assert!(is_placeholder_dns(&"fec0:0:0:ffff::1".parse().unwrap()));
+        assert!(!is_placeholder_dns(&"fe80::1".parse().unwrap()));
+        assert!(!is_placeholder_dns(&"192.168.1.1".parse().unwrap()));
     }
 
     #[test]

@@ -103,6 +103,7 @@ pub fn adapters() -> Vec<Adapter> {
             while !d.is_null() {
                 if let Some(ip) = sockaddr_ip((*d).Address.lpSockaddr)
                     && keywright_core::net::is_useful(&ip)
+                    && !keywright_core::net::is_placeholder_dns(&ip)
                 {
                     dns.push(ip);
                 }

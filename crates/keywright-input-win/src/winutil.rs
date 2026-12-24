@@ -499,6 +499,20 @@ pub fn set_border_color(h: HWND, rgb: Option<u32>) {
     }
 }
 
+/// No border from Windows, for a window that draws its own.
+pub fn hide_border(h: HWND) {
+    let none = 0xFFFF_FFFEu32; // DWMWA_COLOR_NONE
+    // SAFETY: a 4-byte attribute value from a local.
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            h,
+            DWMWINDOWATTRIBUTE(34),
+            &none as *const u32 as *const _,
+            4,
+        );
+    }
+}
+
 /// A dark or light title bar, whatever Windows itself uses.
 pub fn set_dark_frame(h: HWND, dark: bool) {
     let value = u32::from(dark);

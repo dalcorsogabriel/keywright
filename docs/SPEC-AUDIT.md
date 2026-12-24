@@ -68,7 +68,7 @@ input by design, so its own output never triggers it again.
 
 | Requirement | Status | Note |
 |---|---|---|
-| No telemetry, all local | ✅ | No network code in the app. `cargo tree` shows no HTTP or TLS library linked (GPUI's HTTP interface is present, with no implementation behind it) |
+| No telemetry, all local | ✅ | Nothing is sent about the user. The app uses the network for the daily update check (D-036, can be turned off) and for what the user asks for: network tools, public IP, watched servers (D-035, D-038, D-048). Requests go through Windows (WinHTTP, IP Helper); no HTTP or TLS library is linked |
 | Clipboard and macros encrypted | ✅ | XChaCha20-Poly1305, key wrapped by DPAPI |
 | Sensitive-data filters | ✅ | Unit-tested (cards with valid checksum, IBAN, private keys, tokens) |
 | Visible recording indicator | ✅ | Red pill, checked in CI |

@@ -97,7 +97,8 @@ jobs:
           "@
 
           foreach ($theme in 'light', 'dark') {
-            Set-Content (Join-Path $cfg 'settings.toml') "[general]`nlanguage = `"en`"`ntheme = `"$theme`"`nwelcome_done = true`nosd = true"
+            Set-Content (Join-Path $cfg 'settings.toml') "[general]`nlanguage = `"en`"`ntheme = `"$theme`"`nwelcome_done = true`noffer_install = false`nosd = true`n[network]`nowners = true`n[network.watch]`nenabled = true`nevery = 15`n[[network.watch.items]]`nname = `"Web site`"`ntarget = `"www.example.com:443`"`n[[network.watch.items]]`nname = `"NAS`"`ntarget = `"nas.home.arpa:22`"`n[[network.watch.items]]`nname = `"Mail`"`ntarget = `"mail.example.com:25`""
+            $env:KEYWRIGHT_TEST_NET = '1' # made-up servers, documentation addresses
             $p = Start-Process $exe -PassThru
             for ($i = 0; $i -lt 40 -and (T 'status').code -ne 0; $i++) { Start-Sleep -Milliseconds 250 }
             Start-Sleep 2
@@ -119,7 +120,7 @@ jobs:
             $gi.FillRectangle((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(70, 255, 255, 255))), 40, 190, 220, 60)
             $gi.Dispose()
             [System.Windows.Forms.Clipboard]::SetImage($img); $img.Dispose(); Start-Sleep 2
-            Set-Clipboard 'Ship v0.1.0 preview build'; Start-Sleep 1
+            Set-Clipboard 'Ship the preview build'; Start-Sleep 1
 
             # Settings pages.
             [void](T 'run', 'settings.page:home'); Start-Sleep 3
@@ -159,6 +160,20 @@ jobs:
               } else { "no new window for $a" }
               [void](T 'run', 'popup.close'); Start-Sleep 1
             }
+
+            # Network tools.
+            $before = [W]::Windows([uint32]$p.Id)
+            [void](T 'run', 'network.route:www.example.com'); Start-Sleep 3
+            $w = NewWin $before ([uint32]$p.Id)
+            if ($w) {
+              [void][W]::MoveWindow($w, 160, 80, 1000, 700, $true)
+              Start-Sleep 42; GrabWin $w "$theme-network-route"
+              [void](T 'run', 'network.dns:example.com'); Start-Sleep 3; GrabWin $w "$theme-network-dns"
+              [void](T 'run', 'network.ping:www.example.com'); Start-Sleep 45; GrabWin $w "$theme-network-ping"
+              [void](T 'run', 'network.watch'); Start-Sleep 2; GrabWin $w "$theme-network-watch"
+              [W]::SetForegroundWindow($w) | Out-Null
+              [System.Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 1
+            } else { 'no network window' }
 
             # Recording indicator.
             $before = [W]::Windows([uint32]$p.Id)

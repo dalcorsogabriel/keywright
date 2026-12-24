@@ -36,57 +36,10 @@ impl Render for Sheet {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.theme().clone();
         let st = cx.global::<Keywright>();
-        // Shortcuts limited to another app don't apply here; one limited to
-        // this app hides the everywhere one on the same keys.
-        let focused = st.focused_app.as_deref().unwrap_or_default();
-        let here = |s: &&keywright_core::settings::Shortcut| {
-            if s.app.is_empty() {
-                !st.settings
-                    .shortcuts
-                    .iter()
-                    .any(|o| o.keys == s.keys && !o.app.is_empty() && o.app == focused)
-            } else {
-                s.app == focused
-            }
-        };
-        let mut entries: Vec<(Group, String, String)> = st
-            .settings
-            .shortcuts
-            .iter()
-            .filter(here)
-            .filter_map(|s| {
-                let c = Chord::parse(&s.keys).ok()?;
-                let group = actions::find(&s.action).map_or(Group::Tools, |a| a.group);
-                Some((group, st.action_label(&s.action), c.label()))
-            })
-            .collect();
-        entries.sort_by_key(|e| (e.0 as u8, e.1.to_lowercase()));
-        let groups = [
-            Group::General,
-            Group::Clipboard,
-            Group::Windows,
-            Group::Text,
-            Group::Audio,
-            Group::Macros,
-            Group::Tools,
-            Group::Network,
-            Group::System,
-        ];
-        // Each group goes to the shortest column so far.
-        let count = match window.viewport_size().width {
-            w if w < px(760.) => 2,
-            w if w < px(1080.) => 3,
-            _ => 4,
-        };
-        let mut columns: Vec<(usize, Vec<AnyElement>)> =
-            (0..count).map(|_| (0, Vec::new())).collect();
-        for g in groups {
-            let rows: Vec<&(Group, String, String)> = entries.iter().filter(|e| e.0 == g).collect();
-            if rows.is_empty() {
-                continue;
-            }
-            let height = rows.len() + 2;
-            let block = v_flex()
+        let entries = entries(st);
+        let columns = arrange(&entries, columns_in(window.viewport_size().width));
+        let block = |g: Group| {
+            v_flex()
                 .gap_0p5()
                 .child(
                     div()
@@ -95,7 +48,7 @@ impl Render for Sheet {
                         .text_color(t.primary)
                         .child(g.label(st.lang)),
                 )
-                .children(rows.into_iter().map(|(_, name, keys)| {
+                .children(entries.iter().filter(|e| e.0 == g).map(|(_, name, keys)| {
                     h_flex()
                         .gap_2()
                         .justify_between()
@@ -109,15 +62,17 @@ impl Render for Sheet {
                         )
                         .child(widgets::keys(&keys.replacen("Hyper + ", "", 1), cx))
                 }))
-                .into_any_element();
-            if let Some(c) = columns.iter_mut().min_by_key(|c| c.0) {
-                c.0 += height;
-                c.1.push(block);
-            }
-        }
-        let columns = columns
+        };
+        let columns: Vec<Div> = columns
             .into_iter()
-            .map(|(_, blocks)| v_flex().flex_1().min_w_0().gap_4().children(blocks));
+            .map(|(_, groups)| {
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_4()
+                    .children(groups.into_iter().map(block))
+            })
+            .collect();
         let kb = &st.settings.keyboard;
         let accents: Option<String> = (kb.accents && kb.hyper_key != "none" && !kb.advanced_file)
             .then(|| {
@@ -185,23 +140,95 @@ impl Render for Sheet {
     }
 }
 
-/// Room for every shortcut in four columns on a 1366×768 screen.
+type Entry = (Group, String, String);
+
+const GROUPS: [Group; 9] = [
+    Group::General,
+    Group::Clipboard,
+    Group::Windows,
+    Group::Text,
+    Group::Audio,
+    Group::Macros,
+    Group::Tools,
+    Group::Network,
+    Group::System,
+];
+
+/// The shortcuts that work now, as (group, command, keys).
+fn entries(st: &Keywright) -> Vec<Entry> {
+    // Shortcuts limited to another app don't apply here; one limited to
+    // this app hides the everywhere one on the same keys.
+    let focused = st.focused_app.as_deref().unwrap_or_default();
+    let here = |s: &&keywright_core::settings::Shortcut| {
+        if s.app.is_empty() {
+            !st.settings
+                .shortcuts
+                .iter()
+                .any(|o| o.keys == s.keys && !o.app.is_empty() && o.app == focused)
+        } else {
+            s.app == focused
+        }
+    };
+    let mut entries: Vec<Entry> = st
+        .settings
+        .shortcuts
+        .iter()
+        .filter(here)
+        .filter_map(|s| {
+            let c = Chord::parse(&s.keys).ok()?;
+            let group = actions::find(&s.action).map_or(Group::Tools, |a| a.group);
+            Some((group, st.action_label(&s.action), c.label()))
+        })
+        .collect();
+    entries.sort_by_key(|e| (e.0 as u8, e.1.to_lowercase()));
+    entries
+}
+
+/// The groups of each column and its height in lines: each group goes to
+/// the shortest column so far.
+fn arrange(entries: &[Entry], count: usize) -> Vec<(usize, Vec<Group>)> {
+    let mut columns: Vec<(usize, Vec<Group>)> = vec![(0, Vec::new()); count];
+    for g in GROUPS {
+        let rows = entries.iter().filter(|e| e.0 == g).count();
+        if rows > 0
+            && let Some(c) = columns.iter_mut().min_by_key(|c| c.0)
+        {
+            c.0 += rows + 2;
+            c.1.push(g);
+        }
+    }
+    columns
+}
+
+fn columns_in(width: Pixels) -> usize {
+    match width {
+        w if w < px(760.) => 2,
+        w if w < px(1080.) => 3,
+        _ => 4,
+    }
+}
+
 const WIDTH: f32 = 1200.;
-const HEIGHT: f32 = 680.;
+/// One shortcut with its keycap.
+const LINE: f32 = 28.;
+/// Title, accents and margins.
+const REST: f32 = 150.;
 
 fn options(focus: bool, cx: &App) -> WindowOptions {
-    let mut o = super::popup_options(WIDTH, HEIGHT, cx);
+    let room = cx
+        .primary_display()
+        .map_or(size(px(1366.), px(768.)), |d| d.bounds().size);
+    let w = (room.width - px(40.)).min(px(WIDTH));
+    let columns = arrange(&entries(cx.global::<Keywright>()), columns_in(w));
+    let lines = columns.iter().map(|c| c.0).max().unwrap_or(0);
+    let h = px(lines as f32 * LINE + REST).min(room.height - px(80.));
+    let mut o = super::popup_options(WIDTH, REST, cx);
     o.focus = focus;
-    if let Some(d) = cx.primary_display() {
-        let b = d.bounds();
-        let w = (b.size.width - px(40.)).min(px(WIDTH));
-        let h = (b.size.height - px(80.)).min(px(HEIGHT));
-        o.window_bounds = Some(WindowBounds::Windowed(Bounds::centered(
-            None,
-            size(w, h),
-            cx,
-        )));
-    }
+    o.window_bounds = Some(WindowBounds::Windowed(Bounds::centered(
+        None,
+        size(w, h),
+        cx,
+    )));
     o
 }
 

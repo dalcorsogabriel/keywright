@@ -142,7 +142,9 @@ pub fn duration(secs: u64) -> String {
     match secs {
         0..60 => format!("{secs} s"),
         60..3600 => format!("{} min", secs / 60),
+        3600..86_400 if (secs / 60).is_multiple_of(60) => format!("{} h", secs / 3600),
         3600..86_400 => format!("{} h {:02}", secs / 3600, secs / 60 % 60),
+        _ if (secs / 3600).is_multiple_of(24) => format!("{} d", secs / 86_400),
         _ => format!("{} d {} h", secs / 86_400, secs / 3600 % 24),
     }
 }
@@ -226,7 +228,9 @@ mod tests {
     fn durations_read_well() {
         assert_eq!(duration(45), "45 s");
         assert_eq!(duration(720), "12 min");
+        assert_eq!(duration(3600), "1 h");
         assert_eq!(duration(3900), "1 h 05");
+        assert_eq!(duration(172_800), "2 d");
         assert_eq!(duration(90_000), "1 d 1 h");
     }
 }

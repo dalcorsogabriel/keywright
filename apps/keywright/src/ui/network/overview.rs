@@ -22,13 +22,14 @@ fn kind_icon(k: Kind) -> Lucide {
 impl NetworkView {
     pub(super) fn overview(&self, narrow: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = pt(cx);
-        let mut cards: Vec<AnyElement> = vec![public_ip(cx).into_any_element()];
-        cards.extend(
-            self.adapters
-                .iter()
-                .enumerate()
-                .map(|(i, a)| adapter(i, a, cx).into_any_element()),
-        );
+        let mut cards: Vec<AnyElement> = self
+            .adapters
+            .iter()
+            .enumerate()
+            .map(|(i, a)| adapter(i, a, cx).into_any_element())
+            .collect();
+        // Next to the adapter in use, which comes first.
+        cards.insert(cards.len().min(1), public_ip(cx).into_any_element());
         // Two columns, filled one card at a time; one when there is no room.
         let columns = if narrow { 1 } else { 2 };
         let mut lists: Vec<Vec<AnyElement>> = (0..columns).map(|_| Vec::new()).collect();
