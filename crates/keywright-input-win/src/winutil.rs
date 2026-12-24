@@ -9,8 +9,8 @@ use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute,
 };
 use windows::Win32::Graphics::Gdi::{
-    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO,
-    MonitorFromPoint, MonitorFromWindow,
+    ClientToScreen, EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST,
+    MONITORINFO, MonitorFromPoint, MonitorFromWindow,
 };
 use windows::Win32::System::Threading::{
     AttachThreadInput, GetCurrentThreadId, OpenProcess, PROCESS_NAME_WIN32,
@@ -19,15 +19,15 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, EnumWindows, GA_ROOT, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetAncestor,
-    GetClassNameW, GetForegroundWindow, GetLayeredWindowAttributes, GetWindow, GetWindowLongPtrW,
-    GetWindowPlacement, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, HWND_BOTTOM,
-    HWND_NOTOPMOST, HWND_TOPMOST, IsHungAppWindow, IsIconic, IsWindowVisible, IsZoomed,
-    LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, PostMessageW, SC_CLOSE, SET_WINDOW_POS_FLAGS,
-    SHOW_WINDOW_CMD, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
-    SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindowAsync, WINDOWPLACEMENT,
-    WM_SYSCOMMAND, WS_CAPTION, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_POPUP, WindowFromPoint,
+    GetClassNameW, GetClientRect, GetForegroundWindow, GetLayeredWindowAttributes, GetWindow,
+    GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
+    HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST, IsHungAppWindow, IsIconic, IsWindowVisible,
+    IsZoomed, LAYERED_WINDOW_ATTRIBUTES_FLAGS, LWA_ALPHA, PostMessageW, SC_CLOSE,
+    SET_WINDOW_POS_FLAGS, SHOW_WINDOW_CMD, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
+    SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos,
+    ShowWindowAsync, WINDOWPLACEMENT, WM_SYSCOMMAND, WS_CAPTION, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WindowFromPoint,
 };
 use windows::core::BOOL;
 
@@ -502,16 +502,22 @@ pub fn set_border_color(h: HWND, rgb: Option<u32>) {
 
 /// Takes the frame off a popup that draws its own border: a window made
 /// without a style gets a caption from Windows, and with it a line on three
-/// sides that nobody paints. Corners and shadow stay as Windows draws them.
-/// Sends messages to the window, so not from its own busy thread.
+/// sides that nobody paints. The window becomes exactly its content, which
+/// stays where it is. Corners and shadow stay as Windows draws them. Sends
+/// messages to the window, so not from its own busy thread.
 pub fn borderless(h: HWND) {
     let round = 2u32; // DWMWCP_ROUND
-    // SAFETY: only styles and attributes of a window; the attribute is a
-    // 4-byte value from a local.
+    let mut size = RECT::default();
+    let mut at = POINT::default();
+    // SAFETY: only styles, attributes and the place of a window; everything
+    // passed is a local that outlives its call.
     unsafe {
         let style = GetWindowLongPtrW(h, GWL_STYLE) as u32;
-        if style == 0 {
-            return; // closed meanwhile
+        if style & WS_CAPTION.0 == 0
+            || GetClientRect(h, &mut size).is_err()
+            || !ClientToScreen(h, &mut at).as_bool()
+        {
+            return; // done already, or closed meanwhile
         }
         let bare = style & !WS_CAPTION.0 | WS_POPUP.0;
         SetWindowLongPtrW(h, GWL_STYLE, bare as isize);
@@ -524,16 +530,11 @@ pub fn borderless(h: HWND) {
         let _ = SetWindowPos(
             h,
             None,
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE
-                | SWP_NOSIZE
-                | SWP_NOZORDER
-                | SWP_NOACTIVATE
-                | SWP_FRAMECHANGED
-                | SWP_ASYNCWINDOWPOS,
+            at.x,
+            at.y,
+            size.right,
+            size.bottom,
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_ASYNCWINDOWPOS,
         );
     }
 }

@@ -45,9 +45,15 @@ Set-Content $settings $base.Replace('THEME', "theme = `"light`"`nlanguage = `"pt
 foreach ($a in 'palette.open', 'clipboard.open', 'audio.mixer', 'help.cheatsheet') {
   Soft (T 'run',$a) 0 $a; Start-Sleep 1; Shot "12-pt-$($a -replace '\..*')"
   # A frame would show as a black line around a light popup.
-  $f = [W]::Frame([W]::First([uint32]$p.Id))
-  "frame of ${a}: $f px"
-  if ($f -ne 0 -and $a -ne 'audio.mixer') { $fails.Add("$a has a frame of $f px") }
+  $h = [W]::First([uint32]$p.Id); $f = [W]::Frame($h)
+  $rc = New-Object W+RECT; [void][W]::GetWindowRect($h, [ref]$rc)
+  $x = [int](($rc.Left + $rc.Right) / 2); $y = [int](($rc.Top + $rc.Bottom) / 2)
+  $shot = New-Object System.Drawing.Bitmap ([IO.Path]::Combine((Resolve-Path shots).Path, "12-pt-$($a -replace '\..*').png"))
+  $edges = foreach ($at in @($rc.Left, $y), @(($rc.Right - 1), $y), @(($rc.Right - 6), $y), @($x, $rc.Top), @($x, ($rc.Bottom - 1)), @($x, ($rc.Bottom - 5))) { [int](255 * $shot.GetPixel($at[0], $at[1]).GetBrightness()) }
+  $shot.Dispose()
+  "frame of ${a}: $f px, brightness of its edges: $edges"
+  # The mixer is narrow: the window found is another one.
+  if ($a -ne 'audio.mixer' -and ($f -ne 0 -or ($edges | Where-Object { $_ -lt 150 }))) { $fails.Add("$a has a dark frame: $f px, $edges") }
 }
 [void](T 'run','popup.close')
 foreach ($tab in 'route:www.example.com', 'ping:www.example.com', 'dns:example.com', 'ports', 'watch', 'subnet') { Soft (T 'run',"network.$tab") 0 "pt $tab"; Start-Sleep 3; Shot "12-pt-$($tab -replace ':.*')" }
