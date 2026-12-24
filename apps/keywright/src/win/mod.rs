@@ -16,10 +16,12 @@ pub mod hidden;
 pub mod hotkeys;
 pub mod http;
 pub mod launch;
+pub mod live;
 pub mod net;
 pub mod ocr;
 pub mod pipe;
 pub mod power;
+pub mod probe;
 pub mod setup;
 pub mod shell;
 pub mod store;
@@ -27,6 +29,7 @@ pub mod system;
 pub mod tasks;
 pub mod tray;
 pub mod update;
+pub mod watching;
 
 /// UTF-16, NUL-terminated.
 pub fn wide(s: &str) -> Vec<u16> {

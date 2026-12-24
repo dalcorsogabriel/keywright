@@ -7,6 +7,8 @@ use std::net::Ipv4Addr;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Tool {
     Ping(String),
+    /// The live route, in the network window.
+    Route(String),
     Dns(String),
     /// Who listens on this PC (no host), or whether a host answers there.
     Port {
@@ -21,6 +23,8 @@ impl Tool {
     pub fn title(&self, pt: bool) -> String {
         match (self, pt) {
             (Tool::Ping(h), _) => format!("Ping {h}"),
+            (Tool::Route(h), true) => format!("Rota até {h}, ao vivo"),
+            (Tool::Route(h), false) => format!("Live route to {h}"),
             (Tool::Dns(h), true) => format!("Endereços de {h}"),
             (Tool::Dns(h), false) => format!("Addresses of {h}"),
             (Tool::Port { host: None, port }, true) => {
@@ -56,6 +60,9 @@ pub fn parse(text: &str) -> Option<Tool> {
     let rest = rest.trim();
     match verb.to_lowercase().as_str() {
         "ping" => host(rest).map(Tool::Ping),
+        "route" | "rota" | "trace" | "tracert" | "traceroute" | "mtr" => {
+            host(rest).map(Tool::Route)
+        }
         "dns" | "nslookup" => host(rest).map(Tool::Dns),
         "port" | "porta" => port(rest),
         "subnet" | "subrede" | "sub-rede" | "cidr" => subnet(rest).map(Tool::Subnet),
@@ -69,11 +76,84 @@ pub fn parse(text: &str) -> Option<Tool> {
     }
 }
 
+/// `host`, `host:port` or `[address]:port`.
+pub fn host_port(text: &str) -> Option<(String, Option<u16>)> {
+    let t = text.trim();
+    let split = match t.strip_prefix('[') {
+        Some(v6) => Some(v6.split_once(']').map(|(h, p)| (h, p.strip_prefix(':')))?),
+        // One colon is a port; more are an IPv6 address.
+        None if t.matches(':').count() == 1 && !t.contains("://") => {
+            t.split_once(':').map(|(h, p)| (h, Some(p)))
+        }
+        None => None,
+    };
+    let (h, p) = split.unwrap_or((t, None));
+    // What follows a host in a link is not a port.
+    let p = p.map(|p| p.split('/').next().unwrap_or(p));
+    let port = match p {
+        Some(p) => Some(p.parse::<u16>().ok().filter(|p| *p > 0)?),
+        None => None,
+    };
+    Some((host(h)?, port))
+}
+
+/// The parts of a web address a request needs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Web {
+    pub secure: bool,
+    pub host: String,
+    pub port: u16,
+    /// With the query, without the fragment.
+    pub path: String,
+}
+
+pub fn web(url: &str) -> Option<Web> {
+    let (scheme, rest) = url.split_once("://")?;
+    let secure = match scheme.to_ascii_lowercase().as_str() {
+        "https" => true,
+        "http" => false,
+        _ => return None,
+    };
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, tail) = rest.split_at(end);
+    let (host, port) = host_port(authority)?;
+    let tail = tail.split('#').next().unwrap_or_default();
+    Some(Web {
+        secure,
+        host,
+        port: port.unwrap_or(if secure { 443 } else { 80 }),
+        path: if tail.starts_with('/') {
+            tail.to_string()
+        } else {
+            format!("/{tail}")
+        },
+    })
+}
+
+/// Ports typed as "22, 80 443" or "8000-8010". At most `max`, in order.
+pub fn ports(text: &str, max: usize) -> Option<Vec<u16>> {
+    let mut out = Vec::new();
+    for part in text.split([',', ';', ' ']).filter(|p| !p.is_empty()) {
+        let (a, b) = part.split_once('-').unwrap_or((part, part));
+        let (a, b): (u16, u16) = (a.trim().parse().ok()?, b.trim().parse().ok()?);
+        if a == 0 || b < a || usize::from(b - a) >= max {
+            return None;
+        }
+        out.extend(a..=b);
+    }
+    out.sort_unstable();
+    out.dedup();
+    (!out.is_empty() && out.len() <= max).then_some(out)
+}
+
 /// A host name or address, also out of a pasted link.
-fn host(text: &str) -> Option<String> {
+pub fn host(text: &str) -> Option<String> {
     let t = text
         .trim_start_matches("https://")
         .trim_start_matches("http://");
+    if t.contains("://") {
+        return None;
+    }
     let t = t.split('/').next().unwrap_or(t).trim();
     // "example.com:8080" → "example.com"; an IPv6 address keeps its colons.
     let t = match t.split_once(':') {
@@ -119,7 +199,7 @@ pub struct Subnet {
 }
 
 /// `192.168.1.10/24` or `192.168.1.10 255.255.255.0`.
-fn subnet(text: &str) -> Option<Subnet> {
+pub fn subnet(text: &str) -> Option<Subnet> {
     let (ip, mask) = text
         .split_once('/')
         .or_else(|| text.split_once(char::is_whitespace))?;
@@ -176,6 +256,29 @@ impl Subnet {
         if self.prefix >= 31 { all } else { all - 2 }
     }
 
+    /// Splits into networks of `prefix` bits: how many there are, and the
+    /// first `max` of them.
+    pub fn split(&self, prefix: u8, max: usize) -> Option<(u64, Vec<Subnet>)> {
+        if prefix < self.prefix || prefix > 32 {
+            return None;
+        }
+        let count = 1u64 << (prefix - self.prefix);
+        let size = 1u64 << (32 - u32::from(prefix));
+        let first = u64::from(u32::from(self.network()));
+        let list = (0..count.min(max as u64))
+            .map(|i| Subnet {
+                ip: ((first + i * size) as u32).into(),
+                prefix,
+            })
+            .collect();
+        Some((count, list))
+    }
+
+    /// The mask the way routers write it in access lists.
+    pub fn wildcard(&self) -> Ipv4Addr {
+        (!self.mask_bits()).into()
+    }
+
     /// (label, value) pairs for display.
     pub fn lines(&self, pt: bool) -> Vec<(&'static str, String)> {
         let tr = |en: &'static str, p: &'static str| if pt { p } else { en };
@@ -186,6 +289,7 @@ impl Subnet {
                 format!("{}/{}", self.network(), self.prefix),
             ),
             (tr("Mask", "Máscara"), self.mask().to_string()),
+            ("Wildcard", self.wildcard().to_string()),
             (tr("Devices", "Aparelhos"), format!("{first} – {last}")),
             ("Broadcast", self.broadcast().to_string()),
             (tr("How many", "Quantos"), self.host_count().to_string()),
@@ -257,6 +361,63 @@ mod tests {
         assert_eq!(subnet("10.0.0.5 255.255.255.0").unwrap().prefix, 24);
         assert_eq!(subnet("10.0.0.5 255.0.255.0"), None);
         assert_eq!(subnet("10.0.0.5/33"), None);
+    }
+
+    #[test]
+    fn hosts_ports_and_routes() {
+        let hp = |s: &str| host_port(s);
+        assert_eq!(
+            hp("Example.com:443"),
+            Some(("example.com".into(), Some(443)))
+        );
+        assert_eq!(hp("example.com"), Some(("example.com".into(), None)));
+        assert_eq!(hp("2001:db8::1"), Some(("2001:db8::1".into(), None)));
+        assert_eq!(hp("[::1]:80"), Some(("::1".into(), Some(80))));
+        assert_eq!(hp("[::1]"), Some(("::1".into(), None)));
+        assert_eq!(
+            hp("https://example.com/a"),
+            Some(("example.com".into(), None))
+        );
+        for bad in ["host:", "host:0", "host:x", "[::1", "a b", ""] {
+            assert_eq!(hp(bad), None, "{bad}");
+        }
+        let w = web("https://Example.com:8443/a/b?q=1#top").unwrap();
+        assert_eq!(
+            (w.secure, w.host.as_str(), w.port),
+            (true, "example.com", 8443)
+        );
+        assert_eq!(w.path, "/a/b?q=1");
+        let w = web("http://10.0.0.2?x").unwrap();
+        assert_eq!((w.port, w.path.as_str()), (80, "/?x"));
+        assert_eq!(web("ftp://x/"), None);
+        assert_eq!(web("https://a:b@host/"), None);
+        assert_eq!(ports("443, 22 80", 50), Some(vec![22, 80, 443]));
+        assert_eq!(ports("8000-8003,8001", 50).unwrap().len(), 4);
+        for bad in ["", "0", "x", "10-5", "1-60000", "70000"] {
+            assert_eq!(ports(bad, 50), None, "{bad}");
+        }
+        assert_eq!(
+            parse("mtr example.com"),
+            Some(Tool::Route("example.com".into()))
+        );
+        assert_eq!(parse("route"), None);
+    }
+
+    #[test]
+    fn a_network_splits_into_smaller_ones() {
+        let s = subnet("10.1.2.3/22").unwrap();
+        let (n, list) = s.split(24, 100).unwrap();
+        assert_eq!(n, 4);
+        let nets: Vec<String> = list.iter().map(|s| s.network().to_string()).collect();
+        assert_eq!(nets, ["10.1.0.0", "10.1.1.0", "10.1.2.0", "10.1.3.0"]);
+        assert_eq!(s.split(21, 10), None);
+        assert_eq!(s.split(33, 10), None);
+        assert_eq!(s.wildcard().to_string(), "0.0.3.255");
+        // The last networks of the whole address space do not overflow.
+        let all = subnet("0.0.0.0/0").unwrap();
+        assert_eq!(all.split(32, 3).unwrap().0, 1 << 32);
+        let end = subnet("255.255.255.0/24").unwrap().split(25, 9).unwrap().1;
+        assert_eq!(end[1].network().to_string(), "255.255.255.128");
     }
 
     #[test]

@@ -214,6 +214,27 @@ pub fn info() -> keywright_core::sys::SysInfo {
     }
 }
 
+/// The accent colour chosen in Windows, as 0xRRGGBB.
+pub fn accent_colour() -> Option<u32> {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+    let mut abgr = 0u32;
+    let mut size = 4u32;
+    // SAFETY: constant names; the buffer is the four bytes announced.
+    let r = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            windows::core::w!("Software\\Microsoft\\Windows\\DWM"),
+            windows::core::w!("AccentColor"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&raw mut abgr).cast()),
+            Some(&mut size),
+        )
+    };
+    let [_, b, g, r8] = abgr.to_be_bytes();
+    r.is_ok().then(|| u32::from_be_bytes([0, r8, g, b]))
+}
+
 /// A REG_SZ value under HKEY_LOCAL_MACHINE, or "" when missing.
 fn reg_string(key: &str, value: &str) -> String {
     use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};

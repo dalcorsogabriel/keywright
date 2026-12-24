@@ -17,10 +17,10 @@ use keywright_core::snippets::Snippet;
 use super::pages::hyper_name;
 use super::{Page, SettingsView, pt, st, tr};
 use crate::ui::assets::Lucide;
-use crate::ui::widgets::{self, Tone, card, group, row};
+use crate::ui::widgets::{self, Tone, card, fact, group, row};
 use crate::win::app::{self, Keywright};
 
-const GROUPS: [Group; 8] = [
+const GROUPS: [Group; 9] = [
     Group::General,
     Group::Clipboard,
     Group::Windows,
@@ -28,6 +28,7 @@ const GROUPS: [Group; 8] = [
     Group::Audio,
     Group::Macros,
     Group::Tools,
+    Group::Network,
     Group::System,
 ];
 
@@ -124,7 +125,7 @@ impl SettingsView {
             v_flex()
                 .gap_2()
                 .child(group(
-                    tr(p, "Shortcuts for this section", "Atalhos desta seção"),
+                    tr(p, "Shortcuts", "Atalhos"),
                     Some(tr(
                         p,
                         "Click the keys to change them; the play button runs the command now.",
@@ -312,7 +313,16 @@ impl SettingsView {
             let items: Vec<_> = ACTIONS
                 .iter()
                 .filter(|a| a.group == g)
-                .filter(|a| hit(&[a.en, a.pt, a.help(lang), a.id, &keys_of(a.id)]))
+                .filter(|a| {
+                    hit(&[
+                        a.en,
+                        a.pt,
+                        a.help(lang),
+                        a.id,
+                        g.label(lang),
+                        &keys_of(a.id),
+                    ])
+                })
                 .map(|a| (a.id, a.label(lang), a.help(lang)))
                 .collect();
             if !items.is_empty() {
@@ -332,18 +342,23 @@ impl SettingsView {
         let confirm = self.confirm.as_deref() == Some("reset-keys");
         let mut out = v_flex()
             .gap_5()
-            .child(widgets::note(&intro, Tone::Info, cx))
             .child(
-                h_flex().child(
-                    Button::new("change-hyper")
-                        .ghost()
-                        .small()
-                        .icon(Lucide::Keyboard)
-                        .label(tr(p, "Change the Hyper key", "Trocar a tecla Hyper"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.go(super::Page::Keyboard, cx)
-                        })),
-                ),
+                h_flex()
+                    .gap_2()
+                    .flex_wrap()
+                    .items_center()
+                    .child(div().text_sm().child("Hyper ="))
+                    .child(widgets::keys(&hyper, cx))
+                    .child(widgets::why("hyper", &intro, cx))
+                    .child(
+                        Button::new("change-hyper")
+                            .ghost()
+                            .small()
+                            .label(tr(p, "Change", "Trocar"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.go(super::Page::Keyboard, cx)
+                            })),
+                    ),
             )
             .when(advanced, |d| {
                 d.child(widgets::note(
@@ -406,9 +421,6 @@ impl SettingsView {
                             })),
                     ),
             );
-        if q.is_empty() {
-            out = out.child(self.usage_card(narrow, cx));
-        }
         if groups.is_empty() && custom.is_empty() {
             out = out.child(widgets::muted(
                 tr(p, "No command matches.", "Nenhum comando encontrado."),
@@ -432,7 +444,7 @@ impl SettingsView {
             let mut c = card(cx);
             for (id, label) in custom {
                 let control = self.keys_control(&id, cx);
-                c = c.child(row(&label, &id, control, narrow, cx));
+                c = c.child(fact(&label, &id, control, narrow, cx));
             }
             out = out.child(
                 v_flex()
@@ -448,6 +460,9 @@ impl SettingsView {
                     ))
                     .child(c),
             );
+        }
+        if q.is_empty() {
+            out = out.child(self.usage_card(narrow, cx));
         }
         out
     }
@@ -613,7 +628,7 @@ impl SettingsView {
             } else {
                 format!("Only in {}", r.app)
             };
-            remaps = remaps.child(row(
+            remaps = remaps.child(fact(
                 &title,
                 &desc,
                 Button::new(("rm-del", i))
@@ -901,7 +916,7 @@ impl SettingsView {
                         .tooltip(tr(p, "Delete", "Apagar"))
                         .on_click(move |_, _, cx| app::delete_launcher(&del, cx)),
                 );
-            list = list.child(row(&l.name, &desc, control, narrow, cx));
+            list = list.child(fact(&l.name, &desc, control, narrow, cx));
         }
         out.child(list)
     }
@@ -1968,7 +1983,7 @@ impl SettingsView {
                             }
                         })),
                 );
-            list = list.child(row(&name, &desc, control, narrow, cx));
+            list = list.child(fact(&name, &desc, control, narrow, cx));
         }
         out.child(list)
     }

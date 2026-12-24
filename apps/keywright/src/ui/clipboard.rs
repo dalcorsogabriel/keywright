@@ -1,7 +1,9 @@
 //! Clipboard history popup (Hyper+V by default; Win+V stays Windows' own).
 //! Search, type filters, image previews, quick paste with Ctrl+1..9, plain
-//! paste with Shift+Enter and text transformations.
+//! paste with Shift+Enter and text transformations. Part of a text can be
+//! selected in the preview, then copied or pasted on its own.
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -11,13 +13,17 @@ use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use keywright_core::actions;
-use keywright_core::clip::{Content, Item};
+use keywright_core::clip::Content;
 use keywright_core::text::TRANSFORMS;
 
-use super::{Anchor, Nav, Navigable, Popup};
+use super::theme::Hue;
+use super::{Anchor, Nav, Navigable, Popup, widgets};
 use crate::ui::assets::Lucide;
 use crate::win::app::{self, Keywright};
-use crate::win::shell;
+use crate::win::{shell, tasks};
+
+/// Longest text laid out in the preview; pasting always uses all of it.
+const PREVIEW_CHARS: usize = 20_000;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Filter {
@@ -68,7 +74,10 @@ pub struct ClipboardView {
     selected: usize,
     /// Decoded preview of the selected image, by blob id.
     preview: Option<(String, Arc<Image>)>,
-    scroll: ScrollHandle,
+    /// Text of the preview, by item id and length.
+    shown: Option<((u64, usize), SharedString)>,
+    list: UniformListScrollHandle,
+    preview_scroll: ScrollHandle,
     /// Item and point where the left button went down, until it moves far
     /// enough to start dragging the item out to another app.
     drag_from: Option<(u64, Point<Pixels>)>,
@@ -88,8 +97,7 @@ impl ClipboardView {
         let subs = vec![
             cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, _, cx| {
                 if matches!(ev, InputEvent::Change) {
-                    this.selected = 0;
-                    this.refresh(cx);
+                    this.restart(cx);
                 }
             }),
             cx.observe_global::<Keywright>(|this, cx| this.refresh(cx)),
@@ -103,16 +111,31 @@ impl ClipboardView {
             ids: Vec::new(),
             selected: 0,
             preview: None,
-            scroll: ScrollHandle::new(),
+            shown: None,
+            list: UniformListScrollHandle::new(),
+            preview_scroll: ScrollHandle::new(),
             drag_from: None,
             _subs: subs,
         };
         v.refresh(cx);
+        // Images copied before reading them was possible.
+        cx.defer(tasks::read_images);
         v
     }
 
+    /// Another search or filter: starts again from the first item.
+    fn restart(&mut self, cx: &mut Context<Self>) {
+        self.ids.clear();
+        self.selected = 0;
+        self.refresh(cx);
+        self.select(0, cx);
+    }
+
+    /// Reads the list again. The selected item stays selected when others
+    /// came in above it.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let q = self.input.read(cx).value().to_string();
+        let was = self.current();
         let st = cx.global::<Keywright>();
         self.ids = st
             .history
@@ -121,7 +144,9 @@ impl ClipboardView {
             .take(500)
             .map(|i| i.id)
             .collect();
-        self.selected = self.selected.min(self.ids.len().saturating_sub(1));
+        self.selected = was
+            .and_then(|id| self.ids.iter().position(|i| *i == id))
+            .unwrap_or(self.selected.min(self.ids.len().saturating_sub(1)));
         cx.notify();
     }
 
@@ -131,8 +156,48 @@ impl ClipboardView {
 
     fn select(&mut self, i: usize, cx: &mut Context<Self>) {
         self.selected = i;
-        self.scroll.scroll_to_item(i);
+        self.list.scroll_to_item(i, ScrollStrategy::Nearest);
+        self.preview_scroll.set_offset(point(px(0.), px(0.)));
         cx.notify();
+    }
+
+    /// The text of the preview, with line ends the text layout understands.
+    fn text_for(&mut self, id: u64, text: &str) -> SharedString {
+        let key = (id, text.len());
+        if let Some((k, t)) = &self.shown
+            && *k == key
+        {
+            return t.clone();
+        }
+        let t: String = text.chars().take(PREVIEW_CHARS).collect();
+        let t = SharedString::from(t.replace("\r\n", "\n").replace('\r', "\n"));
+        self.shown = Some((key, t.clone()));
+        t
+    }
+
+    /// The part of the preview selected with the mouse, with Windows' line
+    /// ends.
+    fn part(window: &mut Window, cx: &mut App) -> Option<String> {
+        let t = base::TextSelection::selected_text(window, cx);
+        (!t.trim().is_empty()).then(|| t.replace("\r\n", "\n").replace('\n', "\r\n"))
+    }
+
+    /// Copies the selected part as an item of its own. The window stays
+    /// open, so more parts can follow.
+    fn copy_part(window: &mut Window, cx: &mut App) -> bool {
+        let Some(text) = Self::part(window, cx) else {
+            return false;
+        };
+        cx.defer(move |cx| super::menus::copy_text(text, cx));
+        true
+    }
+
+    fn paste_part(window: &mut Window, cx: &mut App) -> bool {
+        let Some(text) = Self::part(window, cx) else {
+            return false;
+        };
+        cx.defer(move |cx| app::paste_part(text, cx));
+        true
     }
 
     fn image_for(&mut self, blob: &str, cx: &App) -> Option<Arc<Image>> {
@@ -195,13 +260,29 @@ impl ClipboardView {
 }
 
 impl Navigable for ClipboardView {
-    fn nav(&mut self, nav: Nav, _window: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn nav(&mut self, nav: Nav, window: &mut Window, cx: &mut Context<Self>) -> bool {
         match nav {
             Nav::Up | Nav::Down => {
                 let i = super::step(self.selected, self.ids.len(), nav == Nav::Down);
                 self.select(i, cx);
             }
-            Nav::Enter { shift, .. } => self.pick(shift, cx),
+            Nav::Enter { shift, .. } => {
+                if !Self::paste_part(window, cx) {
+                    self.pick(shift, cx);
+                }
+            }
+            Nav::Ctrl('c') => {
+                if Self::copy_part(window, cx) {
+                    return true;
+                }
+                // Text selected in the search field is copied as usual.
+                if !self.input.read(cx).selected_range().is_empty() {
+                    return false;
+                }
+                if let Some(id) = self.current() {
+                    cx.defer(move |cx| app::copy_clip(id, cx));
+                }
+            }
             Nav::Tab { shift } => {
                 let n = Filter::ALL.len();
                 let i = Filter::ALL
@@ -209,8 +290,7 @@ impl Navigable for ClipboardView {
                     .position(|f| *f == self.filter)
                     .unwrap_or(0);
                 self.filter = Filter::ALL[if shift { (i + n - 1) % n } else { (i + 1) % n }];
-                self.selected = 0;
-                self.refresh(cx);
+                self.restart(cx);
             }
             Nav::Escape => cx.defer(|cx| super::close(Popup::Clipboard, cx)),
             Nav::Delete => {
@@ -257,90 +337,51 @@ fn size_label(bytes: u64) -> String {
     }
 }
 
-impl Render for ClipboardView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl ClipboardView {
+    /// The visible rows of the list.
+    fn rows(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let theme = cx.theme().clone();
-        let st = cx.global::<Keywright>();
-        let pt = st.pt();
-        let lang = st.lang;
-        let enabled = st.settings.clipboard.enabled;
-        let paused = st.capture_paused;
-        let total = st.history.items.len();
         let now = app::now_secs();
-        let items: Vec<Item> = self
-            .ids
-            .iter()
-            .filter_map(|id| st.history.get(*id).cloned())
-            .collect();
-        let selected = items.get(self.selected).cloned();
-
-        let mut chips = h_flex().gap_1();
-        for f in Filter::ALL {
-            let active = f == self.filter;
-            chips = chips.child(
-                div()
-                    .id(SharedString::from(format!("f-{f:?}")))
-                    .px_2()
-                    .py_0p5()
-                    .rounded(px(10.))
-                    .text_xs()
-                    .cursor_pointer()
-                    .when(active, |d| {
-                        d.bg(theme.primary).text_color(theme.primary_foreground)
-                    })
-                    .when(!active, |d| {
-                        d.bg(theme.secondary).hover(|d| d.bg(theme.secondary_hover))
-                    })
-                    .child(f.label(pt))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.filter = f;
-                        this.selected = 0;
-                        this.refresh(cx);
-                    })),
-            );
-        }
-
-        let rows: Vec<AnyElement> = items
-            .iter()
-            .enumerate()
-            .map(|(row, item)| {
-                let active = row == self.selected;
+        range
+            .filter_map(|row| Some((row, *self.ids.get(row)?)))
+            .filter_map(|(row, id)| {
+                let st = cx.global::<Keywright>();
+                let pt = st.pt();
+                let item = st.history.get(id)?;
                 let icon: Icon = match &item.content {
                     Content::Text(_) | Content::Rich { .. } => Lucide::Type.into(),
                     Content::Files(_) => IconName::Folder.into(),
                     Content::Image { .. } => Lucide::Image.into(),
                 };
-                let id = item.id;
-                h_flex()
+                let active = row == self.selected;
+                let el = h_flex()
                     .id(("c", row))
+                    .w_full()
                     .gap_2()
                     .px_2()
                     .py_1p5()
-                    .rounded(px(6.))
+                    .rounded(px(8.))
                     .when(active, |d| d.bg(theme.list_active))
                     .hover(|d| d.bg(theme.list_hover))
                     .child(
                         div()
-                            .w(px(14.))
+                            .w(px(12.))
+                            .flex_shrink_0()
                             .text_xs()
                             .text_color(theme.muted_foreground)
-                            .child(if row < 9 {
-                                format!("{}", row + 1)
-                            } else {
-                                String::new()
-                            }),
+                            .when(row < 9, |d| d.child(format!("{}", row + 1))),
                     )
-                    .child(icon.text_color(theme.muted_foreground))
+                    .child(icon.small().text_color(theme.muted_foreground))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .truncate()
                             .text_sm()
-                            .child(item.content.summary()),
+                            .child(item.title()),
                     )
                     .when(item.pinned, |d| {
-                        d.child(Icon::new(Lucide::Pin).text_color(theme.primary))
+                        d.child(Icon::new(Lucide::Pin).xsmall().text_color(theme.primary))
                     })
                     .child(
                         div()
@@ -360,11 +401,10 @@ impl Render for ClipboardView {
                     }))
                     .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
                         this.drag_from = None;
-                        this.selected = row;
+                        this.select(row, cx);
                         if ev.click_count() >= 2 || ev.modifiers().control {
                             cx.defer(move |cx| app::pick_clip(id, false, cx));
                         }
-                        cx.notify();
                     }))
                     .on_mouse_down(
                         MouseButton::Right,
@@ -373,216 +413,297 @@ impl Render for ClipboardView {
                             cx.notify();
                         }),
                     )
-                    .context_menu({
-                        let content = item.content.clone();
-                        let pinned = item.pinned;
-                        move |menu, window, cx| {
-                            item_menu(menu, window, cx, id, &content, pinned, pt)
+                    .context_menu(move |menu, window, cx| {
+                        // Read when it opens: a copy can be megabytes.
+                        let st = cx.global::<Keywright>();
+                        match st.history.get(id).map(|i| (i.content.clone(), i.pinned)) {
+                            Some((c, pinned)) => item_menu(menu, window, cx, id, &c, pinned, pt),
+                            None => menu,
                         }
-                    })
-                    .into_any_element()
+                    });
+                Some(el.into_any_element())
             })
-            .collect();
+            .collect()
+    }
 
-        let preview: AnyElement = match &selected {
-            Some(item) => {
-                let id = item.id;
-                let meta = {
-                    let src = item.source.clone().unwrap_or_default();
-                    let when = ago(item.time, now, pt);
-                    if src.is_empty() {
-                        when
-                    } else {
-                        format!("{when} · {src}")
-                    }
-                };
-                let content: AnyElement = match &item.content {
-                    Content::Image {
-                        blob,
-                        width,
-                        height,
-                        bytes,
-                    } => match self.image_for(blob, cx) {
-                        Some(image) => v_flex()
-                            .gap_2()
-                            .child(
-                                img(ImageSource::Image(image))
-                                    .max_w_full()
-                                    .max_h(px(260.))
-                                    .object_fit(ObjectFit::Contain),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(theme.muted_foreground)
-                                    .child(format!("{width} × {height} · {}", size_label(*bytes))),
-                            )
-                            .into_any_element(),
-                        None => div()
-                            .text_sm()
-                            .text_color(theme.danger)
-                            .child(if pt {
-                                "A imagem não está mais no cofre."
-                            } else {
-                                "The image is no longer in the vault."
-                            })
-                            .into_any_element(),
-                    },
-                    Content::Text(s) | Content::Rich { text: s, .. } => {
-                        let st = keywright_core::text::stats(s);
-                        let n = |v: usize, one: &str, many: &str| {
-                            format!("{v} {}", if v == 1 { one } else { many })
-                        };
-                        v_flex()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .w_full()
-                                    .min_w_0()
-                                    .whitespace_normal()
-                                    .text_sm()
-                                    .font_family("Cascadia Mono")
-                                    .child(s.chars().take(3000).collect::<String>()),
-                            )
-                            .child(div().text_xs().text_color(theme.muted_foreground).child(
-                                if pt {
-                                    format!(
-                                        "{} · {} · {}",
-                                        n(st.chars, "caractere", "caracteres"),
-                                        n(st.words, "palavra", "palavras"),
-                                        n(st.lines, "linha", "linhas")
-                                    )
-                                } else {
-                                    format!(
-                                        "{} · {} · {}",
-                                        n(st.chars, "character", "characters"),
-                                        n(st.words, "word", "words"),
-                                        n(st.lines, "line", "lines")
-                                    )
-                                },
-                            ))
-                            .when(matches!(item.content, Content::Rich { .. }), |d| {
-                                d.child(div().text_xs().text_color(theme.muted_foreground).child(
-                                    if pt {
-                                        "Com formatação. Shift+Enter cola só o texto."
-                                    } else {
-                                        "Formatted. Shift+Enter pastes plain text."
-                                    },
-                                ))
-                            })
-                            .into_any_element()
-                    }
-                    Content::Files(f) => v_flex()
-                        .gap_1()
-                        .text_sm()
-                        .children(f.iter().take(40).map(|p| div().truncate().child(p.clone())))
-                        .into_any_element(),
-                };
-                let is_text = item.content.text().is_some();
-                let pinned = item.pinned;
-                let transforms: Vec<(String, String)> = TRANSFORMS
-                    .iter()
-                    .filter(|t| **t != "plain")
-                    .map(|t| {
-                        let label = actions::find(&format!("text.{t}"))
-                            .map_or_else(|| (*t).to_string(), |a| a.label(lang).to_string());
-                        ((*t).to_string(), label)
-                    })
-                    .collect();
-                v_flex()
-                    .gap_3()
-                    .child(
-                        h_flex()
-                            .gap_1()
-                            .flex_wrap()
-                            .child(
-                                Button::new("p-paste")
-                                    .primary()
-                                    .xsmall()
-                                    .label(if pt { "Colar" } else { "Paste" })
-                                    .on_click(move |_, _, cx| app::pick_clip(id, false, cx)),
-                            )
-                            .when(is_text, |d| {
-                                d.child(
-                                    Button::new("p-plain")
-                                        .outline()
-                                        .xsmall()
-                                        .label(if pt { "Texto puro" } else { "Plain text" })
-                                        .on_click(move |_, _, cx| app::pick_clip(id, true, cx)),
-                                )
-                                .child(
-                                    Button::new("p-tf")
-                                        .outline()
-                                        .xsmall()
-                                        .label(if pt { "Transformar" } else { "Transform" })
-                                        .dropdown_caret(true)
-                                        .dropdown_menu(move |mut menu, _, _| {
-                                            for (t, label) in &transforms {
-                                                let t = t.clone();
-                                                menu = menu.item(
-                                                    PopupMenuItem::new(label.clone()).on_click(
-                                                        move |_, _, cx| {
-                                                            app::pick_clip_transformed(id, &t, cx)
-                                                        },
-                                                    ),
-                                                );
-                                            }
-                                            menu
-                                        }),
-                                )
-                            })
-                            .child(
-                                Button::new("p-pin")
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(if pinned { Lucide::PinOff } else { Lucide::Pin })
-                                    .accessibility_label(match (pinned, pt) {
-                                        (true, true) => "Desafixar",
-                                        (true, false) => "Unpin",
-                                        (false, true) => "Fixar",
-                                        (false, false) => "Pin",
-                                    })
-                                    .tooltip(if pinned {
-                                        if pt {
-                                            "Desafixar (Ctrl+P)"
-                                        } else {
-                                            "Unpin (Ctrl+P)"
-                                        }
-                                    } else if pt {
-                                        "Fixar (Ctrl+P)"
-                                    } else {
-                                        "Pin (Ctrl+P)"
-                                    })
-                                    .on_click(move |_, _, cx| app::toggle_pin(id, cx)),
-                            )
-                            .child(
-                                Button::new("p-del")
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(Lucide::Trash)
-                                    .accessibility_label(if pt {
-                                        "Apagar (Del)"
-                                    } else {
-                                        "Delete (Del)"
-                                    })
-                                    .tooltip(if pt { "Apagar (Del)" } else { "Delete (Del)" })
-                                    .on_click(move |_, _, cx| app::remove_clip(id, cx)),
-                            ),
-                    )
-                    .child(content)
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(meta),
-                    )
-                    .into_any_element()
-            }
-            None => div().into_any_element(),
+    /// The text under or instead of the picture: selectable, in the font
+    /// that keeps columns aligned.
+    fn selectable(&mut self, id: u64, text: &str, cx: &App) -> Div {
+        let t = cx.theme();
+        let shown = self.text_for(id, text);
+        div()
+            .w_full()
+            .min_w_0()
+            .whitespace_normal()
+            .text_sm()
+            .font_family("Cascadia Mono")
+            .cursor_text()
+            .child(base::SelectableText::new(("clip-text", id), shown).selection_color(t.selection))
+    }
+
+    /// The right side: what the item is, its buttons and its content.
+    fn detail(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+        let theme = cx.theme().clone();
+        let has_part = base::TextSelection::has_selection(window, cx);
+        let st = cx.global::<Keywright>();
+        let (pt, lang) = (st.pt(), st.lang);
+        let tr = move |en: &'static str, p: &'static str| if pt { p } else { en };
+        let item = st.history.get(id)?;
+        let pinned = item.pinned;
+        let is_text = item.content.text().is_some();
+        let rich = matches!(item.content, Content::Rich { .. });
+        let image = match &item.content {
+            Content::Image {
+                blob,
+                width,
+                height,
+                bytes,
+            } => Some((blob.clone(), *width, *height, *bytes)),
+            _ => None,
         };
+        let files = match &item.content {
+            Content::Files(f) => f.clone(),
+            _ => Vec::new(),
+        };
+        let text = item.any_text().map(str::to_string);
+        let mut meta = vec![ago(item.time, app::now_secs(), pt)];
+        meta.extend(item.source.clone());
 
-        let message = |text: String| {
+        let mut content = v_flex().w_full().gap_2();
+        if let Some((blob, w, h, bytes)) = &image {
+            meta.push(format!("{w} × {h}"));
+            meta.push(size_label(*bytes));
+            content = match self.image_for(blob, cx) {
+                Some(image) => content.child(
+                    img(ImageSource::Image(image))
+                        .max_w_full()
+                        .max_h(px(250.))
+                        .rounded(px(6.))
+                        .object_fit(ObjectFit::Contain),
+                ),
+                None => content.child(div().text_sm().text_color(theme.danger).child(tr(
+                    "The image is no longer in the vault.",
+                    "A imagem não está mais no cofre.",
+                ))),
+            };
+        }
+        if let Some(text) = &text {
+            if image.is_some() {
+                let copy = text.clone();
+                content = content.child(
+                    h_flex()
+                        .gap_1()
+                        .items_center()
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child(tr("Text in the image", "Texto na imagem")),
+                        )
+                        .child(
+                            Button::new("p-imgtext")
+                                .ghost()
+                                .xsmall()
+                                .icon(Lucide::Copy)
+                                .label(tr("Copy text", "Copiar texto"))
+                                .on_click(move |_, _, cx| {
+                                    super::menus::copy_text(copy.clone(), cx)
+                                }),
+                        ),
+                );
+            }
+            let s = keywright_core::text::stats(text);
+            meta.push(if pt {
+                format!("{} caracteres · {} linhas", s.chars, s.lines)
+            } else {
+                format!("{} characters · {} lines", s.chars, s.lines)
+            });
+            content = content.child(self.selectable(id, text, cx));
+            if s.chars > PREVIEW_CHARS {
+                content = content.child(widgets::muted(
+                    tr(
+                        "Showing the first 20,000 characters.",
+                        "Mostrando os primeiros 20.000 caracteres.",
+                    ),
+                    cx,
+                ));
+            }
+        }
+        if !files.is_empty() {
+            content = content.text_sm().children(
+                files
+                    .iter()
+                    .take(40)
+                    .map(|p| div().truncate().child(p.clone())),
+            );
+        }
+
+        let buttons = h_flex().gap_1().flex_wrap().items_center();
+        let buttons = if has_part {
+            buttons
+                .child(
+                    Button::new("p-part-copy")
+                        .primary()
+                        .xsmall()
+                        .icon(Lucide::Copy)
+                        .label(tr("Copy selection", "Copiar seleção"))
+                        .tooltip("Ctrl+C")
+                        .on_click(|_, window, cx| {
+                            Self::copy_part(window, cx);
+                        }),
+                )
+                .child(
+                    Button::new("p-part-paste")
+                        .xsmall()
+                        .label(tr("Paste selection", "Colar seleção"))
+                        .tooltip("Enter")
+                        .on_click(|_, window, cx| {
+                            Self::paste_part(window, cx);
+                        }),
+                )
+        } else {
+            let transforms: Vec<(&'static str, String)> = TRANSFORMS
+                .iter()
+                .filter(|t| **t != "plain")
+                .map(|t| {
+                    let label = actions::find(&format!("text.{t}"))
+                        .map_or_else(|| (*t).to_string(), |a| a.label(lang).to_string());
+                    (*t, label)
+                })
+                .collect();
+            buttons
+                .child(
+                    Button::new("p-paste")
+                        .primary()
+                        .xsmall()
+                        .label(tr("Paste", "Colar"))
+                        .tooltip("Enter")
+                        .on_click(move |_, _, cx| app::pick_clip(id, false, cx)),
+                )
+                .child(
+                    Button::new("p-copy")
+                        .xsmall()
+                        .label(tr("Copy", "Copiar"))
+                        .tooltip("Ctrl+C")
+                        .on_click(move |_, _, cx| app::copy_clip(id, cx)),
+                )
+                .when(rich, |d| {
+                    d.child(
+                        Button::new("p-plain")
+                            .xsmall()
+                            .label(tr("Plain text", "Texto puro"))
+                            .tooltip("Shift+Enter")
+                            .on_click(move |_, _, cx| app::pick_clip(id, true, cx)),
+                    )
+                })
+                .when(is_text, |d| {
+                    d.child(
+                        Button::new("p-tf")
+                            .xsmall()
+                            .label(tr("Transform", "Transformar"))
+                            .dropdown_caret(true)
+                            .dropdown_menu(move |mut menu, _, _| {
+                                for (t, label) in &transforms {
+                                    let t = *t;
+                                    menu = menu.item(PopupMenuItem::new(label.clone()).on_click(
+                                        move |_, _, cx| app::pick_clip_transformed(id, t, cx),
+                                    ));
+                                }
+                                menu
+                            }),
+                    )
+                })
+        };
+        let buttons = buttons
+            .child(div().flex_1())
+            .child(
+                Button::new("p-pin")
+                    .ghost()
+                    .xsmall()
+                    .icon(if pinned { Lucide::PinOff } else { Lucide::Pin })
+                    .accessibility_label(if pinned {
+                        tr("Unpin", "Desafixar")
+                    } else {
+                        tr("Pin", "Fixar")
+                    })
+                    .tooltip(if pinned {
+                        tr("Unpin (Ctrl+P)", "Desafixar (Ctrl+P)")
+                    } else {
+                        tr("Pin (Ctrl+P)", "Fixar (Ctrl+P)")
+                    })
+                    .on_click(move |_, _, cx| app::toggle_pin(id, cx)),
+            )
+            .child(
+                Button::new("p-del")
+                    .ghost()
+                    .xsmall()
+                    .icon(Lucide::Trash)
+                    .accessibility_label(tr("Delete (Del)", "Apagar (Del)"))
+                    .tooltip(tr("Delete (Del)", "Apagar (Del)"))
+                    .on_click(move |_, _, cx| app::remove_clip(id, cx)),
+            );
+        Some(
+            v_flex()
+                .size_full()
+                .child(div().w_full().p_2().child(buttons))
+                .child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .child(
+                            div()
+                                .id("clip-preview")
+                                .size_full()
+                                .pl_3()
+                                .pr_4()
+                                .pb_3()
+                                .overflow_y_scroll()
+                                .track_scroll(&self.preview_scroll)
+                                .child(content),
+                        )
+                        .child(widgets::bar("clip-preview-bar", &self.preview_scroll)),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .px_3()
+                        .py_1p5()
+                        .truncate()
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(meta.join(" · ")),
+                ),
+        )
+    }
+}
+
+impl Render for ClipboardView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let st = cx.global::<Keywright>();
+        let pt = st.pt();
+        let tr = move |en: &'static str, p: &'static str| if pt { p } else { en };
+        let enabled = st.settings.clipboard.enabled;
+        let paused = st.capture_paused;
+        let total = st.history.items.len();
+        let filters: Vec<(Filter, Option<Lucide>, &'static str)> = Filter::ALL
+            .into_iter()
+            .map(|f| (f, None, f.label(pt)))
+            .collect();
+        let me = cx.weak_entity();
+        let tabs = widgets::tabs("f", &filters, self.filter, cx, move |f, _, cx| {
+            let _ = me.update(cx, |this, cx| {
+                this.filter = f;
+                this.restart(cx);
+            });
+        });
+
+        let message = |text: &'static str| {
             div()
+                .flex_1()
                 .p_4()
                 .text_sm()
                 .text_color(theme.muted_foreground)
@@ -591,61 +712,61 @@ impl Render for ClipboardView {
                 .into_any_element()
         };
         let body: AnyElement = if !enabled {
-            message(
-                if pt {
-                    "O histórico está desligado. Ligue em Configurações → Área de transferência."
-                } else {
-                    "The history is off. Turn it on in Settings → Clipboard."
-                }
-                .into(),
-            )
-        } else if items.is_empty() {
+            message(tr(
+                "The history is off. Turn it on in Settings → Clipboard.",
+                "O histórico está desligado. Ligue em Configurações → Área de transferência.",
+            ))
+        } else if self.ids.is_empty() {
             message(if total == 0 {
-                if pt {
-                    "Nada copiado ainda. Copie algo (texto, print, arquivos) e aparece aqui."
-                } else {
-                    "Nothing copied yet. Copy something (text, a screenshot, files) and it shows up here."
-                }
-                .into()
-            } else if pt {
-                "Nada encontrado.".into()
+                tr(
+                    "Nothing copied yet. Text, screenshots and files show up here.",
+                    "Nada copiado ainda. Textos, prints e arquivos aparecem aqui.",
+                )
             } else {
-                "Nothing found.".into()
+                tr("Nothing found.", "Nada encontrado.")
             })
         } else {
+            let detail = self
+                .current()
+                .and_then(|id| self.detail(id, window, cx))
+                .unwrap_or_else(div);
+            let rows = uniform_list(
+                "clip-list",
+                self.ids.len(),
+                cx.processor(|this, range, _, cx| this.rows(range, cx)),
+            )
+            .track_scroll(&self.list)
+            .size_full()
+            .pl_2()
+            .pr_4()
+            .py_1();
             h_flex()
                 .flex_1()
                 .min_h_0()
                 .items_start()
                 .child(
-                    v_flex()
-                        .id("clip-list")
-                        .w(relative(0.55))
+                    div()
+                        .relative()
+                        .w(relative(0.46))
                         .h_full()
-                        .p_1()
-                        .overflow_y_scroll()
-                        .track_scroll(&self.scroll)
-                        .children(rows),
+                        .child(rows)
+                        .child(widgets::bar("clip-list-bar", &self.list)),
                 )
                 .child(
                     div()
-                        .id("clip-preview")
                         .flex_1()
                         .min_w_0()
                         .h_full()
-                        .p_3()
                         .border_l_1()
                         .border_color(theme.border)
-                        .overflow_y_scroll()
-                        .child(preview),
+                        .child(detail),
                 )
                 .into_any_element()
         };
-        let hint = if pt {
-            "Enter cola · Shift+Enter texto puro · Ctrl+1–9 cola rápido · Ctrl+P fixa · Del apaga · Tab filtra · Esc fecha"
-        } else {
-            "Enter paste · Shift+Enter plain · Ctrl+1–9 quick paste · Ctrl+P pin · Del delete · Tab filter · Esc close"
-        };
+        let hint = tr(
+            "Enter paste · Ctrl+C copy · select text to take a part · Tab filter · Esc close",
+            "Enter cola · Ctrl+C copia · selecione um trecho para levar só ele · Tab filtra · Esc fecha",
+        );
         super::frame(cx)
             // A click anywhere in the popup gives the keys back to the search
             // field, so Esc, arrows and typing keep working.
@@ -656,30 +777,28 @@ impl Render for ClipboardView {
                 }),
             )
             .child(
-                v_flex()
+                h_flex()
                     .p_2()
                     .gap_2()
+                    .items_center()
                     .border_b_1()
                     .border_color(theme.border)
+                    .child(widgets::chip(Lucide::Clipboard, Hue::Text, 26.))
                     .child(
-                        Input::new(&self.input)
-                            .appearance(false)
-                            .prefix(Icon::new(Lucide::Clipboard)),
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Input::new(&self.input).appearance(false)),
                     )
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            .child(chips)
-                            .child(div().flex_1())
-                            .when(paused, |d| {
-                                d.child(div().text_xs().text_color(theme.warning).child(if pt {
-                                    "Captura pausada"
-                                } else {
-                                    "Capture paused"
-                                }))
-                            }),
-                    ),
+                    .when(paused, |d| {
+                        d.child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.warning)
+                                .child(tr("Paused", "Pausado")),
+                        )
+                    })
+                    .child(tabs),
             )
             .child(body)
             .child(super::hint(hint, cx))
@@ -688,13 +807,12 @@ impl Render for ClipboardView {
 
 pub fn toggle(cx: &mut App) {
     let anchor = Anchor::from_setting(&cx.global::<Keywright>().settings.clipboard.position);
-    let options = super::popup_options_at(760., 460., anchor, cx);
+    let options = super::popup_options_at(860., 500., anchor, cx);
     super::toggle(Popup::Clipboard, options, cx, |window, cx| {
         cx.new(|cx| ClipboardView::new(window, cx))
     });
 }
 
-/// Right-click menu of a history item.
 /// Label of a "Paste as" format.
 fn paste_as_label(format: &str, pt: bool) -> &'static str {
     let (en, p) = match format {
@@ -709,6 +827,7 @@ fn paste_as_label(format: &str, pt: bool) -> &'static str {
     if pt { p } else { en }
 }
 
+/// Right-click menu of a history item.
 fn item_menu(
     mut menu: PopupMenu,
     window: &mut Window,

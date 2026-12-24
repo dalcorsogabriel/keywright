@@ -11,14 +11,13 @@ use keywright_core::accents::{self, AccentKey};
 use keywright_core::actions::ACTIONS;
 use keywright_core::i18n::Lang;
 use keywright_core::keyboard;
-use keywright_core::net::{Adapter, main_adapter};
 use keywright_core::usage::{Count, FORGOTTEN_AFTER};
-use keywright_core::{desks, dns, ring};
+use keywright_core::{desks, ring};
 
 use super::editors::sid;
 use super::{SettingsView, ago, pt, st, tr};
 use crate::ui::assets::Lucide;
-use crate::ui::widgets::{self, Tone, card, group, row};
+use crate::ui::widgets::{self, Tone, card, fact, group, row};
 use crate::win::app::{self, Keywright};
 use crate::win::tasks;
 
@@ -410,7 +409,7 @@ impl SettingsView {
                         }
                     },
                 )));
-            c = c.child(row(desks::label(&d.name, p), &desc, control, narrow, cx));
+            c = c.child(fact(desks::label(&d.name, p), &desc, control, narrow, cx));
         }
         c = c.child(
             form().child(field(&self.desk_name, 180.)).child(
@@ -513,155 +512,6 @@ impl SettingsView {
         )
     }
 
-    // --- DNS ---------------------------------------------------------------
-
-    pub(super) fn dns_card(
-        &self,
-        adapters: &[Adapter],
-        narrow: bool,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let p = pt(cx);
-        let k = cx.global::<Keywright>();
-        let busy = k.dns_busy;
-        let custom = k.settings.network.dns.clone();
-        let choices = tasks::dns_choices(&k.settings);
-        let main = main_adapter(adapters);
-        let current = main.and_then(|a| dns::current(&a.dns, a.manual_dns, &custom));
-        let mut c = card(cx);
-        if let Some(a) = main {
-            let used: Vec<String> = a.dns.iter().map(ToString::to_string).collect();
-            c = c.child(row(
-                tr(p, "In use now", "Em uso agora"),
-                &format!("{} · {}", a.name, used.join(", ")),
-                div().text_sm().child(match &current {
-                    Some(id) => dns::label(id, p),
-                    None => tr(p, "Set by hand", "Definido à mão").to_string(),
-                }),
-                narrow,
-                cx,
-            ));
-        }
-        for id in choices {
-            let mine = custom.iter().find(|x| x.name == id);
-            let desc = if id == dns::AUTO {
-                tr(
-                    p,
-                    "The servers your router gives.",
-                    "Os servidores que o seu roteador informa.",
-                )
-                .to_string()
-            } else if let Some(x) = mine {
-                x.servers.clone()
-            } else {
-                dns::PRESETS
-                    .iter()
-                    .find(|x| x.id == id)
-                    .map(|x| {
-                        let about = if p { x.pt } else { x.en };
-                        format!("{about} · {}, {}", x.servers[0], x.servers[1])
-                    })
-                    .unwrap_or_default()
-            };
-            let action = format!("dns.set:{id}");
-            let on = current.as_deref() == Some(id.as_str());
-            let go = action.clone();
-            let mut control = h_flex()
-                .gap_1()
-                .items_center()
-                .child(self.keys_control(&action, cx))
-                .child(
-                    Button::new(sid("dns-use", &id))
-                        .small()
-                        .loading(busy)
-                        .when(on, |b| b.primary())
-                        .when(!on, |b| b.outline())
-                        .label(if on {
-                            tr(p, "In use", "Em uso")
-                        } else {
-                            tr(p, "Use", "Usar")
-                        })
-                        .on_click(move |_, _, cx| {
-                            let go = go.clone();
-                            cx.defer(move |cx| {
-                                app::run_reported(&go, keywright_core::usage::Via::Menu, cx)
-                            });
-                        }),
-                );
-            if mine.is_some() {
-                let gone = id.clone();
-                control = control.child(trash(sid("dns-del", &id), p).on_click(move |_, _, cx| {
-                    let gone = gone.clone();
-                    app::update_settings(cx, move |s| {
-                        s.network.dns.retain(|x| x.name != gone);
-                        let action = format!("dns.set:{gone}");
-                        s.shortcuts.retain(|x| x.action != action);
-                    })
-                }));
-            }
-            c = c.child(row(&dns::label(&id, p), &desc, control, narrow, cx));
-        }
-        c = c.child(
-            form()
-                .child(field(&self.dns_name, 130.))
-                .child(field(&self.dns_servers, 200.))
-                .child(
-                    Button::new("dns-add")
-                        .primary()
-                        .small()
-                        .icon(Lucide::Plus)
-                        .label(tr(p, "Add", "Adicionar"))
-                        .on_click(cx.listener(|this, _, window, cx| this.add_dns(window, cx))),
-                ),
-        );
-        section(
-            "DNS",
-            tr(
-                p,
-                "Windows only lets an administrator change this, so it asks for permission at each switch. Keywright itself keeps running without administrator rights. Company networks may need their own DNS: Automatic goes back.",
-                "O Windows só deixa um administrador mudar isso, então pede permissão a cada troca. O Keywright em si continua sem direitos de administrador. Redes de empresa podem precisar do DNS delas: Automático volta ao normal.",
-            ),
-            c,
-            cx,
-        )
-    }
-
-    fn add_dns(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let p = pt(cx);
-        let name = self.dns_name.read(cx).value().trim().replace(':', " ");
-        let servers = self.dns_servers.read(cx).value().trim().to_string();
-        let taken = tasks::dns_choices(st(cx))
-            .iter()
-            .any(|i| i.eq_ignore_ascii_case(&name) || dns::label(i, p) == name);
-        if name.is_empty() || taken {
-            self.say(
-                tr(
-                    p,
-                    "That name is empty or already used.",
-                    "Esse nome está vazio ou já existe.",
-                ),
-                Tone::Danger,
-                cx,
-            );
-            return;
-        }
-        if let Err(e) = dns::parse_servers(&servers) {
-            self.say(
-                format!("{} {e}", tr(p, "Servers:", "Servidores:")),
-                Tone::Danger,
-                cx,
-            );
-            return;
-        }
-        app::update_settings(cx, move |s| {
-            s.network.dns.push(dns::Custom { name, servers })
-        });
-        for i in [&self.dns_name, &self.dns_servers] {
-            i.update(cx, |s, cx| s.set_value("", window, cx));
-        }
-        self.say(tr(p, "Added.", "Adicionado."), Tone::Success, cx);
-    }
-
     // --- Usage summary -----------------------------------------------------
 
     pub(super) fn usage_card(&self, narrow: bool, cx: &mut Context<Self>) -> Div {
@@ -725,7 +575,7 @@ impl SettingsView {
             cx,
         ));
         if on {
-            c = c.child(row(
+            c = c.child(fact(
                 tr(p, "Most used in 30 days", "Mais usados em 30 dias"),
                 if top.is_empty() {
                     tr(p, "Nothing counted yet.", "Nada contado ainda.")
@@ -762,7 +612,7 @@ impl SettingsView {
                 }
                 s
             };
-            c = c.child(row(
+            c = c.child(fact(
                 tr(p, "Shortcuts you forgot", "Atalhos que você esqueceu"),
                 &text,
                 div(),
@@ -770,7 +620,7 @@ impl SettingsView {
                 cx,
             ));
             if !faster.is_empty() {
-                c = c.child(row(
+                c = c.child(fact(
                     tr(p, "Faster with the keys", "Mais rápido pelas teclas"),
                     &faster,
                     div(),

@@ -2,6 +2,8 @@
 //! Hyper is held alone for a moment (and goes away on release), or on demand
 //! from the palette.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -10,6 +12,9 @@ use keywright_core::keyboard::Chord;
 
 use super::{Popup, widgets};
 use crate::win::app::Keywright;
+
+/// The sheet on screen was opened by holding Hyper.
+static HELD: AtomicBool = AtomicBool::new(false);
 
 pub struct Sheet {
     /// Opened by holding Hyper (closes on release) rather than on demand.
@@ -28,7 +33,7 @@ impl super::Navigable for Sheet {
 }
 
 impl Render for Sheet {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.theme().clone();
         let st = cx.global::<Keywright>();
         // Shortcuts limited to another app don't apply here; one limited to
@@ -64,32 +69,55 @@ impl Render for Sheet {
             Group::Audio,
             Group::Macros,
             Group::Tools,
+            Group::Network,
             Group::System,
         ];
-        let columns: Vec<AnyElement> = groups
-            .iter()
-            .filter(|g| entries.iter().any(|e| e.0 == **g))
-            .map(|g| {
-                v_flex()
-                    .gap_1()
-                    .min_w(px(250.))
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(t.primary)
-                            .child(g.label(st.lang).to_uppercase()),
-                    )
-                    .children(entries.iter().filter(|e| e.0 == *g).map(|(_, name, keys)| {
-                        h_flex()
-                            .gap_2()
-                            .justify_between()
-                            .child(div().text_sm().truncate().child(name.clone()))
-                            .child(widgets::keys(keys, cx))
-                    }))
-                    .into_any_element()
-            })
-            .collect();
+        // Each group goes to the shortest column so far.
+        let count = if window.viewport_size().width < px(760.) {
+            2
+        } else {
+            3
+        };
+        let mut columns: Vec<(usize, Vec<AnyElement>)> =
+            (0..count).map(|_| (0, Vec::new())).collect();
+        for g in groups {
+            let rows: Vec<&(Group, String, String)> = entries.iter().filter(|e| e.0 == g).collect();
+            if rows.is_empty() {
+                continue;
+            }
+            let height = rows.len() + 2;
+            let block = v_flex()
+                .gap_1()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(t.primary)
+                        .child(g.label(st.lang)),
+                )
+                .children(rows.into_iter().map(|(_, name, keys)| {
+                    h_flex()
+                        .gap_2()
+                        .justify_between()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_xs()
+                                .truncate()
+                                .child(name.clone()),
+                        )
+                        .child(widgets::keys(&keys.replacen("Hyper + ", "", 1), cx))
+                }))
+                .into_any_element();
+            if let Some(c) = columns.iter_mut().min_by_key(|c| c.0) {
+                c.0 += height;
+                c.1.push(block);
+            }
+        }
+        let columns = columns
+            .into_iter()
+            .map(|(_, blocks)| v_flex().flex_1().min_w_0().gap_4().children(blocks));
         let kb = &st.settings.keyboard;
         let accents: Option<String> = (kb.accents && kb.hyper_key != "none" && !kb.advanced_file)
             .then(|| {
@@ -106,17 +134,11 @@ impl Render for Sheet {
             "Accents: Hyper + Alt + letter, again for the next one",
             "Acentos: Hyper + Alt + letra, de novo para o próximo",
         );
-        let title = st.tr("Hyper shortcuts", "Atalhos Hyper");
+        let title = st.tr("Hyper +", "Hyper +");
         let hint = if self.auto {
-            st.tr(
-                "Release Hyper to close · change them in Settings → Shortcuts",
-                "Solte o Hyper para fechar · mude em Configurações → Atalhos",
-            )
+            st.tr("Release Hyper to close", "Solte o Hyper para fechar")
         } else {
-            st.tr(
-                "Esc to close · change them in Settings → Shortcuts",
-                "Esc para fechar · mude em Configurações → Atalhos",
-            )
+            st.tr("Esc to close", "Esc para fechar")
         };
         super::frame(cx)
             .p_4()
@@ -136,9 +158,8 @@ impl Render for Sheet {
                 div()
                     .id("sheet-cols")
                     .flex()
-                    .flex_wrap()
-                    .gap_x_8()
-                    .gap_y_4()
+                    .items_start()
+                    .gap_8()
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
@@ -165,12 +186,12 @@ impl Render for Sheet {
 }
 
 fn options(focus: bool, cx: &App) -> WindowOptions {
-    let mut o = super::popup_options(860., 520., cx);
+    let mut o = super::popup_options(900., 560., cx);
     o.focus = focus;
     if let Some(d) = cx.primary_display() {
         let b = d.bounds();
-        let w = (b.size.width - px(40.)).min(px(860.));
-        let h = (b.size.height - px(80.)).min(px(520.));
+        let w = (b.size.width - px(40.)).min(px(900.));
+        let h = (b.size.height - px(80.)).min(px(560.));
         o.window_bounds = Some(WindowBounds::Windowed(Bounds::centered(
             None,
             size(w, h),
@@ -185,6 +206,7 @@ pub fn show(manual: bool, cx: &mut App) {
     if super::is_open(Popup::Sheet, cx) {
         return;
     }
+    HELD.store(!manual, Ordering::Relaxed);
     super::show(Popup::Sheet, options(manual, cx), cx, move |window, cx| {
         cx.new(|cx| {
             let sub = manual.then(|| {
@@ -211,17 +233,10 @@ pub fn hide(cx: &mut App) {
     super::close(Popup::Sheet, cx);
 }
 
-/// Hyper released: close the sheet if holding Hyper opened it.
+/// Hyper released: close the sheet if holding Hyper opened it, also when
+/// its window is still on the way.
 pub fn hide_auto(cx: &mut App) {
-    let Some(h) = cx.global::<Keywright>().windows.get(&Popup::Sheet).copied() else {
-        return;
-    };
-    let auto = h
-        .update(cx, |view, _, cx| {
-            view.downcast::<Sheet>().is_ok_and(|s| s.read(cx).auto)
-        })
-        .unwrap_or(true);
-    if auto {
+    if HELD.swap(false, Ordering::Relaxed) {
         hide(cx);
     }
 }

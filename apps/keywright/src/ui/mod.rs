@@ -460,11 +460,11 @@ pub fn frame(cx: &App) -> Div {
     let t = cx.theme();
     v_flex()
         .size_full()
-        .bg(t.popover.opacity(0.94))
+        .bg(t.popover.opacity(0.96))
         .text_color(t.foreground)
         .border_1()
         .border_color(t.border)
-        .rounded(px(8.))
+        .rounded(px(12.))
         .overflow_hidden()
 }
 

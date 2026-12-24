@@ -13,13 +13,14 @@ use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, TitleBar, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use keywright_core::settings::{Launcher, Settings};
 
 use super::Popup;
 use super::assets::Lucide;
+use super::theme::{self, Hue};
 use super::widgets::{self, Tone};
 use crate::win::app::{self, Keywright};
 pub(crate) use pages::ago;
@@ -36,13 +37,111 @@ pub enum Page {
     Macros,
     Audio,
     Search,
+    Network,
     System,
     General,
     About,
 }
 
+/// An entry of the sidebar: one part of the app, with one or more pages.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Section {
+    Home,
+    Keyboard,
+    Text,
+    Windows,
+    Macros,
+    Audio,
+    Files,
+    Network,
+    Pc,
+    Settings,
+}
+
+impl Section {
+    const ALL: [Section; 10] = [
+        Section::Home,
+        Section::Keyboard,
+        Section::Text,
+        Section::Windows,
+        Section::Macros,
+        Section::Audio,
+        Section::Files,
+        Section::Network,
+        Section::Pc,
+        Section::Settings,
+    ];
+
+    fn pages(self) -> &'static [Page] {
+        match self {
+            Section::Home => &[Page::Home],
+            Section::Keyboard => &[Page::Shortcuts, Page::Keyboard, Page::Launchers],
+            Section::Text => &[Page::Clipboard, Page::Snippets],
+            Section::Windows => &[Page::Windows],
+            Section::Macros => &[Page::Macros],
+            Section::Audio => &[Page::Audio],
+            Section::Files => &[Page::Search],
+            Section::Network => &[Page::Network],
+            Section::Pc => &[Page::System],
+            Section::Settings => &[Page::General, Page::About],
+        }
+    }
+
+    fn title(self, p: bool) -> &'static str {
+        match self {
+            Section::Home => tr(p, "Home", "Início"),
+            Section::Keyboard => tr(p, "Keyboard & mouse", "Teclado e mouse"),
+            Section::Text => tr(p, "Clipboard & text", "Cópias e textos"),
+            Section::Windows => tr(p, "Windows", "Janelas"),
+            Section::Macros => "Macros",
+            Section::Audio => tr(p, "Sound", "Som"),
+            Section::Files => tr(p, "Files", "Arquivos"),
+            Section::Network => tr(p, "Network", "Rede"),
+            Section::Pc => tr(p, "This PC", "Este PC"),
+            Section::Settings => tr(p, "Settings", "Ajustes"),
+        }
+    }
+
+    fn icon(self) -> Lucide {
+        match self {
+            Section::Home => Lucide::House,
+            Section::Keyboard => Lucide::Keyboard,
+            Section::Text => Lucide::Clipboard,
+            Section::Windows => Lucide::AppWindow,
+            Section::Macros => Lucide::Play,
+            Section::Audio => Lucide::Volume2,
+            Section::Files => Lucide::FolderSearch,
+            Section::Network => Lucide::Network,
+            Section::Pc => Lucide::Monitor,
+            Section::Settings => Lucide::Settings,
+        }
+    }
+
+    fn hue(self) -> Hue {
+        match self {
+            Section::Home => Hue::Home,
+            Section::Keyboard => Hue::Keyboard,
+            Section::Text => Hue::Text,
+            Section::Windows => Hue::Windows,
+            Section::Macros => Hue::Macros,
+            Section::Audio => Hue::Sound,
+            Section::Files => Hue::Files,
+            Section::Network => Hue::Network,
+            Section::Pc => Hue::Pc,
+            Section::Settings => Hue::Settings,
+        }
+    }
+}
+
 impl Page {
-    pub const ALL: [Page; 13] = [
+    fn section(self) -> Section {
+        Section::ALL
+            .into_iter()
+            .find(|s| s.pages().contains(&self))
+            .unwrap_or(Section::Home)
+    }
+
+    pub const ALL: [Page; 14] = [
         Page::Home,
         Page::Shortcuts,
         Page::Keyboard,
@@ -53,6 +152,7 @@ impl Page {
         Page::Macros,
         Page::Audio,
         Page::Search,
+        Page::Network,
         Page::System,
         Page::General,
         Page::About,
@@ -70,6 +170,7 @@ impl Page {
             Page::Macros => "macros",
             Page::Audio => "audio",
             Page::Search => "search",
+            Page::Network => "network",
             Page::System => "system",
             Page::General => "general",
             Page::About => "about",
@@ -80,97 +181,22 @@ impl Page {
         Page::ALL.into_iter().find(|p| p.id() == id)
     }
 
-    fn icon(self) -> Lucide {
-        match self {
-            Page::Home => Lucide::House,
-            Page::Shortcuts => Lucide::Command,
-            Page::Keyboard => Lucide::Keyboard,
-            Page::Launchers => Lucide::Rocket,
-            Page::Windows => Lucide::AppWindow,
-            Page::Clipboard => Lucide::Clipboard,
-            Page::Snippets => Lucide::WandSparkles,
-            Page::Macros => Lucide::Repeat,
-            Page::Audio => Lucide::Volume2,
-            Page::Search => Lucide::FolderSearch,
-            Page::System => Lucide::Server,
-            Page::General => Lucide::Settings,
-            Page::About => Lucide::Info,
-        }
-    }
-
     pub fn title(self, pt: bool) -> &'static str {
         let (en, p) = match self {
             Page::Home => ("Home", "Início"),
             Page::Shortcuts => ("Shortcuts", "Atalhos"),
             Page::Keyboard => ("Keys & mouse", "Teclas e mouse"),
-            Page::Launchers => ("App shortcuts", "Atalhos de apps"),
+            Page::Launchers => ("Apps", "Apps"),
             Page::Windows => ("Windows", "Janelas"),
             Page::Clipboard => ("Clipboard", "Área de transferência"),
             Page::Snippets => ("Snippets", "Snippets"),
             Page::Macros => ("Macros", "Macros"),
-            Page::Audio => ("Audio", "Áudio"),
+            Page::Audio => ("Sound", "Som"),
             Page::Search => ("Search & shelf", "Busca e prateleira"),
-            Page::System => ("System & network", "Sistema e rede"),
+            Page::Network => ("Network", "Rede"),
+            Page::System => ("This PC", "Este PC"),
             Page::General => ("General", "Geral"),
-            Page::About => ("About & privacy", "Sobre e privacidade"),
-        };
-        if pt { p } else { en }
-    }
-
-    fn blurb(self, pt: bool) -> &'static str {
-        let (en, p) = match self {
-            Page::Home => (
-                "What is on, what to try first, and anything that needs your attention.",
-                "O que está ligado, o que testar primeiro e o que precisa da sua atenção.",
-            ),
-            Page::Shortcuts => (
-                "Every Keywright command and its keys. Click the keys of a command, then press the new combination.",
-                "Todos os comandos do Keywright e suas teclas. Clique nas teclas de um comando e pressione a nova combinação.",
-            ),
-            Page::Keyboard => (
-                "The Hyper key, accents, the mouse ring and key remaps.",
-                "A tecla Hyper, os acentos, o menu no mouse e o remapeamento de teclas.",
-            ),
-            Page::Launchers => (
-                "Open, switch to or hide any program with a shortcut.",
-                "Abra, alterne ou esconda qualquer programa com um atalho.",
-            ),
-            Page::Windows => (
-                "Move and resize any window with a modifier and the mouse, with magnetic edges and zones, and save whole desks.",
-                "Mova e redimensione qualquer janela com um modificador e o mouse, com bordas magnéticas e zonas, e salve mesas inteiras.",
-            ),
-            Page::Clipboard => (
-                "History of what you copy: text, images and files, encrypted on this PC.",
-                "Histórico do que você copia: textos, imagens e arquivos, criptografado neste PC.",
-            ),
-            Page::Snippets => (
-                "Type a short trigger anywhere and it turns into longer text.",
-                "Digite um gatilho curto em qualquer lugar e ele vira um texto maior.",
-            ),
-            Page::Macros => (
-                "Record keyboard and mouse steps once, then replay them with a shortcut.",
-                "Grave passos de teclado e mouse uma vez e repita com um atalho.",
-            ),
-            Page::Audio => (
-                "Volume per app, output devices and microphone.",
-                "Volume por app, saídas de som e microfone.",
-            ),
-            Page::Search => (
-                "Find files instantly through Everything, and keep files at hand on the shelf.",
-                "Ache arquivos na hora pelo Everything e deixe arquivos à mão na prateleira.",
-            ),
-            Page::System => (
-                "This PC, its network, ports and DNS, a connection test, and quick system commands.",
-                "Este PC, sua rede, portas e DNS, um teste de conexão e comandos rápidos do sistema.",
-            ),
-            Page::General => (
-                "Language, look, startup and backups.",
-                "Idioma, aparência, inicialização e backups.",
-            ),
-            Page::About => (
-                "Version, privacy, where your data lives and diagnostics.",
-                "Versão, privacidade, onde ficam seus dados e diagnóstico.",
-            ),
+            Page::About => ("About", "Sobre"),
         };
         if pt { p } else { en }
     }
@@ -216,8 +242,8 @@ pub struct SettingsView {
     overlaps: Option<Vec<keywright_core::coexist::Overlap>>,
     /// System page snapshot, read when the page opens.
     system: Option<system::Snapshot>,
-    /// Network generation the snapshot was read at.
-    system_gen: u64,
+    /// The network tools, alive while their page is open.
+    network: Option<Entity<super::network::NetworkView>>,
 
     // Shortcuts page.
     filter: Entity<InputState>,
@@ -231,10 +257,6 @@ pub struct SettingsView {
 
     // Windows page: name for a saved desk.
     desk_name: Entity<InputState>,
-
-    // System page: a DNS of the user's own.
-    dns_name: Entity<InputState>,
-    dns_servers: Entity<InputState>,
 
     // App shortcuts page.
     launcher: Option<Launcher>,
@@ -338,7 +360,7 @@ impl SettingsView {
             outputs: None,
             overlaps: None,
             system: None,
-            system_gen: 0,
+            network: None,
             filter,
             remap_from: field(tr(p, "Key, e.g. f1", "Tecla, ex.: f1"), window, cx),
             remap_to: field(
@@ -370,20 +392,6 @@ impl SettingsView {
                     p,
                     "Name (optional), e.g. Work",
                     "Nome (opcional), ex.: Trabalho",
-                ),
-                window,
-                cx,
-            ),
-            dns_name: field(
-                tr(p, "Name, e.g. Office", "Nome, ex.: Escritório"),
-                window,
-                cx,
-            ),
-            dns_servers: field(
-                tr(
-                    p,
-                    "Servers, e.g. 10.0.0.2, 10.0.0.3",
-                    "Servidores, ex.: 10.0.0.2, 10.0.0.3",
                 ),
                 window,
                 cx,
@@ -489,6 +497,7 @@ impl SettingsView {
             self.outputs = None;
             self.overlaps = None;
             self.system = None;
+            self.network = None;
             self.scroll_top();
             if page == Page::Launchers {
                 cx.defer(app::refresh_apps);
@@ -577,7 +586,7 @@ impl SettingsView {
                     div()
                         .text_sm()
                         .text_color(t.muted_foreground)
-                        .child(format!("· {}", self.page.title(p))),
+                        .child(format!("· {}", self.page.section().title(p))),
                 ),
         )
     }
@@ -585,71 +594,59 @@ impl SettingsView {
     fn sidebar(&self, compact: bool, p: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let t = cx.theme().clone();
         let paused = cx.global::<Keywright>().paused;
-        // Scrolls when the window is too short for every page (1366x768
-        // with a short window).
+        let now = self.page.section();
+        // Scrolls when the window is too short for every entry.
         let mut col = v_flex()
             .id("settings-nav")
             .overflow_y_scroll()
             .h_full()
             .flex_shrink_0()
-            .w(px(if compact { 58. } else { 212. }))
+            .w(px(side_width(compact)))
             .px_2()
-            .py_2()
-            .gap_0p5()
-            .border_r_1()
-            .border_color(t.border.opacity(0.7))
-            .bg(t.sidebar.opacity(0.55));
-        for (i, page) in Page::ALL.into_iter().enumerate() {
-            let active = page == self.page;
-            let go = cx.listener(move |this, _, _, cx| this.go(page, cx));
-            if compact {
-                col = col.child(
-                    Button::new(("nav", i))
-                        .ghost()
-                        .icon(page.icon())
-                        .accessibility_label(page.title(p))
-                        .tooltip(page.title(p))
-                        .when(active, |b| b.primary())
-                        .on_click(go),
-                );
-            } else {
-                col = col.child(
-                    h_flex()
-                        .id(("nav", i))
-                        .role(Role::Tab)
-                        .aria_label(page.title(p))
-                        .aria_selected(active)
-                        .w_full()
-                        .gap_2p5()
-                        .px_2p5()
-                        .py_1p5()
-                        .rounded(px(6.))
-                        .text_sm()
-                        .cursor_pointer()
-                        .when(active, |d| {
-                            d.bg(t.list_active)
-                                .font_weight(FontWeight::MEDIUM)
-                                .border_l_2()
-                                .border_color(t.primary)
-                        })
-                        .when(!active, |d| d.hover(|d| d.bg(t.secondary_hover)))
-                        .child(Icon::new(page.icon()).text_color(if active {
-                            t.primary
-                        } else {
-                            t.muted_foreground
-                        }))
-                        .child(div().flex_1().min_w_0().truncate().child(page.title(p)))
-                        .on_click(go),
-                );
-            }
-            if matches!(page, Page::Home | Page::Launchers | Page::Search) {
-                col = col.child(div().h(px(1.)).mx_2().my_1().bg(t.border.opacity(0.6)));
-            }
+            .pt_1()
+            .pb_2()
+            .gap_0p5();
+        for (i, section) in Section::ALL.into_iter().enumerate() {
+            let active = section == now;
+            let title = section.title(p);
+            let entry = h_flex()
+                .id(("nav", i))
+                .role(Role::Tab)
+                .aria_label(title)
+                .aria_selected(active)
+                .w_full()
+                .gap_2p5()
+                .px_2()
+                .py_1p5()
+                .rounded(px(10.))
+                .text_sm()
+                .cursor_pointer()
+                .when(active, |d| {
+                    d.bg(t.background)
+                        .shadow_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                })
+                .when(!active, |d| d.hover(|d| d.bg(t.secondary)))
+                .child(widgets::chip(section.icon(), section.hue(), 26.))
+                .when(compact, |d| {
+                    d.justify_center().tooltip(move |window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(title).build(window, cx)
+                    })
+                })
+                .when(!compact, |d| {
+                    d.child(div().flex_1().min_w_0().truncate().child(title))
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.page.section() != section {
+                        this.go(section.pages()[0], cx);
+                    }
+                }));
+            col = col.child(entry);
         }
-        let state = if paused {
-            tr(p, "Paused", "Pausado")
+        let (dot, state) = if paused {
+            (t.warning, tr(p, "Paused", "Pausado"))
         } else {
-            tr(p, "Running", "Ativo")
+            (t.success, tr(p, "Running", "Ativo"))
         };
         col.child(div().flex_1()).when(!compact, |c| {
             c.child(
@@ -659,33 +656,57 @@ impl SettingsView {
                     .items_center()
                     .text_xs()
                     .text_color(t.muted_foreground)
-                    .child(div().size(px(7.)).rounded_full().bg(if paused {
-                        t.warning
-                    } else {
-                        t.success
-                    }))
-                    .child(format!("{state} · v{}", keywright_core::VERSION)),
+                    .child(div().size(px(7.)).rounded_full().bg(dot))
+                    .child(format!("{state} · {}", keywright_core::VERSION)),
             )
         })
     }
 
+    /// The name of the section, and tabs when it has several pages.
     fn header(&mut self, p: bool, cx: &mut Context<Self>) -> Div {
-        let t = cx.theme().clone();
-        let mut head = v_flex()
-            .gap_1()
-            .child(
-                h_flex()
-                    .gap_2()
-                    .items_center()
-                    .child(Icon::new(self.page.icon()).text_color(t.primary))
-                    .child(
-                        div()
-                            .text_xl()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.page.title(p)),
-                    ),
-            )
-            .child(widgets::muted(self.page.blurb(p), cx));
+        let section = self.page.section();
+        let pages = section.pages();
+        let mut head = v_flex().gap_3().child(
+            h_flex()
+                .gap_3()
+                .items_center()
+                .child(
+                    div()
+                        .flex_1()
+                        .text_2xl()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(section.title(p)),
+                )
+                .when(self.page == Page::Network, |d| {
+                    d.child(
+                        Button::new("net-keys")
+                            .ghost()
+                            .small()
+                            .icon(Lucide::Keyboard)
+                            .label(tr(p, "Shortcuts", "Atalhos"))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.go(Page::Shortcuts, cx);
+                                this.filter.update(cx, |f, cx| {
+                                    f.set_value(Section::Network.title(p), window, cx)
+                                });
+                            })),
+                    )
+                }),
+        );
+        if pages.len() > 1 {
+            let items: Vec<(Page, Option<Lucide>, &'static str)> =
+                pages.iter().map(|x| (*x, None, x.title(p))).collect();
+            let me = cx.weak_entity();
+            head = head.child(widgets::tabs(
+                "page-tab",
+                &items,
+                self.page,
+                cx,
+                move |page, _, cx| {
+                    let _ = me.update(cx, |this, cx| this.go(page, cx));
+                },
+            ));
+        }
         if let Some((msg, tone)) = &self.status {
             let tone = match tone {
                 Tone::Info => Tone::Info,
@@ -695,7 +716,6 @@ impl SettingsView {
             };
             head = head.child(
                 h_flex()
-                    .mt_2()
                     .gap_1()
                     .items_start()
                     .child(div().flex_1().min_w_0().child(widgets::note(msg, tone, cx)))
@@ -763,14 +783,16 @@ fn apply_shortcut(action: &str, keys: &str, cx: &mut App) -> (String, Tone) {
     }
 }
 
+fn side_width(compact: bool) -> f32 {
+    if compact { 58. } else { 196. }
+}
+
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = pt(cx);
         let width = window.viewport_size().width;
         let compact = width < px(760.);
-        let side = if compact { 58. } else { 212. };
-        let narrow = width - px(side) < px(620.);
-        let t = cx.theme().clone();
+        let narrow = width - px(side_width(compact)) < px(620.);
         let header = self.header(p, cx);
         let body = match self.page {
             Page::Home => self.home(narrow, window, cx),
@@ -783,19 +805,64 @@ impl Render for SettingsView {
             Page::Macros => self.macros(narrow, window, cx),
             Page::Audio => self.audio(narrow, window, cx),
             Page::Search => self.search(narrow, window, cx),
+            Page::Network => div(),
             Page::System => self.system(narrow, window, cx),
             Page::General => self.general(narrow, window, cx),
             Page::About => self.about(narrow, window, cx),
         };
-        // Every page lists its own commands too, with keys and a Run button.
-        let body = match self.section_shortcuts(self.page, narrow, cx) {
-            Some(keys) => body.child(keys),
-            None => body,
+        let side = px(if narrow { 14. } else { 24. });
+        let content = if self.page == Page::Network {
+            // The tools fill the window and scroll on their own.
+            let tools = self
+                .network
+                .get_or_insert_with(|| {
+                    cx.new(|cx| super::network::NetworkView::new(true, window, cx))
+                })
+                .clone();
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .child(div().px(side).pt_4().child(header))
+                .child(div().flex_1().min_h_0().px(side - px(12.)).child(tools))
+                .into_any_element()
+        } else {
+            // Every page lists its own commands too, with keys and a Run
+            // button.
+            let body = match self.section_shortcuts(self.page, narrow, cx) {
+                Some(keys) => body.child(keys),
+                None => body,
+            };
+            div()
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .child(
+                    div()
+                        .id("settings-page")
+                        .size_full()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.scroll)
+                        .child(
+                            v_flex()
+                                .w_full()
+                                .max_w(px(880.))
+                                .px(side)
+                                .pt_4()
+                                .pb_10()
+                                .gap_5()
+                                .child(header)
+                                .child(body),
+                        ),
+                )
+                .child(widgets::bar("settings-bar", &self.scroll))
+                .into_any_element()
         };
         v_flex()
             .size_full()
-            .bg(t.background.opacity(0.9))
-            .text_color(t.foreground)
+            .bg(theme::window(cx))
+            .text_color(cx.theme().foreground)
             .child(self.title_bar(p, cx))
             .child(
                 h_flex()
@@ -804,26 +871,7 @@ impl Render for SettingsView {
                     .w_full()
                     .items_start()
                     .child(self.sidebar(compact, p, cx))
-                    .child(
-                        div()
-                            .id("settings-page")
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.scroll)
-                            .child(
-                                v_flex()
-                                    .w_full()
-                                    .max_w(px(920.))
-                                    .px(px(if narrow { 14. } else { 28. }))
-                                    .pt_5()
-                                    .pb_10()
-                                    .gap_5()
-                                    .child(header)
-                                    .child(body),
-                            ),
-                    ),
+                    .child(content),
             )
     }
 }

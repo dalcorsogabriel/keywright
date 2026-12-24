@@ -4,7 +4,7 @@
 //! app as [`Event::Task`].
 
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui_kit::*;
 use keywright_core::clip::Content;
@@ -28,7 +28,11 @@ pub enum Done {
     /// Windows' administrator prompt.
     DnsSet(String, Result<bool, String>),
     ScreenText(Result<Option<String>, ocr::Failed>),
+    /// Text read from the history image with this id.
+    ImageText(u64, Result<String, ocr::Failed>),
     OcrLanguages(Vec<(String, String)>),
+    /// One round of tests of the watched servers.
+    Watched(keywright_core::watch::Online, super::live::Round),
 }
 
 /// The connection check.
@@ -53,7 +57,9 @@ pub fn done(d: Done, cx: &mut App) {
         }
         Done::DnsSet(id, r) => dns_done(&id, r, cx),
         Done::ScreenText(r) => screen_text_done(r, cx),
+        Done::ImageText(id, r) => image_text_done(id, r, cx),
         Done::OcrLanguages(l) => cx.global_mut::<Keywright>().ocr_languages = Some(l),
+        Done::Watched(online, round) => super::watching::tested(online, round, cx),
     }
     cx.refresh_windows();
 }
@@ -256,10 +262,9 @@ pub fn desk_delete(name: &str, cx: &mut App) {
 
 // --- Network ---------------------------------------------------------------
 
-/// Opens the network window on its check tab and measures (D-038).
+/// Opens the network window and measures (D-038).
 pub fn check_network(cx: &mut App) -> Ran {
-    cx.global_mut::<Keywright>().check_tab = true;
-    ui::network::show(cx);
+    ui::network::open(ui::network::Tab::Overview, None, cx);
     start_check(cx);
     Ok("checking the connection".into())
 }
@@ -332,7 +337,7 @@ fn switch_dns(index: u32, servers: &[std::net::IpAddr]) -> Result<bool, String> 
         if applied() {
             return Ok(true);
         }
-        std::thread::sleep(std::time::Duration::from_millis(300));
+        std::thread::sleep(Duration::from_millis(300));
     }
     Err("Windows kept the previous servers".into())
 }
@@ -371,7 +376,7 @@ pub fn copy_screen_text(area: Option<Rect>, cx: &mut App) -> Ran {
             "Drag over the text · Esc cancels",
             "Arraste sobre o texto · Esc cancela",
         ),
-        accent: ui::theme::ACCENT_RGB,
+        accent: ui::theme::accent_rgb(),
     };
     let events = st.events.clone();
     ocr::start(options, move |r| {
@@ -421,6 +426,78 @@ fn screen_text_done(r: Result<Option<String>, ocr::Failed>, cx: &mut App) {
         }
     };
     ui::osd::show(&msg, cx);
+}
+
+/// Pause between two images of the backlog, so reading an old history never
+/// shows as load.
+const READ_EVERY: Duration = Duration::from_secs(2);
+/// Longest text kept for one image.
+const MAX_IMAGE_TEXT: usize = 10_000;
+
+/// Whether [`read_images`] is busy, or gave up for this run.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ImageReader {
+    #[default]
+    Idle,
+    Busy,
+    /// Windows has no language to read with.
+    Off,
+}
+
+/// Reads the text of the newest history image that was not read yet, then
+/// of the next one, one at a time (D-047). Everything stays on this PC.
+pub fn read_images(cx: &mut App) {
+    let st = cx.global_mut::<Keywright>();
+    let c = &st.settings.clipboard;
+    if st.image_reader != ImageReader::Idle || !(c.enabled && c.images && c.image_text) {
+        return;
+    }
+    let Some((id, blob)) = st.history.unread_image() else {
+        return;
+    };
+    st.image_reader = ImageReader::Busy;
+    let png = st.store.load_blob(&blob);
+    let language = st.settings.screen_text.language.clone();
+    background(cx, move || {
+        let r = match png {
+            Some(png) => ocr::read_picture(&png, &language),
+            None => Ok(String::new()),
+        };
+        Done::ImageText(id, r)
+    });
+}
+
+fn image_text_done(id: u64, r: Result<String, ocr::Failed>, cx: &mut App) {
+    let st = cx.global_mut::<Keywright>();
+    let text = match r {
+        Ok(t) => t,
+        Err(ocr::Failed::NoLanguage) => {
+            st.image_reader = ImageReader::Off;
+            st.log.line("image text: no recognition language installed");
+            return;
+        }
+        Err(ocr::Failed::Other(e)) => {
+            st.log.line(&format!("image text: {e}"));
+            String::new()
+        }
+    };
+    // A screenshot can show a card number or a token: such a text is not
+    // kept, like a copied one.
+    let private = st.settings.clipboard.skip_sensitive
+        && keywright_core::clip::sensitive_inside(&text).is_some();
+    let text = if private {
+        String::new()
+    } else {
+        text.chars().take(MAX_IMAGE_TEXT).collect()
+    };
+    st.history.set_seen(id, text);
+    st.image_reader = ImageReader::Idle;
+    app::schedule_save(app::Saved::History, cx);
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(READ_EVERY).await;
+        cx.update(read_images);
+    })
+    .detach();
 }
 
 /// Asks Windows once which languages it can read.

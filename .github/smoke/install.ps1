@@ -31,11 +31,16 @@ $i = Start-Process $home1 '--background' -PassThru; if (-not (Up)) { $fails.Add(
 Finish 'quiet install over a running copy' $setup 'install --quiet'
 if (-not $i.HasExited) { $fails.Add('quiet install left the old copy running') }
 if (-not (Up)) { $fails.Add('quiet install did not start the program again') }
+# The network tools have an entry of their own.
+$net = Join-Path ([Environment]::GetFolderPath('Programs')) 'Keywright Network.lnk'
+if (-not (Test-Path $net)) { $fails.Add('no Start menu entry for the network tools') }
+else { $s = (New-Object -ComObject WScript.Shell).CreateShortcut($net); "network entry -> $($s.TargetPath) $($s.Arguments)"; if ($s.Arguments -ne '--open network.open') { $fails.Add("network entry has arguments '$($s.Arguments)'") } }
+
 # Uninstall as Windows does it: program, shortcut and entry go; user data stays.
 Soft (T 'run','autostart.toggle') 0 'autostart for the installed copy'
 Finish 'uninstall' $home1 'uninstall --quiet'
 Start-Sleep 7
-foreach ($gone in $home1, (Split-Path $home1), $lnk, $unKey) { if (Test-Path $gone) { $fails.Add("uninstall left $gone") } }
+foreach ($gone in $home1, (Split-Path $home1), $lnk, $net, $unKey) { if (Test-Path $gone) { $fails.Add("uninstall left $gone") } }
 if ((Get-ItemProperty $run -ErrorAction SilentlyContinue).Keywright) { $fails.Add('uninstall left the autostart entry') }
 if (Get-Process keywright -ErrorAction SilentlyContinue) { $fails.Add('uninstall left the program running') }
 if (Get-ChildItem $env:TEMP -Filter 'keywright-*.old.exe') { $fails.Add('uninstall left its exe in the temp folder') }

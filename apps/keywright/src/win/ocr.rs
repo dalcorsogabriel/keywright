@@ -479,10 +479,6 @@ fn engine(language: &str) -> Option<OcrEngine> {
 }
 
 fn recognise(shot: &Shot, language: &str, keep_lines: bool) -> Result<String, Failed> {
-    use image::imageops::{FilterType, resize};
-    let other = |e: windows::core::Error| Failed::Other(e.message());
-    let engine = engine(language).ok_or(Failed::NoLanguage)?;
-    let max = OcrEngine::MaxImageDimension().map_err(other)?;
     let (w, h) = (shot.area.w as u32, shot.area.h as u32);
     let bytes: Vec<u8> = shot
         .px
@@ -491,7 +487,44 @@ fn recognise(shot: &Shot, language: &str, keep_lines: bool) -> Result<String, Fa
         .collect();
     let img = image::RgbaImage::from_raw(w, h, bytes)
         .ok_or_else(|| Failed::Other("bad image size".into()))?;
-    let k = ocr::scale(shot.area.w, shot.area.h, max);
+    recognise_image(img, language, keep_lines)
+}
+
+/// The text of a stored picture (PNG). Waits for Windows' recogniser: call
+/// it from a thread of its own.
+pub fn read_picture(png: &[u8], language: &str) -> Result<String, Failed> {
+    init_thread();
+    let img = image::load_from_memory_with_format(png, image::ImageFormat::Png)
+        .map_err(|e| Failed::Other(e.to_string()))?;
+    let mut img = img.into_rgba8();
+    // Windows wants blue first.
+    for p in img.pixels_mut() {
+        p.0 = [p.0[2], p.0[1], p.0[0], 255];
+    }
+    recognise_image(img, language, true)
+}
+
+/// COM for a thread that reads text; the recogniser wants no message loop,
+/// so the multithreaded apartment.
+fn init_thread() {
+    // SAFETY: once per thread, which ends with its work.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    }
+}
+
+/// `img` holds its pixels blue first (BGRA).
+fn recognise_image(
+    img: image::RgbaImage,
+    language: &str,
+    keep_lines: bool,
+) -> Result<String, Failed> {
+    use image::imageops::{FilterType, resize};
+    let other = |e: windows::core::Error| Failed::Other(e.message());
+    let engine = engine(language).ok_or(Failed::NoLanguage)?;
+    let max = OcrEngine::MaxImageDimension().map_err(other)?;
+    let (w, h) = img.dimensions();
+    let k = ocr::scale(w as i32, h as i32, max);
     let side = |v: u32| ((v as f32 * k) as u32).clamp(1, max);
     // The engine needs some room around small text.
     let img = if k == 1.0 {
@@ -538,11 +571,7 @@ pub fn start(o: Options, done: impl FnOnce(Result<Option<String>, Failed>) + Sen
     let spawned = std::thread::Builder::new()
         .name("keywright-screen-text".into())
         .spawn(move || {
-            // SAFETY: COM for this thread; the recogniser wants no message
-            // loop, so the multithreaded apartment.
-            unsafe {
-                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-            }
+            init_thread();
             let shot = match o.area {
                 Some(r) => shoot(r),
                 None => select(o.hint, o.accent),

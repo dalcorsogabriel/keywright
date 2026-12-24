@@ -49,6 +49,7 @@ use super::store::{self, Store};
 use super::tray::{Balloon, MenuItem, Tray};
 use super::{
     audio, autostart, clip, crash, everything, hidden, net, power, setup, shell, system, tasks,
+    watching,
 };
 use crate::ui::{self, Popup, text::Text};
 
@@ -75,6 +76,8 @@ pub enum Event {
     Toast(String),
     Resumed,
     TaskbarCreated,
+    /// Windows changed between light and dark, or its accent colour.
+    LookChanged,
     /// Result of an update check; `manual` when the user asked for it.
     UpdateChecked {
         result: Result<Option<keywright_core::update::Release>, String>,
@@ -147,7 +150,7 @@ pub struct Keywright {
     pub paused: bool,
     pub recording: bool,
     pub playing: bool,
-    tray: Tray,
+    pub(super) tray: Tray,
     pub hwnd: HWND,
     pub store: Store,
     pub history: History,
@@ -195,8 +198,10 @@ pub struct Keywright {
     pub restoring: bool,
     pub usage: Usage,
     pub check: tasks::Check,
-    /// The network window should show its check tab.
-    pub check_tab: bool,
+    /// What the network window should show next.
+    pub network_goto: Option<ui::network::Goto>,
+    /// The user's servers being watched.
+    pub watch: watching::Watching,
     pub dns_busy: bool,
     /// Grows when the network settings changed under an open page.
     pub net_generation: u64,
@@ -204,6 +209,7 @@ pub struct Keywright {
     pub ring_hover: Option<usize>,
     /// Languages Windows can read from the screen, once asked.
     pub ocr_languages: Option<Vec<(String, String)>>,
+    pub image_reader: tasks::ImageReader,
 }
 
 impl Global for Keywright {}
@@ -327,7 +333,7 @@ pub fn language(dirs: &Dirs) -> Lang {
     )
 }
 
-pub fn run(keys: Option<PathBuf>, background: bool) -> ExitCode {
+pub fn run(keys: Option<PathBuf>, background: bool, open: Option<String>) -> ExitCode {
     let Some(dirs) = Dirs::from_env() else {
         return ExitCode::FAILURE;
     };
@@ -342,7 +348,9 @@ pub fn run(keys: Option<PathBuf>, background: bool) -> ExitCode {
     let mutex: HANDLE = unsafe { CreateMutexW(None, false, &mutex_name) }.unwrap_or_default();
     // SAFETY: reads the thread's last error, set by CreateMutexW.
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
-        if !background {
+        if let Some(action) = open {
+            let _ = pipe::call(&sid, method::RUN_ACTION, json!({ "name": action }));
+        } else if !background {
             let _ = pipe::call(&sid, method::SHOW, Value::Null);
         }
         return ExitCode::SUCCESS;
@@ -358,7 +366,10 @@ pub fn run(keys: Option<PathBuf>, background: bool) -> ExitCode {
         .with_quit_mode(QuitMode::Explicit)
         .run(move |cx| {
             init(cx);
-            start(cx, dirs, sid, keys, last_run, background);
+            start(cx, dirs, sid, keys, last_run, background || open.is_some());
+            if let Some(action) = &open {
+                run_reported(action, Via::Menu, cx);
+            }
             for note in notes.iter().flatten() {
                 cx.global_mut::<Keywright>().log.line(note);
             }
@@ -460,7 +471,7 @@ pub fn window_options(s: &Settings) -> WindowOptions {
         skip_fullscreen: w.skip_fullscreen,
         topmost_border: w.topmost_border,
         exclude: w.exclude.clone(),
-        accent: ui::theme::ACCENT_RGB,
+        accent: ui::theme::accent_rgb(),
     }
 }
 
@@ -624,7 +635,7 @@ fn start(
     let last_macro = macros.macros.last().map(|m| m.name.clone());
     let clip_worker = clip::Worker::start(hwnd, tx.clone());
 
-    ui::theme::apply(&settings.general.theme, cx);
+    ui::theme::apply(&settings.general, cx);
     cx.set_global(Keywright {
         dirs,
         log,
@@ -681,11 +692,13 @@ fn start(
         restoring: false,
         usage,
         check: tasks::Check::Never,
-        check_tab: false,
+        network_goto: None,
+        watch: watching::Watching::default(),
         dns_busy: false,
         net_generation: 0,
         ring_hover: None,
         ocr_languages: None,
+        image_reader: tasks::ImageReader::default(),
     });
     apply_keyboard(cx);
     {
@@ -1140,8 +1153,10 @@ pub fn refresh_menu(cx: &mut App) {
     );
     let mut quick = Vec::new();
     for id in [
-        "network.check",
         "network.open",
+        "network.check",
+        "network.route",
+        "network.ping",
         "system.copy_ip",
         "system.public_ip",
         "power.next_plan",
@@ -1159,7 +1174,7 @@ pub fn refresh_menu(cx: &mut App) {
     add(
         &mut quick,
         "settings.page:system",
-        st.tr("System and network…", "Sistema e rede…").to_string(),
+        st.tr("This PC…", "Este PC…").to_string(),
         false,
     );
     let mut desks = Vec::new();
@@ -1337,12 +1352,33 @@ fn handle(ev: Event, cx: &mut App) {
         Event::Resumed => {
             cx.global::<Keywright>().send(Request::Reinstall);
         }
+        Event::LookChanged => look_changed(cx),
         Event::TaskbarCreated => {
             let st = cx.global_mut::<Keywright>();
             let (p, s) = (st.paused, st.tray_text);
             st.tray.show(p, s);
         }
     }
+}
+
+/// Follows Windows' own look. Windows announces one change several times;
+/// only the last one is worth a repaint.
+fn look_changed(cx: &mut App) {
+    let g = cx.global_mut::<Keywright>().bump("look");
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(RELOAD_DEBOUNCE).await;
+        cx.update(|cx| {
+            let st = cx.global::<Keywright>();
+            if st.current("look") != g {
+                return;
+            }
+            let general = st.settings.general.clone();
+            ui::theme::apply(&general, cx);
+            let st = cx.global::<Keywright>();
+            st.send(Request::SetWindows(window_options(&st.settings)));
+        });
+    })
+    .detach();
 }
 
 /// The clipboard history is on and not paused.
@@ -1832,6 +1868,13 @@ pub fn run_action(name: &str, cx: &mut App) -> Result<String, ActionError> {
             ui::network::toggle(cx);
             Ok("network".into())
         }
+        id if ui::network::tool(id).is_some() => {
+            let (verb, host) = actions::split(id);
+            if let Some(tab) = ui::network::tool(verb) {
+                ui::network::open(tab, host.map(str::to_string), cx);
+            }
+            Ok(verb.into())
+        }
         "system.copy_ip" => {
             // The adapter with a gateway is the real connection; virtual
             // ones (Hyper-V, WSL, VPN taps) usually have none.
@@ -2090,7 +2133,7 @@ pub fn run_action(name: &str, cx: &mut App) -> Result<String, ActionError> {
             let on = winutil::toggle_topmost(h);
             let st = cx.global::<Keywright>();
             if st.settings.windows.topmost_border {
-                winutil::set_border_color(h, on.then_some(ui::theme::ACCENT_RGB));
+                winutil::set_border_color(h, on.then_some(ui::theme::accent_rgb()));
             }
             let msg = if on {
                 st.tr("Always on top", "Sempre visível")
@@ -2528,6 +2571,9 @@ fn reload(which: Cfg, announce: bool, cx: &mut App) -> Result<(), String> {
 
 /// Pushes the current settings to every part of the app.
 fn apply_settings(cx: &mut App) {
+    // First: the accent is part of what the input thread draws with.
+    let general = cx.global::<Keywright>().settings.general.clone();
+    ui::theme::apply(&general, cx);
     let st = cx.global_mut::<Keywright>();
     st.send(Request::SetWindows(window_options(&st.settings)));
     st.send(Request::SetExpansion(expansion_options(
@@ -2549,9 +2595,8 @@ fn apply_settings(cx: &mut App) {
         let (p, s) = (st.paused, st.tray_text);
         st.tray.update(p, s);
     }
-    let theme = st.settings.general.theme.clone();
     apply_keyboard(cx);
-    ui::theme::apply(&theme, cx);
+    watching::sync(cx);
     refresh_menu(cx);
     cx.refresh_windows();
 }
@@ -2753,6 +2798,7 @@ fn on_clipboard(r: clip::Read, cx: &mut App) {
                 tasks::queue_add(content, png, cx);
             }
             schedule_save(Saved::History, cx);
+            tasks::read_images(cx);
             cx.refresh_windows();
         }
         clip::Read::Skipped(why) => {
@@ -2762,9 +2808,20 @@ fn on_clipboard(r: clip::Read, cx: &mut App) {
     }
 }
 
-/// Puts an item back on the clipboard and, if enabled, pastes it into the
-/// window that was active before the popup.
+/// Pastes a history item into the window the popup was opened from (or only
+/// copies it, when the settings say so).
 pub fn pick_clip(id: u64, plain: bool, cx: &mut App) {
+    let paste = cx.global::<Keywright>().settings.clipboard.paste_on_pick;
+    use_clip(id, plain, paste, cx);
+}
+
+/// Puts a history item on the clipboard, with its formatting, and nothing
+/// else.
+pub fn copy_clip(id: u64, cx: &mut App) {
+    use_clip(id, false, false, cx);
+}
+
+fn use_clip(id: u64, plain: bool, paste: bool, cx: &mut App) {
     let st = cx.global_mut::<Keywright>();
     let Some(item) = st.history.get(id).cloned() else {
         return;
@@ -2780,14 +2837,21 @@ pub fn pick_clip(id: u64, plain: bool, cx: &mut App) {
         _ => None,
     };
     let max = st.settings.clipboard.max_items as usize;
-    let paste = st.settings.clipboard.paste_on_pick;
-    let target = st.prev_foreground.take();
+    let target = st.prev_foreground.take().filter(|_| paste);
     let _ = st
         .history
         .push(item.content.clone(), now_secs(), item.source, max);
-    st.clip
-        .write(item.content, png, plain, if paste { target } else { None });
+    st.clip.write(item.content, png, plain, target);
     schedule_save(Saved::History, cx);
+    ui::close(Popup::Clipboard, cx);
+}
+
+/// Pastes a part of a text chosen in the preview. The part becomes an item
+/// of its own.
+pub fn paste_part(text: String, cx: &mut App) {
+    let target = cx.global_mut::<Keywright>().prev_foreground.take();
+    remember_text(&text, cx);
+    insert_text(&text, target, cx);
     ui::close(Popup::Clipboard, cx);
 }
 
@@ -2826,24 +2890,30 @@ fn paste_converted(id: u64, cx: &mut App, convert: impl FnOnce(&str) -> String) 
 /// Copies text Keywright read from the screen. Unlike our other writes it is
 /// new to the user, so it joins the history under the same rules as a copy.
 pub fn copy_new_text(text: String, cx: &mut App) {
+    remember_text(&text, cx);
+    if cx.global::<Keywright>().queue.is_active() {
+        tasks::queue_add(Content::Text(text.clone()), None, cx);
+    }
+    copy_content(Content::Text(text), cx);
+}
+
+/// Adds a text made inside Keywright to the history, which does not watch
+/// its own copies.
+fn remember_text(text: &str, cx: &mut App) {
     let st = cx.global_mut::<Keywright>();
     let private =
-        st.settings.clipboard.skip_sensitive && keywright_core::clip::sensitive(&text).is_some();
+        st.settings.clipboard.skip_sensitive && keywright_core::clip::sensitive(text).is_some();
     if keeps_history(st) && !private {
         let max = st.settings.clipboard.max_items as usize;
         let source = Some("keywright.exe".to_string());
         let (_, gone) = st
             .history
-            .push(Content::Text(text.clone()), now_secs(), source, max);
+            .push(Content::Text(text.to_string()), now_secs(), source, max);
         for b in gone {
             st.store.delete_blob(&b);
         }
         schedule_save(Saved::History, cx);
     }
-    if cx.global::<Keywright>().queue.is_active() {
-        tasks::queue_add(Content::Text(text.clone()), None, cx);
-    }
-    copy_content(Content::Text(text), cx);
 }
 
 /// Copies arbitrary content (shelf files, search paths).

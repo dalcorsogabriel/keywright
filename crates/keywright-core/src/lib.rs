@@ -12,10 +12,12 @@ pub mod cleanup;
 pub mod cli;
 pub mod clip;
 pub mod coexist;
+pub mod color;
 pub mod debounce;
 pub mod desks;
 pub mod diag;
 pub mod dns;
+pub mod dnsq;
 pub mod fuzzy;
 pub mod i18n;
 pub mod icon;
@@ -29,6 +31,7 @@ pub mod paths;
 pub mod profiles;
 pub mod queue;
 pub mod ring;
+pub mod route;
 pub mod settings;
 pub mod snippets;
 pub mod sys;
@@ -37,6 +40,7 @@ pub mod tools;
 pub mod update;
 pub mod usage;
 pub mod vault;
+pub mod watch;
 pub mod zones;
 
 /// Version shown in the tray menu and `keywright status`.

@@ -8,10 +8,12 @@ use crate::ipc::method;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     /// Start the app (tray). `keys` overrides the keyboard config file;
-    /// `background` (from "Start with Windows") never opens a window.
+    /// `background` (from "Start with Windows") never opens a window;
+    /// `open` runs an action once it is up, or in the running one.
     Start {
         keys: Option<PathBuf>,
         background: bool,
+        open: Option<String>,
     },
     /// Validate a keys.toml and exit.
     Check(PathBuf),
@@ -42,6 +44,8 @@ usage:
   keywright                     start (tray icon); if already running, say so
   keywright --keys <file>       start with a specific keys.toml
   keywright --background        start in the tray only, no window (used at sign-in)
+  keywright --open <action>     start if needed, then run an action, e.g.
+                                `keywright --open network.route:example.com`
   keywright status              show whether it runs, is paused, config errors
   keywright pause | resume      pause or resume keyboard features
   keywright reload              reload the configuration now
@@ -67,7 +71,11 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Command {
     args.retain(|a| a != "--background");
     let background = args.len() != before;
     match parse_rest(args) {
-        Command::Start { keys, .. } => Command::Start { keys, background },
+        Command::Start { keys, open, .. } => Command::Start {
+            keys,
+            background,
+            open,
+        },
         _ if background => {
             Command::Invalid("`--background` only goes with starting the app".into())
         }
@@ -94,11 +102,21 @@ fn parse_rest(args: Vec<String>) -> Command {
         None => Command::Start {
             keys: None,
             background: false,
+            open: None,
+        },
+        Some("--open") => match (arg(1), args.len()) {
+            (Some(a), 2) => Command::Start {
+                keys: None,
+                background: false,
+                open: Some(a),
+            },
+            _ => Command::Invalid("`--open` needs exactly one action name".into()),
         },
         Some("--keys") => match (arg(1), args.len()) {
             (Some(p), 2) => Command::Start {
                 keys: Some(PathBuf::from(p)),
                 background: false,
+                open: None,
             },
             _ => Command::Invalid("`--keys` needs exactly one file".into()),
         },
@@ -151,31 +169,44 @@ mod tests {
             p(""),
             Command::Start {
                 keys: None,
-                background: false
+                background: false,
+                open: None
             }
         );
         assert_eq!(
             p("--keys my.toml"),
             Command::Start {
                 keys: Some("my.toml".into()),
-                background: false
+                background: false,
+                open: None
             }
         );
         assert_eq!(
             p("--background"),
             Command::Start {
                 keys: None,
-                background: true
+                background: true,
+                open: None
             }
         );
         assert_eq!(
             p("--keys my.toml --background"),
             Command::Start {
                 keys: Some("my.toml".into()),
-                background: true
+                background: true,
+                open: None
             }
         );
         assert!(matches!(p("status --background"), Command::Invalid(_)));
+        assert_eq!(
+            p("--open network.open"),
+            Command::Start {
+                keys: None,
+                background: false,
+                open: Some("network.open".into())
+            }
+        );
+        assert!(matches!(p("--open"), Command::Invalid(_)));
     }
 
     #[test]

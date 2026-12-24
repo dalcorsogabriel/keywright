@@ -174,6 +174,119 @@ impl Listener {
     }
 }
 
+/// Why a host, a port or a page did not answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Fault {
+    /// The name does not exist, or the DNS server is silent.
+    NoName,
+    /// Someone is there and said no: the port is closed.
+    Refused,
+    TimedOut,
+    Unreachable,
+    Certificate,
+    /// A page answered with an error.
+    Status(u32),
+    Other(String),
+}
+
+impl Fault {
+    pub fn text(&self, pt: bool) -> String {
+        let (en, p) = match self {
+            Fault::NoName => ("the name was not found", "o nome não foi encontrado"),
+            Fault::Refused => ("closed (refused)", "fechada (recusou)"),
+            Fault::TimedOut => ("no answer", "sem resposta"),
+            Fault::Unreachable => ("no way to get there", "sem caminho até lá"),
+            Fault::Certificate => ("the certificate is not valid", "o certificado não é válido"),
+            Fault::Status(s) => {
+                return format!(
+                    "{} {s}",
+                    if pt {
+                        "a página deu erro"
+                    } else {
+                        "page error"
+                    }
+                );
+            }
+            Fault::Other(e) => return e.clone(),
+        };
+        if pt { p } else { en }.to_string()
+    }
+}
+
+/// What usually listens on a port, for the ports people meet at work.
+pub fn service(port: u16) -> Option<&'static str> {
+    const KNOWN: &[(u16, &str)] = &[
+        (20, "FTP"),
+        (21, "FTP"),
+        (22, "SSH"),
+        (23, "Telnet"),
+        (25, "SMTP"),
+        (53, "DNS"),
+        (67, "DHCP"),
+        (68, "DHCP"),
+        (69, "TFTP"),
+        (80, "HTTP"),
+        (88, "Kerberos"),
+        (110, "POP3"),
+        (123, "NTP"),
+        (135, "RPC"),
+        (137, "NetBIOS"),
+        (138, "NetBIOS"),
+        (139, "NetBIOS"),
+        (143, "IMAP"),
+        (161, "SNMP"),
+        (162, "SNMP trap"),
+        (179, "BGP"),
+        (389, "LDAP"),
+        (443, "HTTPS"),
+        (445, "SMB"),
+        (465, "SMTPS"),
+        (500, "IKE"),
+        (514, "Syslog"),
+        (587, "SMTP"),
+        (636, "LDAPS"),
+        (830, "NETCONF"),
+        (853, "DNS over TLS"),
+        (993, "IMAPS"),
+        (995, "POP3S"),
+        (1194, "OpenVPN"),
+        (1433, "SQL Server"),
+        (1521, "Oracle"),
+        (1723, "PPTP"),
+        (1812, "RADIUS"),
+        (1813, "RADIUS"),
+        (1883, "MQTT"),
+        (1900, "SSDP"),
+        (2049, "NFS"),
+        (3000, "Grafana"),
+        (3306, "MySQL"),
+        (3389, "RDP"),
+        (4500, "IPsec NAT-T"),
+        (5060, "SIP"),
+        (5201, "iperf3"),
+        (5353, "mDNS"),
+        (5355, "LLMNR"),
+        (5432, "PostgreSQL"),
+        (5900, "VNC"),
+        (5985, "WinRM"),
+        (6379, "Redis"),
+        (8080, "HTTP"),
+        (8291, "WinBox"),
+        (8443, "HTTPS"),
+        (8728, "RouterOS API"),
+        (9090, "Prometheus"),
+        (9200, "Elasticsearch"),
+        (10_050, "Zabbix agent"),
+        (10_051, "Zabbix"),
+        (27_017, "MongoDB"),
+        (51_820, "WireGuard"),
+    ];
+    KNOWN
+        .binary_search_by_key(&port, |(p, _)| *p)
+        .ok()
+        .map(|i| KNOWN[i].1)
+}
+
 /// Sorted by port, then protocol; the same port on IPv4 and IPv6 for the
 /// same process is kept once per address family.
 pub fn tidy_listeners(mut list: Vec<Listener>) -> Vec<Listener> {
@@ -222,6 +335,24 @@ mod tests {
         assert_eq!(port_from_dword(dw), 80);
         let dw = u32::from_ne_bytes([192, 168, 1, 20]);
         assert_eq!(ipv4_from_dword(dw), Ipv4Addr::new(192, 168, 1, 20));
+    }
+
+    #[test]
+    fn known_ports_have_a_name() {
+        // Binary search: every entry must be found, so the list is in order.
+        for (p, n) in [
+            (20, "FTP"),
+            (22, "SSH"),
+            (443, "HTTPS"),
+            (1521, "Oracle"),
+            (5985, "WinRM"),
+            (51_820, "WireGuard"),
+        ] {
+            assert_eq!(service(p), Some(n));
+        }
+        assert_eq!((1..=65_535).filter(|p| service(*p).is_some()).count(), 64);
+        assert_eq!(service(1), None);
+        assert_eq!(Fault::Status(503).text(false), "page error 503");
     }
 
     #[test]

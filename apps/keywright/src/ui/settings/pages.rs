@@ -11,7 +11,8 @@ use keywright_core::zones::LAYOUTS;
 
 use super::{Page, SettingsView, pt, st, tr};
 use crate::ui::assets::Lucide;
-use crate::ui::widgets::{self, Tone, card, group, row};
+use crate::ui::theme::Hue;
+use crate::ui::widgets::{self, Tone, card, fact, group, row};
 use crate::win::app::{self, Keywright};
 use crate::win::{audio, autostart, crash, everything, setup, shell};
 
@@ -48,16 +49,80 @@ macro_rules! pick {
     };
 }
 
-/// A module row on the Home page: switch id, title, explanation, state,
-/// settings page and setter.
-type Module = (
-    &'static str,
-    &'static str,
-    &'static str,
-    bool,
-    Page,
-    fn(&mut keywright_core::settings::Settings, bool),
-);
+/// A part of the app on the Home page.
+struct Module {
+    title: &'static str,
+    icon: Lucide,
+    hue: Hue,
+    keys: Option<String>,
+    page: Page,
+    on: bool,
+    set: fn(&mut keywright_core::settings::Settings, bool),
+}
+
+/// A block of the Home page: icon, name and keys.
+fn tile(
+    id: (&'static str, usize),
+    icon: Lucide,
+    hue: Hue,
+    title: &str,
+    keys: Option<String>,
+    cx: &App,
+) -> Stateful<Div> {
+    let t = cx.theme();
+    h_flex()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(title.to_string())
+        .flex_1()
+        .min_w_0()
+        .gap_3()
+        .p_3()
+        .rounded(px(12.))
+        .border_1()
+        .border_color(t.border)
+        .bg(t.background)
+        .cursor_pointer()
+        .hover(|d| d.border_color(hue.color().opacity(0.6)))
+        .child(widgets::chip(icon, hue, 34.))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_0p5()
+                .child(
+                    div()
+                        .text_sm()
+                        .truncate()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title.to_string()),
+                )
+                .children(keys.map(|k| {
+                    div()
+                        .text_xs()
+                        .truncate()
+                        .text_color(t.muted_foreground)
+                        .child(k)
+                })),
+        )
+}
+
+/// Blocks in rows of the same width.
+fn tiles(list: Vec<AnyElement>, per_row: usize) -> Div {
+    let mut rows = v_flex().gap_2();
+    let mut list = list.into_iter().peekable();
+    while list.peek().is_some() {
+        let mut row = h_flex().gap_2().items_stretch();
+        for _ in 0..per_row {
+            row = row.child(match list.next() {
+                Some(e) => div().flex().flex_1().min_w_0().child(e),
+                None => div().flex_1(),
+            });
+        }
+        rows = rows.child(row);
+    }
+    rows
+}
 
 /// Readable name of a Hyper key setting.
 pub(crate) fn hyper_name(key: &str, p: bool) -> String {
@@ -193,7 +258,7 @@ impl SettingsView {
             .child(group(tr(p, "Updates", "Atualizações"), None, cx))
             .child(
                 card(cx)
-                    .child(row(&title, &desc, control, narrow, cx))
+                    .child(fact(&title, &desc, control, narrow, cx))
                     .child(row(
                         tr(p, "Check once a day", "Verificar uma vez por dia"),
                         tr(
@@ -344,292 +409,206 @@ impl SettingsView {
         }
         out = out.child(alerts);
 
-        // First steps, with the user's real keys.
-        let hyper = hyper_name(&k.settings.keyboard.hyper_key, p);
+        // What to open, with the user's real keys.
         let keys = |id: &str| k.keys_label_for(id);
-        let tiles: Vec<(&str, Lucide, &str, &str, Option<String>)> = vec![
+        let kb = &k.settings.keyboard;
+        let hyper = hyper_name(&kb.hyper_key, p);
+        let alone = match (kb.hyper_tap.as_str(), p) {
+            ("esc", true) => format!("Tocado sozinho, {hyper} vira Esc."),
+            ("esc", false) => format!("Tapped alone, {hyper} is Esc."),
+            ("none", true) => format!("Tocado sozinho, {hyper} não faz nada."),
+            ("none", false) => format!("Tapped alone, {hyper} does nothing."),
+            (_, true) => format!("Tocado sozinho, {hyper} funciona como antes."),
+            (_, false) => format!("Tapped alone, {hyper} works as before."),
+        };
+        let shift_caps = kb.hyper_key == "caps" && kb.shift_tap_caps && kb.hyper_tap != "key";
+        let shift_caps = match (shift_caps, p) {
+            (true, true) => " Shift + Caps Lock liga o Caps Lock.",
+            (true, false) => " Shift + Caps Lock turns Caps Lock on.",
+            _ => "",
+        };
+        let hold = tr(
+            p,
+            "Held alone for a moment, it shows every shortcut.",
+            "Segurado sozinho por um instante, mostra todos os atalhos.",
+        );
+        let about_hyper = format!("{alone}{shift_caps} {hold}");
+        let hyper_line = (kb.hyper_key != "none").then(|| {
+            h_flex()
+                .gap_2()
+                .px_1()
+                .items_center()
+                .text_sm()
+                .text_color(t.muted_foreground)
+                .child("Hyper =")
+                .child(widgets::keys(&hyper, cx))
+                .child(widgets::why("home-hyper", &about_hyper, cx))
+        });
+        let open: [(&str, Lucide, Hue, &str); 4] = [
             (
                 "palette.open",
                 Lucide::Command,
-                tr(p, "Command palette", "Paleta de comandos"),
-                tr(
-                    p,
-                    "Every command, app, snippet and macro in one search box. Also a calculator.",
-                    "Todos os comandos, apps, snippets e macros numa busca só. Também calcula.",
-                ),
-                keys("palette.open"),
+                Hue::Home,
+                tr(p, "Commands", "Comandos"),
             ),
             (
                 "clipboard.open",
                 Lucide::Clipboard,
-                tr(p, "Clipboard history", "Histórico da área de transferência"),
-                tr(
-                    p,
-                    "Paste anything you copied before: text, screenshots, files.",
-                    "Cole qualquer coisa copiada antes: texto, prints, arquivos.",
-                ),
-                keys("clipboard.open"),
+                Hue::Text,
+                tr(p, "Clipboard", "Área de transferência"),
+            ),
+            (
+                "network.open",
+                Lucide::Network,
+                Hue::Network,
+                tr(p, "Network tools", "Ferramentas de rede"),
             ),
             (
                 "help.cheatsheet",
                 Lucide::Keyboard,
+                Hue::Keyboard,
                 tr(p, "All shortcuts", "Todos os atalhos"),
-                tr(
-                    p,
-                    "Or just hold Hyper for a moment: the sheet appears by itself.",
-                    "Ou só segure o Hyper por um instante: a lista aparece sozinha.",
-                ),
-                keys("help.cheatsheet"),
-            ),
-            (
-                "settings.page:windows",
-                Lucide::Move,
-                tr(
-                    p,
-                    "Move and resize windows",
-                    "Mover e redimensionar janelas",
-                ),
-                tr(
-                    p,
-                    "Hold Alt and drag anywhere in a window. Right button resizes.",
-                    "Segure Alt e arraste em qualquer ponto da janela. Botão direito redimensiona.",
-                ),
-                Some("Alt + drag".into()),
-            ),
-            (
-                "settings.page:snippets",
-                Lucide::WandSparkles,
-                tr(p, "Snippets", "Snippets"),
-                tr(
-                    p,
-                    "Type :date in any app and it becomes today's date.",
-                    "Digite :date em qualquer app e vira a data de hoje.",
-                ),
-                None,
-            ),
-            (
-                "settings.page:apps",
-                Lucide::Rocket,
-                tr(p, "App shortcuts", "Atalhos de apps"),
-                tr(
-                    p,
-                    "Give your favourite programs a key: open or bring them forward.",
-                    "Dê uma tecla aos seus programas favoritos: abre ou traz para frente.",
-                ),
-                None,
-            ),
-            (
-                "settings.page:system",
-                Lucide::Server,
-                tr(p, "System and network", "Sistema e rede"),
-                tr(
-                    p,
-                    "This PC, IP addresses, open ports and quick system commands.",
-                    "Este PC, endereços IP, portas abertas e comandos rápidos do sistema.",
-                ),
-                keys("network.open"),
             ),
         ];
-        let kb = &k.settings.keyboard;
-        let alone = match (kb.hyper_tap.as_str(), p) {
-            ("esc", true) => format!(" Tocado sozinho, {hyper} vira Esc."),
-            ("esc", false) => format!(" Tapped alone, {hyper} is Esc."),
-            ("none", true) => format!(" Tocado sozinho, {hyper} não faz nada."),
-            ("none", false) => format!(" Tapped alone, {hyper} does nothing."),
-            (_, true) => format!(" Tocado sozinho, {hyper} funciona como antes."),
-            (_, false) => format!(" Tapped alone, {hyper} works as before."),
+        let open: Vec<AnyElement> = open
+            .into_iter()
+            .enumerate()
+            .map(|(i, (action, icon, hue, title))| {
+                tile(("open", i), icon, hue, title, keys(action), cx)
+                    .on_click(move |_, _, cx| {
+                        cx.defer(move |cx| {
+                            app::run_reported(action, keywright_core::usage::Via::Menu, cx)
+                        })
+                    })
+                    .into_any_element()
+            })
+            .collect();
+
+        // The parts of the app: a click configures, the switch turns off.
+        let drag = match k.settings.windows.modifier.as_str() {
+            "win" => "Win + drag",
+            "lalt+win" => "Alt + Win + drag",
+            _ => "Alt + drag",
         };
-        let shift_caps = kb.hyper_key == "caps" && kb.shift_tap_caps && kb.hyper_tap != "key";
-        let intro = match (kb.hyper_key.as_str(), p) {
-            ("none", true) => {
-                "Nenhuma tecla Hyper escolhida: os atalhos abaixo usam outras combinações."
-                    .to_string()
-            }
-            ("none", false) => {
-                "No Hyper key chosen: the shortcuts below use other combinations.".to_string()
-            }
-            (_, true) => format!(
-                "Segure {hyper} e pressione a tecla indicada.{alone}{}",
-                if shift_caps {
-                    " Shift + Caps Lock liga o Caps Lock."
-                } else {
-                    ""
-                }
-            ),
-            (_, false) => format!(
-                "Hold {hyper} and press the key shown.{alone}{}",
-                if shift_caps {
-                    " Shift + Caps Lock turns Caps Lock on."
-                } else {
-                    ""
-                }
-            ),
+        let drag = if p {
+            drag.replace("drag", "arrastar")
+        } else {
+            drag.to_string()
         };
-        let mut grid = div().flex().flex_wrap().gap_3();
-        for (i, (action, icon, title, desc, keys)) in tiles.into_iter().enumerate() {
-            let action = action.to_string();
-            grid = grid.child(
-                v_flex()
-                    .id(("tile", i))
-                    .flex_1()
-                    .flex_basis(px(240.))
-                    .min_w(px(200.))
-                    .gap_1p5()
-                    .p_3()
-                    .rounded(px(8.))
-                    .border_1()
-                    .border_color(t.border)
-                    .bg(t.background.opacity(0.6))
-                    .cursor_pointer()
-                    .hover(|d| d.border_color(t.primary.opacity(0.6)))
+        let s = &k.settings;
+        let modules: Vec<Module> = vec![
+            Module {
+                title: tr(p, "Windows", "Janelas"),
+                icon: Lucide::AppWindow,
+                hue: Hue::Windows,
+                keys: Some(drag),
+                page: Page::Windows,
+                on: s.windows.enabled,
+                set: |s, v| s.windows.enabled = v,
+            },
+            Module {
+                title: tr(p, "Clipboard history", "Histórico de cópias"),
+                icon: Lucide::Clipboard,
+                hue: Hue::Text,
+                keys: keys("clipboard.open"),
+                page: Page::Clipboard,
+                on: s.clipboard.enabled,
+                set: |s, v| s.clipboard.enabled = v,
+            },
+            Module {
+                title: "Snippets",
+                icon: Lucide::WandSparkles,
+                hue: Hue::Text,
+                keys: Some(":date".into()),
+                page: Page::Snippets,
+                on: s.expansion.enabled,
+                set: |s, v| s.expansion.enabled = v,
+            },
+            Module {
+                title: "Macros",
+                icon: Lucide::Play,
+                hue: Hue::Macros,
+                keys: keys("macro.record_toggle"),
+                page: Page::Macros,
+                on: s.macros.enabled,
+                set: |s, v| s.macros.enabled = v,
+            },
+            Module {
+                title: tr(p, "Sound", "Som"),
+                icon: Lucide::Volume2,
+                hue: Hue::Sound,
+                keys: keys("audio.mixer"),
+                page: Page::Audio,
+                on: s.audio.enabled,
+                set: |s, v| s.audio.enabled = v,
+            },
+            Module {
+                title: tr(p, "File search", "Busca de arquivos"),
+                icon: Lucide::FolderSearch,
+                hue: Hue::Files,
+                keys: keys("everything.search"),
+                page: Page::Search,
+                on: s.everything.enabled,
+                set: |s, v| s.everything.enabled = v,
+            },
+            Module {
+                title: tr(p, "Shelf", "Prateleira"),
+                icon: Lucide::Layers,
+                hue: Hue::Files,
+                keys: keys("shelf.toggle"),
+                page: Page::Search,
+                on: s.shelf.enabled,
+                set: |s, v| s.shelf.enabled = v,
+            },
+            Module {
+                title: tr(p, "Watched servers", "Servidores vigiados"),
+                icon: Lucide::Radar,
+                hue: Hue::Network,
+                keys: match k.watch.down() {
+                    0 => keys("network.watch"),
+                    n => Some(format!("⚠ {n} {}", tr(p, "down", "fora do ar"))),
+                },
+                page: Page::Network,
+                on: s.network.watch.enabled,
+                set: |s, v| s.network.watch.enabled = v,
+            },
+        ];
+        let modules: Vec<AnyElement> = modules
+            .into_iter()
+            .enumerate()
+            .map(|(i, m)| {
+                let (page, set) = (m.page, m.set);
+                tile(("module", i), m.icon, m.hue, m.title, m.keys, cx)
+                    .when(!m.on, |d| d.opacity(0.75))
                     .child(
-                        h_flex()
-                            .gap_2()
-                            .items_center()
-                            .child(Icon::new(icon).text_color(t.primary))
+                        // The switch is not a click on the tile.
+                        div()
+                            .id(("module-on", i))
+                            .occlude()
+                            .on_click(|_, _, cx| cx.stop_propagation())
                             .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_sm()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .whitespace_normal()
-                                    .child(title),
+                                widgets::switch(("module-sw", i), m.on, move |v, cx| {
+                                    app::update_settings(cx, |s| set(s, v))
+                                })
+                                .accessibility_label(m.title),
                             ),
                     )
-                    .child(widgets::muted(desc, cx))
-                    .when_some(keys, |d, k| d.child(widgets::keys(&k, cx)))
-                    .on_click(move |_, _, cx| {
-                        let _ = app::run_action(&action, cx);
-                    }),
-            );
-        }
-        out = out.child(
-            v_flex()
-                .gap_2()
-                .child(group(tr(p, "Try these", "Experimente"), Some(&intro), cx))
-                .child(grid),
-        );
-
-        // Modules on/off.
-        let modules: Vec<Module> = vec![
-            (
-                "m-win",
-                tr(p, "Windows", "Janelas"),
-                tr(
-                    p,
-                    "Move, resize, snap and magnetic edges.",
-                    "Mover, redimensionar, encaixar e bordas magnéticas.",
-                ),
-                k.settings.windows.enabled,
-                Page::Windows,
-                |s, v| s.windows.enabled = v,
-            ),
-            (
-                "m-clip",
-                tr(p, "Clipboard history", "Histórico da área de transferência"),
-                tr(
-                    p,
-                    "Encrypted history of text, images and files.",
-                    "Histórico criptografado de textos, imagens e arquivos.",
-                ),
-                k.settings.clipboard.enabled,
-                Page::Clipboard,
-                |s, v| s.clipboard.enabled = v,
-            ),
-            (
-                "m-exp",
-                tr(p, "Snippets", "Snippets"),
-                tr(
-                    p,
-                    "Triggers that turn into text while you type.",
-                    "Gatilhos que viram texto enquanto você digita.",
-                ),
-                k.settings.expansion.enabled,
-                Page::Snippets,
-                |s, v| s.expansion.enabled = v,
-            ),
-            (
-                "m-mac",
-                tr(p, "Macros", "Macros"),
-                tr(
-                    p,
-                    "Record and replay keyboard and mouse steps.",
-                    "Grave e repita passos de teclado e mouse.",
-                ),
-                k.settings.macros.enabled,
-                Page::Macros,
-                |s, v| s.macros.enabled = v,
-            ),
-            (
-                "m-audio",
-                tr(p, "Audio", "Áudio"),
-                tr(
-                    p,
-                    "Mixer, volume keys, output and microphone.",
-                    "Mixer, teclas de volume, saída e microfone.",
-                ),
-                k.settings.audio.enabled,
-                Page::Audio,
-                |s, v| s.audio.enabled = v,
-            ),
-            (
-                "m-every",
-                tr(p, "File search", "Busca de arquivos"),
-                tr(
-                    p,
-                    "Instant search through Everything (installed separately).",
-                    "Busca instantânea pelo Everything (instalado à parte).",
-                ),
-                k.settings.everything.enabled,
-                Page::Search,
-                |s, v| s.everything.enabled = v,
-            ),
-            (
-                "m-shelf",
-                tr(p, "Shelf", "Prateleira"),
-                tr(
-                    p,
-                    "A floating place to park files while you work.",
-                    "Um lugar flutuante para deixar arquivos à mão.",
-                ),
-                k.settings.shelf.enabled,
-                Page::Search,
-                |s, v| s.shelf.enabled = v,
-            ),
-        ];
-        let configure = tr(p, "Configure", "Configurar");
-        let mut mods = card(cx);
-        for (i, (id, title, desc, on, page, set)) in modules.into_iter().enumerate() {
-            let control = h_flex()
-                .gap_2()
-                .items_center()
-                .child(
-                    Button::new(("cfg", i))
-                        .ghost()
-                        .small()
-                        .label(configure)
-                        .on_click(cx.listener(move |this, _, _, cx| this.go(page, cx))),
-                )
-                .child(
-                    widgets::switch(id, on, move |v, cx| app::update_settings(cx, |s| set(s, v)))
-                        .accessibility_label(title),
-                );
-            mods = mods.child(row(title, desc, control, narrow, cx));
-        }
+                    .on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)))
+                    .into_any_element()
+            })
+            .collect();
+        let per_row = if narrow { 1 } else { 2 };
         out.child(
             v_flex()
                 .gap_2()
-                .child(group(
-                    tr(p, "Modules", "Módulos"),
-                    Some(tr(
-                        p,
-                        "Turn off what you do not use; it stops costing memory and CPU.",
-                        "Desligue o que não usa; deixa de gastar memória e CPU.",
-                    )),
-                    cx,
-                ))
-                .child(mods),
+                .child(tiles(open, if narrow { 2 } else { 4 }))
+                .children(hyper_line),
+        )
+        .child(
+            v_flex()
+                .gap_2()
+                .child(group(tr(p, "Modules", "Módulos"), None, cx))
+                .child(tiles(modules, per_row)),
         )
     }
 
@@ -867,7 +846,6 @@ impl SettingsView {
         let k = cx.global::<Keywright>();
         let on = k.settings.clipboard.enabled;
         let capture_paused = k.capture_paused;
-        let open_keys = k.keys_label_for("clipboard.open");
         let last = k.last_capture.clone();
         let ignore = self.lists[1].clone();
         let positions = widgets::options(
@@ -883,20 +861,6 @@ impl SettingsView {
             ],
         );
         let confirm = self.confirm.as_deref() == Some("clip-clear");
-        let open_line = match open_keys {
-            Some(k) if p => format!(
-                "Abra o histórico com {k}. O Win+V continua abrindo o histórico do próprio Windows."
-            ),
-            Some(k) => {
-                format!("Open the history with {k}. Win+V still opens Windows' own history.")
-            }
-            None => tr(
-                p,
-                "Give \"Clipboard history\" a shortcut on the Shortcuts page.",
-                "Dê um atalho ao \"Histórico\" na página Atalhos.",
-            )
-            .to_string(),
-        };
         let diag = match last {
             Some((when, what)) => {
                 if p {
@@ -924,7 +888,6 @@ impl SettingsView {
         };
         v_flex()
             .gap_5()
-            .child(widgets::note(&open_line, Tone::Info, cx))
             .child(
                 card(cx)
                     .child(row(
@@ -986,6 +949,13 @@ impl SettingsView {
                                     tr(p, "Images and screenshots", "Imagens e prints"),
                                     tr(p, "Includes Print Screen, Win+Shift+S and images copied from apps.", "Inclui Print Screen, Win+Shift+S e imagens copiadas de apps."),
                                     sw!(cx, "c-img", clipboard.images),
+                                    narrow,
+                                    cx,
+                                ))
+                                .child(row(
+                                    tr(p, "Search the text in images", "Buscar o texto das imagens"),
+                                    tr(p, "Windows reads the text of copied images on this PC, one at a time, so a screenshot is found by what it says. The text is encrypted like the rest.", "O Windows lê o texto das imagens copiadas neste PC, uma por vez, para achar um print pelo que está escrito nele. O texto fica criptografado como o resto."),
+                                    sw!(cx, "c-ocr", clipboard.image_text),
                                     narrow,
                                     cx,
                                 ))
@@ -1181,7 +1151,7 @@ impl SettingsView {
                                 cx,
                             ))
                         })
-                        .child(row(
+                        .child(fact(
                             tr(p, "Microphone", "Microfone"),
                             match mic {
                                 Some(true) => tr(p, "Muted for every app.", "Mudo para todos os apps."),
@@ -1441,8 +1411,16 @@ impl SettingsView {
                     ))
                     .child(row(
                         tr(p, "Theme", "Tema"),
-                        tr(p, "Light, dark, or follow Windows.", "Claro, escuro ou igual ao Windows."),
+                        "",
                         pick!(cx, "g-theme", general.theme, themes),
+                        narrow,
+                        cx,
+                    ))
+                    .child(row(tr(p, "Accent colour", "Cor de destaque"), "", accents(cx), narrow, cx))
+                    .child(row(
+                        tr(p, "Show explanations", "Mostrar explicações"),
+                        tr(p, "Shows the text behind every ⓘ, always.", "Mostra sempre o texto que fica atrás de cada ⓘ."),
+                        sw!(cx, "g-explain", general.explain),
                         narrow,
                         cx,
                     ))
@@ -1619,8 +1597,8 @@ impl SettingsView {
                             .child(widgets::muted(
                                 tr(
                                     p,
-                                    "Keyboard, window and clipboard power tools for Windows.",
-                                    "Ferramentas de teclado, janelas e área de transferência para Windows.",
+                                    "Keyboard, window, clipboard and network tools for Windows.",
+                                    "Ferramentas de teclado, janelas, cópias e rede para Windows.",
                                 ),
                                 cx,
                             )),
@@ -1634,8 +1612,8 @@ impl SettingsView {
                     .child(widgets::note(
                         tr(
                             p,
-                            "No telemetry: nothing about you leaves this PC. The only network request is the update check, and only when you turn it on or press Check now. The clipboard history and macros are encrypted with your Windows account. Keys are only recorded during a macro recording you start, shown by the red recording pill, and while you set a shortcut on the Shortcuts page.",
-                            "Sem telemetria: nada sobre você sai deste PC. O único acesso à rede é a busca de atualização, e só se você ligá-la ou clicar em Verificar agora. O histórico e as macros são criptografados com a sua conta do Windows. Teclas só são gravadas durante uma gravação de macro iniciada por você, indicada pela pílula vermelha, e enquanto você define um atalho na página Atalhos.",
+                            "No telemetry. Keywright uses the network only for the daily update check (it can be turned off above), for the network tools and the public IP when you use them, and for the servers you ask it to watch. The clipboard history and macros are encrypted with your Windows account. Keys are only recorded during a macro recording you start, shown by the red pill, and while you set a shortcut.",
+                            "Sem telemetria. O Keywright só usa a rede para a busca diária de atualização (dá para desligar acima), para as ferramentas de rede e o IP público quando você as usa, e para os servidores que você pede para vigiar. O histórico e as macros são criptografados com a sua conta do Windows. Teclas só são gravadas durante uma gravação de macro iniciada por você, indicada pela pílula vermelha, e enquanto você define um atalho.",
                         ),
                         Tone::Success,
                         cx,
@@ -1647,21 +1625,21 @@ impl SettingsView {
                     .child(group(tr(p, "Your files", "Seus arquivos"), None, cx))
                     .child(
                         card(cx)
-                            .child(row(
+                            .child(fact(
                                 tr(p, "Settings, snippets and keys", "Configurações, snippets e teclas"),
                                 &config,
                                 open_button("ab-cfg", tr(p, "Open", "Abrir"), "config.open"),
                                 narrow,
                                 cx,
                             ))
-                            .child(row(
+                            .child(fact(
                                 tr(p, "History, macros and shelf (encrypted)", "Histórico, macros e prateleira (criptografados)"),
                                 &data,
                                 open_button("ab-data", tr(p, "Open", "Abrir"), "data.open"),
                                 narrow,
                                 cx,
                             ))
-                            .child(row(
+                            .child(fact(
                                 tr(p, "Log", "Log"),
                                 &log,
                                 open_button("ab-log", tr(p, "Open", "Abrir"), "log.open"),
@@ -1669,7 +1647,7 @@ impl SettingsView {
                                 cx,
                             ))
                             .when(has_report, |c| {
-                                c.child(row(
+                                c.child(fact(
                                     tr(p, "Last crash report", "Último relatório de falha"),
                                     &report.display().to_string(),
                                     Button::new("ab-crash")
@@ -1711,6 +1689,67 @@ impl SettingsView {
                     )),
             )
     }
+}
+
+/// The accent colours as dots; a ring marks the one in use.
+fn accents(cx: &App) -> Div {
+    use keywright_core::color;
+    let p = pt(cx);
+    let t = cx.theme();
+    let dark = t.is_dark();
+    let now = st(cx).general.accent.clone();
+    let windows = crate::win::system::accent_colour();
+    let names = color::ACCENTS
+        .iter()
+        .map(|a| (a.id, if p { a.pt } else { a.en }))
+        .chain([(
+            color::FROM_WINDOWS,
+            tr(p, "Same as Windows", "Igual ao Windows"),
+        )]);
+    let known = color::ACCENTS.iter().any(|a| a.id == now) || now == color::FROM_WINDOWS;
+    h_flex()
+        .gap_1()
+        .children(names.enumerate().map(|(i, (id, name))| {
+            let on = now == id || (!known && i == 0);
+            let c: Hsla = rgb(color::accent(id, windows, dark)).into();
+            div()
+                .id(("accent", i))
+                .role(Role::RadioButton)
+                .aria_label(name)
+                .aria_selected(on)
+                .p(px(3.))
+                .rounded_full()
+                .border_2()
+                .border_color(if on {
+                    t.foreground
+                } else {
+                    transparent_black()
+                })
+                .cursor_pointer()
+                .when(!on, |d| d.hover(|d| d.border_color(t.border)))
+                .child(
+                    div()
+                        .size(px(20.))
+                        .rounded_full()
+                        .bg(c)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when(id == color::FROM_WINDOWS, |d| {
+                            d.child(
+                                Icon::new(Lucide::AppWindow)
+                                    .with_size(px(11.))
+                                    .text_color(white()),
+                            )
+                        }),
+                )
+                .tooltip(move |window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new(name).build(window, cx)
+                })
+                .on_click(move |_, _, cx| {
+                    app::update_settings(cx, |s| s.general.accent = id.to_string())
+                })
+        }))
 }
 
 fn layout_name(l: &str, p: bool) -> String {

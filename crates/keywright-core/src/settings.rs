@@ -75,6 +75,10 @@ pub struct General {
     pub language: String,
     /// "system", "light" or "dark".
     pub theme: String,
+    /// One of [`crate::color::ACCENTS`], or "windows" for Windows' own.
+    pub accent: String,
+    /// Show what each setting does under its name, not only on its ⓘ.
+    pub explain: bool,
     /// Show a notification when a config file reloads.
     pub notify_reload: bool,
     /// The welcome checklist was dismissed.
@@ -100,6 +104,8 @@ impl Default for General {
         General {
             language: "auto".into(),
             theme: "system".into(),
+            accent: "blue".into(),
+            explain: false,
             notify_reload: true,
             welcome_done: false,
             osd: true,
@@ -358,6 +364,8 @@ pub struct ClipboardCfg {
     /// Forget unpinned items older than this many days (0 = never).
     pub max_days: u32,
     pub images: bool,
+    /// Read the text in copied images on this PC, so a search finds them.
+    pub image_text: bool,
     pub files: bool,
     /// Keep the formatting (HTML / RTF) of copied text.
     pub rich_text: bool,
@@ -396,6 +404,7 @@ impl Default for ClipboardCfg {
             max_items: 300,
             max_days: 30,
             images: true,
+            image_text: true,
             files: true,
             rich_text: true,
             max_image_mb: 16,
@@ -576,7 +585,33 @@ impl Default for ScreenTextCfg {
 pub struct NetworkCfg {
     /// The user's own DNS servers, next to the built-in choices.
     pub dns: Vec<dns::Custom>,
+    /// Show whose network each hop of a route is (asks Team Cymru over DNS).
+    pub owners: bool,
+    pub watch: WatchCfg,
 }
+
+/// Servers to keep an eye on. Nothing is tested until it is turned on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WatchCfg {
+    pub enabled: bool,
+    /// Seconds between two tests.
+    pub every: u32,
+    pub items: Vec<crate::watch::Item>,
+}
+
+impl Default for WatchCfg {
+    fn default() -> Self {
+        WatchCfg {
+            enabled: false,
+            every: 60,
+            items: Vec::new(),
+        }
+    }
+}
+
+/// More than enough, and it keeps one round of tests short.
+pub const MAX_WATCHED: usize = 30;
 
 impl Settings {
     pub fn from_toml(text: &str) -> Result<Settings, String> {
@@ -689,6 +724,16 @@ impl Settings {
             d.servers = d.servers.trim().to_string();
         }
         self.network.dns.retain(|d| !d.name.is_empty());
+        let w = &mut self.network.watch;
+        w.every = w.every.clamp(15, 3600);
+        let mut seen = std::collections::HashSet::new();
+        for i in &mut w.items {
+            i.name = i.name.trim().to_string();
+            i.target = i.target.trim().to_string();
+        }
+        w.items
+            .retain(|i| !i.target.is_empty() && seen.insert(i.target.clone()));
+        w.items.truncate(MAX_WATCHED);
         self.add_new_defaults();
         self
     }
@@ -808,6 +853,18 @@ mod tests {
         assert_eq!(s.ring.hold_ms, 100);
         assert_eq!(s.ring.items.len(), 8);
         assert_eq!(s.network.dns.len(), 1);
+        assert!(!s.network.watch.enabled && !s.network.owners);
+        let s = Settings::from_toml(
+            "[network.watch]\nenabled = true\nevery = 1\n\
+             [[network.watch.items]]\ntarget = ' nas '\n\
+             [[network.watch.items]]\ntarget = 'nas'\n[[network.watch.items]]\nname = 'x'\n",
+        )
+        .unwrap();
+        assert_eq!(s.network.watch.every, 15);
+        assert_eq!(s.network.watch.items.len(), 1);
+        assert_eq!(s.network.watch.items[0].target, "nas");
+        let s = Settings::from_toml("[[network.dns]]\nname = ' My: DNS '\nservers = '10.0.0.1'\n")
+            .unwrap();
         assert_eq!(s.network.dns[0].name, "My  DNS");
     }
 

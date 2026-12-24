@@ -83,6 +83,10 @@ const EXTRA: &[(&str, &[u8])] = &[
     BrushCleaning,
     Server,
     ClipboardPaste,
+    Route,
+    Activity,
+    Radar,
+    Stethoscope,
 ];
 
 impl AssetSource for Assets {

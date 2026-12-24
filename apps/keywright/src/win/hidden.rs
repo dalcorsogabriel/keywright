@@ -18,9 +18,10 @@ use windows::Win32::System::RemoteDesktop::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, RegisterClassW, RegisterWindowMessageW, WINDOW_EX_STYLE,
     WM_APP, WM_CLIPBOARDUPDATE, WM_CONTEXTMENU, WM_COPYDATA, WM_HOTKEY, WM_LBUTTONUP,
-    WM_POWERBROADCAST, WM_RBUTTONUP, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_OVERLAPPED,
+    WM_POWERBROADCAST, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_WTSSESSION_CHANGE, WNDCLASSW,
+    WS_OVERLAPPED,
 };
-use windows::core::w;
+use windows::core::{PCWSTR, w};
 
 use super::app::Event;
 use super::everything;
@@ -150,6 +151,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 };
                 emit(Event::SearchResults(everything::parse(bytes)));
                 return LRESULT(1);
+            }
+            LRESULT(0)
+        }
+        WM_SETTINGCHANGE => {
+            // Windows switched between light and dark, or changed its accent.
+            // SAFETY: lparam is null or a NUL-terminated string, valid
+            // during the call.
+            let look = lparam.0 != 0
+                && unsafe { PCWSTR(lparam.0 as *const u16).to_string() }
+                    .is_ok_and(|s| s == "ImmersiveColorSet");
+            if look {
+                emit(Event::LookChanged);
             }
             LRESULT(0)
         }

@@ -46,10 +46,7 @@ impl Content {
 
     pub fn summary(&self) -> String {
         match self {
-            Content::Text(t) | Content::Rich { text: t, .. } => {
-                let one: String = t.split_whitespace().collect::<Vec<_>>().join(" ");
-                truncate(&one, 200)
-            }
+            Content::Text(t) | Content::Rich { text: t, .. } => one_line(t),
             Content::Files(f) => match f.len() {
                 1 => f[0].clone(),
                 n => format!(
@@ -91,6 +88,14 @@ pub fn file_name(p: &str) -> &str {
     p.rsplit(['\\', '/']).next().unwrap_or(p)
 }
 
+/// The start of a text on one line. Reads only as much as it shows, so a
+/// huge copy costs nothing here.
+fn one_line(text: &str) -> String {
+    let start: String = text.trim_start().chars().take(1000).collect();
+    let one = start.split_whitespace().collect::<Vec<_>>().join(" ");
+    truncate(&one, 200)
+}
+
 fn truncate(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         s.to_string()
@@ -114,6 +119,28 @@ pub struct Item {
     /// How many times it was copied or pasted from the history.
     #[serde(default)]
     pub uses: u32,
+    /// Text read from an image, so a search finds it. `None`: not read yet;
+    /// empty: there was none (or it looked private).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<String>,
+}
+
+impl Item {
+    /// The text of the item: its own, or the one read from the image.
+    pub fn any_text(&self) -> Option<&str> {
+        self.content
+            .text()
+            .or(self.seen.as_deref())
+            .filter(|t| !t.is_empty())
+    }
+
+    /// One line for the list. An image is named by the text in it.
+    pub fn title(&self) -> String {
+        match (&self.content, self.any_text()) {
+            (Content::Image { .. }, Some(t)) => one_line(t),
+            _ => self.content.summary(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -156,6 +183,7 @@ impl History {
                 pinned: false,
                 source,
                 uses: 1,
+                seen: None,
             },
         );
         (id, self.trim(max))
@@ -261,6 +289,10 @@ impl History {
                     }
                     other => other.summary(),
                 };
+                if let Some(t) = i.seen.as_deref() {
+                    s.push(' ');
+                    s.extend(t.chars().take(2000));
+                }
                 if let Some(src) = &i.source {
                     s.push(' ');
                     s.push_str(src);
@@ -279,6 +311,21 @@ impl History {
         order.into_iter().map(|i| pool[i]).collect()
     }
 
+    /// Keeps the text read from an image.
+    pub fn set_seen(&mut self, id: u64, text: String) {
+        if let Some(i) = self.items.iter_mut().find(|i| i.id == id) {
+            i.seen = Some(text);
+        }
+    }
+
+    /// The newest image whose text was not read yet, as (id, blob).
+    pub fn unread_image(&self) -> Option<(u64, String)> {
+        self.items.iter().find_map(|i| match (&i.content, &i.seen) {
+            (Content::Image { blob, .. }, None) => Some((i.id, blob.clone())),
+            _ => None,
+        })
+    }
+
     /// Every image blob referenced by the history.
     pub fn blobs(&self) -> Vec<&str> {
         self.items
@@ -289,6 +336,25 @@ impl History {
             })
             .collect()
     }
+}
+
+/// [`sensitive`] for a text made of many parts, such as a page read from an
+/// image: looks at every line and every word on its own.
+pub fn sensitive_inside(text: &str) -> Option<&'static str> {
+    sensitive(text).or_else(|| {
+        text.lines()
+            .find_map(|l| sensitive(l).or_else(|| digits(l)).or_else(|| words(l)))
+    })
+}
+
+fn words(line: &str) -> Option<&'static str> {
+    line.split_whitespace().find_map(sensitive)
+}
+
+/// A card number in the middle of a line ("Card: 4111 1111 1111 1111").
+fn digits(line: &str) -> Option<&'static str> {
+    line.split(|c: char| !(c.is_ascii_digit() || c == ' ' || c == '-'))
+        .find_map(sensitive)
 }
 
 /// Why a piece of text should not be stored, if it looks sensitive.
@@ -465,6 +531,48 @@ mod tests {
         assert_eq!(h.view("notepad", None).len(), 1);
         assert_eq!(h.view("", Some("files")).len(), 1);
         assert_eq!(h.view("", Some("text")).len(), 1);
+    }
+
+    #[test]
+    fn text_in_images_is_searchable() {
+        let mut h = History::default();
+        let img = |b: &str| Content::Image {
+            blob: b.into(),
+            width: 10,
+            height: 10,
+            bytes: 1,
+        };
+        let (a, _) = h.push(img("a"), 1, None, 10);
+        let (b, _) = h.push(img("b"), 2, None, 10);
+        assert_eq!(h.unread_image(), Some((b, "b".into())));
+        h.set_seen(b, String::new());
+        assert_eq!(h.unread_image(), Some((a, "a".into())));
+        h.set_seen(a, "Invoice 2041\r\nTotal 90".into());
+        assert_eq!(h.unread_image(), None);
+        let found = h.view("invoice", None);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].title(), "Invoice 2041 Total 90");
+        assert_eq!(h.get(b).unwrap().title(), "Image 10×10");
+        assert_eq!(h.get(b).unwrap().any_text(), None);
+        // The same picture copied again keeps what was read.
+        h.push(img("a"), 3, None, 10);
+        assert_eq!(h.unread_image(), None);
+        // Histories saved before this field existed still load.
+        let old = r#"{"id":1,"content":{"Text":"x"},"time":1,"pinned":false}"#;
+        assert_eq!(serde_json::from_str::<Item>(old).unwrap().seen, None);
+    }
+
+    #[test]
+    fn private_data_inside_a_page_is_found() {
+        assert_eq!(
+            sensitive_inside("Order 12\r\nCard: 4111 1111 1111 1111 ok"),
+            Some("card number")
+        );
+        assert_eq!(
+            sensitive_inside("token\nuse ghp_abcdefghijklmnopqrstuvwxyz0123 now"),
+            Some("GitHub token")
+        );
+        assert_eq!(sensitive_inside("Meeting at 10\nRoom 4"), None);
     }
 
     #[test]

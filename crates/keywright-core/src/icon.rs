@@ -1,11 +1,13 @@
-//! The app and tray icon, drawn in code at any size (DESIGN.md "Icons"): a
-//! rounded teak square with a white K (Keywright). Grey when paused.
-//! Drawing it ourselves keeps it sharp at every DPI, and the build turns
-//! the same drawing into the exe's icon.
+//! The app and tray icon, drawn in code at any size: a blue keycap with a
+//! white K (Keywright). Grey when paused. Drawing it ourselves keeps it
+//! sharp at every DPI, and the build turns the same drawing into the exe's
+//! icon.
 
-/// Accent (teak, light theme) and the paused grey, as (r, g, b).
-pub const TEAK: (u8, u8, u8) = (0x8F, 0x4F, 0x12);
-pub const PAUSED: (u8, u8, u8) = (0x6E, 0x6E, 0x6E);
+type Rgb = (u8, u8, u8);
+
+/// Top of the key and its side, as (r, g, b).
+pub const KEY: (Rgb, Rgb) = ((0x2F, 0x66, 0xEE), (0x1B, 0x3F, 0xA3));
+pub const PAUSED: (Rgb, Rgb) = ((0x7D, 0x84, 0x90), (0x55, 0x5B, 0x66));
 
 /// Distance from (x, y) to the segment a–b.
 fn seg_dist(x: f32, y: f32, a: (f32, f32), b: (f32, f32)) -> f32 {
@@ -24,23 +26,26 @@ fn seg_dist(x: f32, y: f32, a: (f32, f32), b: (f32, f32)) -> f32 {
 /// the layout Windows expects for a 32-bit icon.
 pub fn render(size: u32, paused: bool) -> Vec<u8> {
     let s = size as f32;
-    let (r, g, b) = if paused { PAUSED } else { TEAK };
-    let radius = (s * 0.22).max(2.0);
+    let (top_colour, side_colour) = if paused { PAUSED } else { KEY };
+    let radius = (s * 0.24).max(2.0);
+    // The key seen slightly from above: its side shows under the top.
+    let face = s - (s * 0.13).round().max(1.0);
     // K geometry, in pixels: a stem and two arms meeting at the stem.
-    let half = (s * 0.085).max(1.0); // half the stroke width
-    let stem_x = s * 0.36;
-    let (top, bottom) = (s * 0.22, s * 0.78);
-    let joint = (stem_x + half * 0.6, s * 0.53);
-    let upper_end = (s * 0.70, top + half * 0.6);
-    let lower_start = (stem_x + s * 0.13, s * 0.45);
-    let lower_end = (s * 0.72, bottom - half * 0.6);
+    let half = (s * 0.075).max(0.95); // half the stroke width
+    let stem_x = s * 0.35;
+    let (top, bottom) = (face * 0.21, face * 0.79);
+    let middle = (top + bottom) / 2.0;
+    let joint = (stem_x + half * 0.6, middle + s * 0.05);
+    let upper_end = (s * 0.68, top + half * 0.7);
+    let lower_start = (stem_x + s * 0.13, middle - s * 0.02);
+    let lower_end = (s * 0.70, bottom - half * 0.7);
 
-    let inside_square = |x: f32, y: f32| -> bool {
+    let rounded = |x: f32, y: f32, height: f32| -> bool {
         let cx = x.clamp(radius, s - radius);
-        let cy = y.clamp(radius, s - radius);
+        let cy = y.clamp(radius, height - radius);
         (x - cx).powi(2) + (y - cy).powi(2) <= radius * radius
     };
-    let inside_t = |x: f32, y: f32| -> bool {
+    let letter = |x: f32, y: f32| -> bool {
         let stem = (stem_x - half..stem_x + half).contains(&x) && (top..bottom).contains(&y);
         stem || seg_dist(x, y, joint, upper_end) <= half
             || seg_dist(x, y, lower_start, lower_end) <= half
@@ -50,28 +55,35 @@ pub fn render(size: u32, paused: bool) -> Vec<u8> {
     let mut out = Vec::with_capacity((size * size * 4) as usize);
     for py in 0..size {
         for px in 0..size {
-            let (mut square, mut t) = (0u32, 0u32);
+            let (mut side, mut face_n, mut k) = (0u32, 0u32, 0u32);
             for sy in 0..N {
                 for sx in 0..N {
                     let x = px as f32 + (sx as f32 + 0.5) / N as f32;
                     let y = py as f32 + (sy as f32 + 0.5) / N as f32;
-                    if inside_square(x, y) {
-                        square += 1;
-                        if inside_t(x, y) {
-                            t += 1;
-                        }
+                    if !rounded(x, y, s) {
+                        continue;
+                    }
+                    if !rounded(x, y, face) {
+                        side += 1;
+                    } else if letter(x, y) {
+                        k += 1;
+                    } else {
+                        face_n += 1;
                     }
                 }
             }
             let total = N * N;
-            let alpha = square * 255 / total;
-            // Mix white (T) over the background colour, weighted by coverage.
-            let mix = |c: u8| -> u8 {
-                let bg = u32::from(c) * (square - t);
-                let fg = 255 * t;
-                ((bg + fg) / total) as u8 // already premultiplied by coverage
+            // Each part weighted by coverage: already premultiplied.
+            let mix = |face_c: u8, side_c: u8| -> u8 {
+                ((u32::from(face_c) * face_n + u32::from(side_c) * side + 255 * k) / total) as u8
             };
-            out.extend_from_slice(&[mix(b), mix(g), mix(r), alpha as u8]);
+            let alpha = (side + face_n + k) * 255 / total;
+            out.extend_from_slice(&[
+                mix(top_colour.2, side_colour.2),
+                mix(top_colour.1, side_colour.1),
+                mix(top_colour.0, side_colour.0),
+                alpha as u8,
+            ]);
         }
     }
     out
@@ -293,23 +305,25 @@ mod tests {
             let img = render(size, false);
             assert_eq!(img.len(), (size * size * 4) as usize);
             assert_eq!(px(&img, size, 0, 0)[3], 0, "corner at {size}");
-            let (sx, c) = ((size as f32 * 0.36) as u32, size / 2);
+            let (sx, c) = ((size as f32 * 0.35) as u32, (size as f32 * 0.42) as u32);
             assert_eq!(
                 px(&img, size, sx, c),
                 [255, 255, 255, 255],
                 "K stem at {size}"
             );
-            let bg = px(&img, size, size - 3, c);
+            let bg = px(&img, size, size - 2, c);
             assert_eq!(bg[3], 255);
-            assert_eq!((bg[2], bg[1], bg[0]), TEAK, "background at {size}");
+            assert_eq!((bg[2], bg[1], bg[0]), KEY.0, "top of the key at {size}");
+            let side = px(&img, size, size / 2, size - 1);
+            assert_eq!((side[2], side[1], side[0]), KEY.1, "side at {size}");
         }
     }
 
     #[test]
     fn paused_icon_is_grey() {
         let img = render(16, true);
-        let bg = px(&img, 16, 13, 8);
-        assert_eq!((bg[2], bg[1], bg[0]), PAUSED);
+        let bg = px(&img, 16, 14, 7);
+        assert_eq!((bg[2], bg[1], bg[0]), PAUSED.0);
     }
 
     #[test]

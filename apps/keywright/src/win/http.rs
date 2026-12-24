@@ -1,16 +1,21 @@
 //! HTTPS GET through WinHTTP: the system's TLS, certificates and proxy
 //! settings, no extra crates. Used only for requests the user asked for
-//! (update check, public IP, connection test; D-034, D-035, D-038).
+//! (update check, public IP, connection test, watched pages; D-034, D-035,
+//! D-038, D-048).
 
+use keywright_core::net::Fault;
+use keywright_core::tools;
+use windows::Win32::Foundation::E_INVALIDARG;
 use windows::Win32::Networking::WinHttp::{
-    INTERNET_DEFAULT_HTTP_PORT, INTERNET_DEFAULT_HTTPS_PORT, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-    WINHTTP_ADDREQ_FLAG_ADD, WINHTTP_DISABLE_REDIRECTS, WINHTTP_FLAG_SECURE,
-    WINHTTP_OPEN_REQUEST_FLAGS, WINHTTP_OPTION_DISABLE_FEATURE, WINHTTP_QUERY_FLAG_NUMBER,
-    WINHTTP_QUERY_STATUS_CODE, WinHttpAddRequestHeaders, WinHttpCloseHandle, WinHttpConnect,
-    WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse,
-    WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts,
+    ERROR_WINHTTP_CANNOT_CONNECT, ERROR_WINHTTP_NAME_NOT_RESOLVED, ERROR_WINHTTP_SECURE_FAILURE,
+    ERROR_WINHTTP_TIMEOUT, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_ADDREQ_FLAG_ADD,
+    WINHTTP_DISABLE_REDIRECTS, WINHTTP_FLAG_SECURE, WINHTTP_OPEN_REQUEST_FLAGS,
+    WINHTTP_OPTION_DISABLE_FEATURE, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
+    WinHttpAddRequestHeaders, WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest,
+    WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
+    WinHttpSetOption, WinHttpSetTimeouts,
 };
-use windows::core::{PCWSTR, w};
+use windows::core::{Error, PCWSTR, w};
 
 use super::wide;
 
@@ -50,100 +55,131 @@ pub fn request(
     max: usize,
     redirects: bool,
 ) -> Result<(u32, Vec<u8>), String> {
-    let secure = url.starts_with("https://");
-    let rest = url
-        .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"))
-        .ok_or("not a web address")?;
-    let (host, path) = match rest.find('/') {
-        Some(i) => (&rest[..i], &rest[i..]),
-        None => (rest, "/"),
-    };
-    let (host_w, path_w) = (wide(host), wide(path));
-    let fail = |what: &str| format!("{what} failed ({})", std::io::Error::last_os_error());
-    // SAFETY: handles are checked for null and closed by `H`; strings are
-    // NUL-terminated and outlive the calls; the read buffer is ours.
-    unsafe {
-        let session = H(WinHttpOpen(
-            w!("Keywright"),
-            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-            PCWSTR::null(),
-            PCWSTR::null(),
-            0,
-        ));
-        if session.0.is_null() {
-            return Err(fail("opening a connection"));
-        }
-        let _ = WinHttpSetTimeouts(session.0, 10_000, 10_000, 15_000, 30_000);
-        let connect = H(WinHttpConnect(
-            session.0,
-            PCWSTR(host_w.as_ptr()),
-            if secure {
-                INTERNET_DEFAULT_HTTPS_PORT
+    let r = Request::send(url, accept, redirects, [10_000, 10_000, 15_000, 30_000])
+        .map_err(|e| e.message())?;
+    let status = r.status();
+    Ok((status, r.body(max)?))
+}
+
+/// The status a page answers with, for the pages the user watches. The body
+/// is not read.
+pub fn status(url: &str) -> Result<u32, Fault> {
+    Request::send(url, "*/*", true, [5_000, 5_000, 5_000, 10_000])
+        .map(|r| r.status())
+        .map_err(|e| match (e.code().0 as u32) & 0xFFFF {
+            c if c == ERROR_WINHTTP_NAME_NOT_RESOLVED => Fault::NoName,
+            c if c == ERROR_WINHTTP_TIMEOUT => Fault::TimedOut,
+            c if c == ERROR_WINHTTP_CANNOT_CONNECT => Fault::Refused,
+            c if c == ERROR_WINHTTP_SECURE_FAILURE => Fault::Certificate,
+            _ => Fault::Other(e.message()),
+        })
+}
+
+/// An answered request. The handles close in the opposite order they were
+/// opened: fields drop from the top down.
+struct Request {
+    request: H,
+    _connection: H,
+    _session: H,
+}
+
+impl Request {
+    /// `limits`: milliseconds for the name, the connection, sending and
+    /// receiving.
+    fn send(url: &str, accept: &str, redirects: bool, limits: [i32; 4]) -> Result<Self, Error> {
+        let to = tools::web(url).ok_or_else(|| Error::from(E_INVALIDARG))?;
+        let (host, path) = (wide(&to.host), wide(&to.path));
+        let open = |h: *mut core::ffi::c_void| {
+            if h.is_null() {
+                Err(Error::from_thread())
             } else {
-                INTERNET_DEFAULT_HTTP_PORT
-            },
-            0,
-        ));
-        if connect.0.is_null() {
-            return Err(fail(&format!("connecting to {host}")));
+                Ok(H(h))
+            }
+        };
+        // SAFETY: handles are checked for null and closed by `H`; strings are
+        // NUL-terminated and outlive the calls.
+        unsafe {
+            let session = open(WinHttpOpen(
+                w!("Keywright"),
+                WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                PCWSTR::null(),
+                PCWSTR::null(),
+                0,
+            ))?;
+            let [name, connect, send, receive] = limits;
+            let _ = WinHttpSetTimeouts(session.0, name, connect, send, receive);
+            let connection = open(WinHttpConnect(session.0, PCWSTR(host.as_ptr()), to.port, 0))?;
+            let request = open(WinHttpOpenRequest(
+                connection.0,
+                w!("GET"),
+                PCWSTR(path.as_ptr()),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                std::ptr::null(),
+                if to.secure {
+                    WINHTTP_FLAG_SECURE
+                } else {
+                    WINHTTP_OPEN_REQUEST_FLAGS(0)
+                },
+            ))?;
+            if !redirects {
+                let _ = WinHttpSetOption(
+                    Some(request.0),
+                    WINHTTP_OPTION_DISABLE_FEATURE,
+                    Some(&WINHTTP_DISABLE_REDIRECTS.to_ne_bytes()),
+                );
+            }
+            let header: Vec<u16> = format!("Accept: {accept}").encode_utf16().collect();
+            let _ = WinHttpAddRequestHeaders(request.0, &header, WINHTTP_ADDREQ_FLAG_ADD);
+            WinHttpSendRequest(request.0, None, None, 0, 0, 0)?;
+            WinHttpReceiveResponse(request.0, std::ptr::null_mut())?;
+            Ok(Request {
+                request,
+                _connection: connection,
+                _session: session,
+            })
         }
-        let request = H(WinHttpOpenRequest(
-            connect.0,
-            w!("GET"),
-            PCWSTR(path_w.as_ptr()),
-            PCWSTR::null(),
-            PCWSTR::null(),
-            std::ptr::null(),
-            if secure {
-                WINHTTP_FLAG_SECURE
-            } else {
-                WINHTTP_OPEN_REQUEST_FLAGS(0)
-            },
-        ));
-        if request.0.is_null() {
-            return Err(fail("preparing the request"));
-        }
-        if !redirects {
-            let _ = WinHttpSetOption(
-                Some(request.0),
-                WINHTTP_OPTION_DISABLE_FEATURE,
-                Some(&WINHTTP_DISABLE_REDIRECTS.to_ne_bytes()),
-            );
-        }
-        let header: Vec<u16> = format!("Accept: {accept}").encode_utf16().collect();
-        let _ = WinHttpAddRequestHeaders(request.0, &header, WINHTTP_ADDREQ_FLAG_ADD);
-        WinHttpSendRequest(request.0, None, None, 0, 0, 0).map_err(|e| e.message())?;
-        WinHttpReceiveResponse(request.0, std::ptr::null_mut()).map_err(|e| e.message())?;
+    }
+
+    fn status(&self) -> u32 {
         let mut status = 0u32;
         let mut len = 4u32;
-        let _ = WinHttpQueryHeaders(
-            request.0,
-            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-            PCWSTR::null(),
-            Some((&raw mut status).cast()),
-            &mut len,
-            std::ptr::null_mut(),
-        );
+        // SAFETY: the number is written to `status`, whose size is passed.
+        unsafe {
+            let _ = WinHttpQueryHeaders(
+                self.request.0,
+                WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                PCWSTR::null(),
+                Some((&raw mut status).cast()),
+                &mut len,
+                std::ptr::null_mut(),
+            );
+        }
+        status
+    }
+
+    fn body(&self, max: usize) -> Result<Vec<u8>, String> {
         let mut out = Vec::new();
         let mut buf = vec![0u8; 64 * 1024];
         loop {
             let mut read = 0u32;
-            WinHttpReadData(
-                request.0,
-                buf.as_mut_ptr().cast(),
-                buf.len() as u32,
-                &mut read,
-            )
-            .map_err(|e| e.message())?;
+            // SAFETY: the buffer is ours and its size is passed.
+            unsafe {
+                WinHttpReadData(
+                    self.request.0,
+                    buf.as_mut_ptr().cast(),
+                    buf.len() as u32,
+                    &mut read,
+                )
+                .map_err(|e| e.message())?;
+            }
             if read == 0 {
-                break;
+                return Ok(out);
             }
             out.extend_from_slice(&buf[..read as usize]);
             if out.len() > max {
                 return Err("the download is larger than expected".into());
             }
         }
-        Ok((status, out))
     }
 }

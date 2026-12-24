@@ -34,6 +34,12 @@ public static class W {
   public static void Move(int dx, int dy, int steps) { for (int i = 0; i < steps; i++) { mouse_event(1, dx, dy, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(8); } }
   public static void Wheel(int d) { mouse_event(0x800, 0, 0, unchecked((uint)d), UIntPtr.Zero); }
   public static void Click(int x, int y) { SetCursorPos(x, y); mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
+  // The first visible window of a process bigger than a notice.
+  public static IntPtr First(uint pid) {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows((h, l) => { uint p; RECT r; GetWindowThreadProcessId(h, out p); if (p == pid && IsWindowVisible(h) && GetWindowRect(h, out r) && r.Right - r.Left > 400) { found = h; return false; } return true; }, IntPtr.Zero);
+    return found;
+  }
   public static int Visible(uint pid) {
     int n = 0;
     EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (p == pid && IsWindowVisible(h)) n++; return true; }, IntPtr.Zero);

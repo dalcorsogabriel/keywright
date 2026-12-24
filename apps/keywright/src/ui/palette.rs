@@ -71,6 +71,7 @@ fn run_tool(t: &Tool, pt: bool) -> Vec<String> {
                 None => failed(tr("no IPv4 address", "sem endereço IPv4").into()),
             }
         }
+        Tool::Route(_) => Vec::new(), // opens the network window
         Tool::Dns(h) => match diag::resolve(h) {
             Ok(list) => list.iter().map(ToString::to_string).collect(),
             Err(e) => failed(e),
@@ -143,6 +144,7 @@ fn group_icon(g: Group) -> Icon {
         Group::Audio => Lucide::Volume2.into(),
         Group::Macros => Lucide::Circle.into(),
         Group::Tools => Lucide::Wrench.into(),
+        Group::Network => Lucide::Network.into(),
         Group::System => Lucide::Server.into(),
     }
 }
@@ -383,6 +385,15 @@ impl Palette {
                 cx.defer(move |cx| {
                     super::close(Popup::Palette, cx);
                     super::menus::copy_text(text, cx);
+                });
+            }
+            Answer::Ready if matches!(tool, Tool::Route(_)) => {
+                let Tool::Route(host) = tool.clone() else {
+                    return;
+                };
+                cx.defer(move |cx| {
+                    super::close(Popup::Palette, cx);
+                    super::network::open(super::network::Tab::Route, Some(host), cx);
                 });
             }
             Answer::Ready => {

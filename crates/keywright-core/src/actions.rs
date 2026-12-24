@@ -5,7 +5,8 @@
 //! Dynamic actions carry an argument after a colon:
 //! `launch:<launcher id>`, `macro.play:<macro name>`,
 //! `snippet.insert:<trigger>`, `settings.page:<page>`, `profile.load:<name>`,
-//! `desk.restore:<name>`, `dns.set:<preset or name>`.
+//! `desk.restore:<name>`, `dns.set:<preset or name>`,
+//! `network.route:<host>` (also ping and dns).
 
 use crate::i18n::Lang;
 
@@ -18,6 +19,7 @@ pub enum Group {
     Audio,
     Macros,
     Tools,
+    Network,
     System,
 }
 
@@ -66,6 +68,13 @@ impl Group {
                     "Ferramentas"
                 } else {
                     "Tools"
+                }
+            }
+            Group::Network => {
+                if pt {
+                    "Rede"
+                } else {
+                    "Network"
                 }
             }
             Group::System => {
@@ -642,34 +651,26 @@ pub const ACTIONS: &[ActionInfo] = &[
         "Downloads the new version, checks it against its checksum and restarts.",
         "Baixa a nova versão, confere com o checksum e reinicia."
     ),
-    // System (quick actions)
+    // Network
     a!(
         "network.open",
-        System,
-        "Network: addresses and open ports",
-        "Rede: endereços e portas abertas",
-        "This PC's IP addresses, gateway, DNS and the ports programs listen on. Read locally.",
-        "Endereços IP, gateway, DNS e as portas em que os programas escutam. Lido localmente."
+        Network,
+        "Network tools",
+        "Ferramentas de rede",
+        "Addresses, live route, ping, DNS, ports, watched servers and subnets in one window.",
+        "Endereços, rota ao vivo, ping, DNS, portas, servidores vigiados e sub-redes em uma janela."
     ),
     a!(
         "network.check",
-        System,
+        Network,
         "Is it the internet or is it me?",
         "É a internet ou sou eu?",
         "Tests the Wi-Fi or cable, the router, the internet, DNS and web pages, and says where the problem is. Contacts 1.1.1.1 and www.msftconnecttest.com, only when you ask.",
         "Testa o Wi-Fi ou cabo, o roteador, a internet, o DNS e as páginas, e diz onde está o problema. Fala com 1.1.1.1 e www.msftconnecttest.com, só quando você pede."
     ),
     a!(
-        "usage.show",
-        General,
-        "Usage summary",
-        "Resumo de uso",
-        "Which commands you use most and which shortcuts you forgot. Counts names of commands only, on this PC.",
-        "Quais comandos você mais usa e quais atalhos esqueceu. Conta só nomes de comandos, neste PC."
-    ),
-    a!(
         "system.copy_ip",
-        System,
+        Network,
         "Copy my IP address",
         "Copiar meu endereço IP",
         "Copies the local IPv4 address of the connected adapter.",
@@ -677,11 +678,76 @@ pub const ACTIONS: &[ActionInfo] = &[
     ),
     a!(
         "system.public_ip",
-        System,
+        Network,
         "Copy my public IP address",
         "Copiar meu IP público",
         "Asks api.ipify.org for the address the internet sees and copies it. Only runs when you ask.",
         "Pergunta ao api.ipify.org o endereço que a internet vê e o copia. Só roda quando você pede."
+    ),
+    a!(
+        "system.flush_dns",
+        Network,
+        "Clear the DNS cache",
+        "Limpar o cache DNS",
+        "Same as ipconfig /flushdns. Helps when a site moved or will not load.",
+        "O mesmo que ipconfig /flushdns. Ajuda quando um site mudou ou não carrega."
+    ),
+    a!(
+        "network.route",
+        Network,
+        "Live route (traceroute, MTR)",
+        "Rota ao vivo (traceroute, MTR)",
+        "Every hop to a host, measured once a second, and where it gets worse.",
+        "Cada salto até um servidor, medido uma vez por segundo, e onde piora."
+    ),
+    a!(
+        "network.ping",
+        Network,
+        "Ping",
+        "Ping",
+        "Delay, jitter and loss of a host or a port, live.",
+        "Atraso, jitter e perda de um servidor ou porta, ao vivo."
+    ),
+    a!(
+        "network.dns",
+        Network,
+        "DNS lookup",
+        "Consulta DNS",
+        "Asks any DNS server for A, AAAA, MX, TXT and other records.",
+        "Pergunta a qualquer servidor DNS por registros A, AAAA, MX, TXT e outros."
+    ),
+    a!(
+        "network.ports",
+        Network,
+        "Ports",
+        "Portas",
+        "What listens on this PC, and a test of the ports of another.",
+        "O que escuta neste PC, e um teste das portas de outro."
+    ),
+    a!(
+        "network.watch",
+        Network,
+        "Watch servers",
+        "Vigiar servidores",
+        "Tells you when a server, port or site goes down, and when it is back.",
+        "Avisa quando um servidor, porta ou site cai, e quando volta."
+    ),
+    a!(
+        "network.subnet",
+        Network,
+        "Subnet calculator",
+        "Calculadora de sub-redes",
+        "Mask, range and hosts of a network, and how it splits.",
+        "Máscara, faixa e hosts de uma rede, e como ela se divide."
+    ),
+    // System (quick actions)
+    a!(
+        "usage.show",
+        General,
+        "Usage summary",
+        "Resumo de uso",
+        "Which commands you use most and which shortcuts you forgot. Counts names of commands only, on this PC.",
+        "Quais comandos você mais usa e quais atalhos esqueceu. Conta só nomes de comandos, neste PC."
     ),
     a!(
         "power.next_plan",
@@ -698,14 +764,6 @@ pub const ACTIONS: &[ActionInfo] = &[
         "Estado da bateria",
         "Shows charge, power source and battery health on screen.",
         "Mostra carga, fonte de energia e saúde da bateria na tela."
-    ),
-    a!(
-        "system.flush_dns",
-        System,
-        "Clear the DNS cache",
-        "Limpar o cache DNS",
-        "Same as ipconfig /flushdns. Helps when a site moved or will not load.",
-        "O mesmo que ipconfig /flushdns. Ajuda quando um site mudou ou não carrega."
     ),
     a!(
         "system.clean_temp",
@@ -810,6 +868,10 @@ pub fn label(id: &str, lang: Lang, launcher_name: impl Fn(&str) -> Option<String
                     crate::desks::label(d, pt)
                 )
             }
+        }
+        (v, Some(host)) if v.starts_with("network.") => {
+            let tool = find(v).map_or(v, |a| a.label(lang));
+            format!("{tool}: {host}")
         }
         ("dns.set", Some(d)) => format!("DNS: {}", crate::dns::label(d, pt)),
         ("settings.page", Some(p)) => {

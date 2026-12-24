@@ -161,27 +161,61 @@ pub fn refresh() -> Option<String> {
         return None;
     }
     let exe = installed_exe()?;
+    // Entries that came with a later version; one the user deleted stays
+    // deleted until the next update.
+    if shortcut_path(MAIN).is_ok_and(|p| p.exists()) {
+        // SAFETY: COM for this thread, before anything else runs on it.
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        }
+        let _ = add_shortcuts(&exe);
+    }
     Some(match register(&exe) {
         Ok(()) => format!("installed apps entry now says {}", keywright_core::VERSION),
         Err(e) => format!("installed apps entry: {e}"),
     })
 }
 
-/// The Start menu entry; Windows search finds the program through it.
-fn shortcut_path() -> Result<PathBuf, String> {
+const MAIN: &str = "Keywright";
+/// The network tools by the names people search for them.
+const NETWORK: [&str; 2] = ["Keywright Network", "Keywright Rede"];
+
+/// A Start menu entry; Windows search finds the program through it.
+fn shortcut_path(name: &str) -> Result<PathBuf, String> {
     // SAFETY: the returned string is copied, then freed.
     unsafe {
         let p = SHGetKnownFolderPath(&FOLDERID_Programs, KF_FLAG_DEFAULT, None)
             .map_err(|e| format!("no Start menu folder: {e}"))?;
         let s = p.to_string().map_err(|e| e.to_string());
         CoTaskMemFree(Some(p.0 as *const _));
-        Ok(PathBuf::from(s?).join("Keywright.lnk"))
+        Ok(PathBuf::from(s?).join(format!("{name}.lnk")))
     }
 }
 
 /// Needs COM on this thread.
-fn add_shortcut(exe: &Path) -> Result<(), String> {
-    let link = shortcut_path()?;
+fn add_shortcuts(exe: &Path) -> Result<(), String> {
+    add_shortcut(
+        MAIN,
+        exe,
+        "",
+        "Keyboard-first power tools and network tools for Windows",
+    )?;
+    let name = NETWORK[usize::from(is_pt())];
+    let other = NETWORK[usize::from(!is_pt())];
+    if let Ok(p) = shortcut_path(other) {
+        let _ = std::fs::remove_file(p); // the language changed
+    }
+    add_shortcut(
+        name,
+        exe,
+        "--open network.open",
+        "Ping, traceroute, MTR, DNS, ports and subnets",
+    )
+}
+
+fn add_shortcut(name: &str, exe: &Path, args: &str, about: &str) -> Result<(), String> {
+    let link = shortcut_path(name)?;
+    let (args, about) = (HSTRING::from(args), HSTRING::from(about));
     let target = HSTRING::from(exe.as_os_str());
     let folder = HSTRING::from(exe.parent().unwrap_or(exe).as_os_str());
     let file = HSTRING::from(link.as_os_str());
@@ -192,7 +226,8 @@ fn add_shortcut(exe: &Path) -> Result<(), String> {
             s.SetPath(&target)?;
             s.SetWorkingDirectory(&folder)?;
             s.SetIconLocation(&target, 0)?;
-            s.SetDescription(w!("Keyboard-first power tools for Windows"))?;
+            s.SetArguments(&args)?;
+            s.SetDescription(&about)?;
             s.cast::<IPersistFile>()?.Save(&file, true)
         }
     };
@@ -231,7 +266,7 @@ fn finish(new: &Path, exe: &Path) -> Result<(), String> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     }
-    add_shortcut(exe)?;
+    add_shortcuts(exe)?;
     register(exe)
 }
 
@@ -397,8 +432,10 @@ fn remove(exe: &Path, wipe: bool) -> Result<(), String> {
     if let Some(dir) = exe.parent() {
         let _ = std::fs::remove_dir(dir);
     }
-    if let Ok(link) = shortcut_path() {
-        let _ = std::fs::remove_file(link);
+    for name in [MAIN, NETWORK[0], NETWORK[1]] {
+        if let Ok(link) = shortcut_path(name) {
+            let _ = std::fs::remove_file(link);
+        }
     }
     // SAFETY: a constant key path below HKCU.
     unsafe {

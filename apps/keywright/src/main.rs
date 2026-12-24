@@ -32,7 +32,11 @@ fn main() -> ExitCode {
         win::console::attach();
     }
     match command {
-        Command::Start { keys, background } => start(keys, background),
+        Command::Start {
+            keys,
+            background,
+            open,
+        } => start(keys, background, open),
         Command::Check(path) => check(&path),
         Command::PrintDefaults => {
             print!("{DEFAULT_KEYS_TOML}");
@@ -81,8 +85,8 @@ fn check(path: &Path) -> ExitCode {
 }
 
 #[cfg(windows)]
-fn start(keys: Option<std::path::PathBuf>, background: bool) -> ExitCode {
-    win::app::run(keys, background)
+fn start(keys: Option<std::path::PathBuf>, background: bool, open: Option<String>) -> ExitCode {
+    win::app::run(keys, background, open)
 }
 
 #[cfg(windows)]
@@ -113,7 +117,7 @@ fn uninstall(_quiet: bool) -> ExitCode {
 }
 
 #[cfg(not(windows))]
-fn start(_keys: Option<std::path::PathBuf>, _background: bool) -> ExitCode {
+fn start(_keys: Option<std::path::PathBuf>, _background: bool, _open: Option<String>) -> ExitCode {
     eprintln!("Keywright runs on Windows. `keywright check <file>` works everywhere.");
     ExitCode::FAILURE
 }

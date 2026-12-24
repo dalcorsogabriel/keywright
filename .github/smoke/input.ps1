@@ -35,6 +35,31 @@ if ($v -ne $base + 1) { $fails.Add("Hyper + V: expected only the clipboard, got 
 [W]::Tap(0x1B, 0x01); Start-Sleep 1
 if ((Vis) -ne $base) { $fails.Add('Esc did not close the clipboard'); [void](T 'run','popup.close') }
 
+# --- clipboard: a part of the text selected with the mouse, then Ctrl+C ---
+$whole = 'Alpha bravo charlie delta echo foxtrot golf hotel india juliett'
+foreach ($k in 1..40) { Set-Clipboard "filler number $k"; Start-Sleep -Milliseconds 120 }
+Set-Clipboard $whole; Start-Sleep 2
+[void](T 'run','clipboard.open'); Start-Sleep 2
+$ch = [W]::First([uint32]$p.Id); $cr = New-Object W+RECT; [void][W]::GetWindowRect($ch, [ref]$cr)
+"clipboard window: $($cr.Left),$($cr.Top) $($cr.Right - $cr.Left)x$($cr.Bottom - $cr.Top)"
+Shot '06-clipboard'
+$px = $cr.Left + [int](($cr.Right - $cr.Left) * 0.46) + 24; $selected = $null
+foreach ($dy in 120, 132, 145, 160) {
+  [void][W]::SetCursorPos($px, $cr.Top + $dy); Start-Sleep -Milliseconds 150
+  [W]::Button(2); Start-Sleep -Milliseconds 60; [W]::Move(8, 0, 14); Start-Sleep -Milliseconds 60; [W]::Button(4); Start-Sleep -Milliseconds 300
+  Shot '06-clipboard-selected'
+  [W]::Key(0xA2, 0x1D, $true); [W]::Tap(0x43, 0x2E); [W]::Key(0xA2, 0x1D, $false); Start-Sleep 1
+  $selected = Get-Clipboard -Raw
+  if ($selected -and $selected -ne $whole) { break }
+}
+Shot '06-clipboard-copied'
+"part of the text copied: '$selected'"
+if (-not $selected -or $selected -eq $whole -or -not $whole.Contains($selected.Trim())) { $fails.Add("copying a part of the preview gave '$selected'") }
+# The list scrolls with the wheel; its bar shows where it is.
+[void][W]::SetCursorPos($cr.Left + 150, $cr.Top + 300); foreach ($k in 1..5) { [W]::Wheel(-120); Start-Sleep -Milliseconds 80 }; Start-Sleep -Milliseconds 400; Shot '06-clipboard-scrolled'
+[W]::Tap(0x1B, 0x01); Start-Sleep 1
+if ((Vis) -ne $base) { $fails.Add('Esc did not close the clipboard after copying a part'); [void](T 'run','popup.close') }
+
 # --- holding the middle button opens the ring; moving picks; letting go runs ---
 [void][W]::SetForegroundWindow($h); [void][W]::SetCursorPos(460, 330); Start-Sleep -Milliseconds 400
 [W]::Button(0x20); Start-Sleep 1; $ring = Vis; Shot '02-ring-held'

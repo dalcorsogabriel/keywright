@@ -1,27 +1,22 @@
-//! System & network page: this PC at a glance, its addresses, the public
-//! IP on request and every system command with a button.
+//! "This PC" page: the machine at a glance, power, and every system command
+//! with a button.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use keywright_core::net::{Adapter, Listener};
 use keywright_core::sys::{Battery, PowerPlan, SysInfo, uptime_text};
 
 use super::{SettingsView, pt, tr};
 use crate::ui::assets::Lucide;
 use crate::ui::menus::copy_text;
-use crate::ui::widgets::{self, card, group, row};
-use crate::win::app::Keywright;
-use crate::win::tasks::{self, Check};
-use crate::win::{net, power, shell, system};
+use crate::ui::widgets::{card, fact, group, row};
+use crate::win::{power, shell, system};
 
 /// What the page shows, read when it opens and on Refresh.
 #[derive(Clone)]
 pub(super) struct Snapshot {
     info: SysInfo,
-    adapters: Vec<Adapter>,
-    listeners: Vec<Listener>,
     plans: Vec<PowerPlan>,
     battery: Option<Battery>,
 }
@@ -30,8 +25,6 @@ impl Snapshot {
     pub(super) fn read() -> Snapshot {
         Snapshot {
             info: system::info(),
-            adapters: net::adapters(),
-            listeners: net::listeners(),
             plans: power::plans(),
             battery: power::battery(),
         }
@@ -76,32 +69,26 @@ fn meter(percent: u8, cx: &App) -> Div {
 impl SettingsView {
     pub(super) fn system(&mut self, narrow: bool, _: &mut Window, cx: &mut Context<Self>) -> Div {
         let p = pt(cx);
-        // Read again when a DNS change finished meanwhile.
-        let generation = cx.global::<Keywright>().net_generation;
-        if self.system_gen != generation {
-            self.system_gen = generation;
-            self.system = None;
-        }
         let snap = self.system.get_or_insert_with(Snapshot::read).clone();
         let i = &snap.info;
 
         // This PC.
         let mut pc = card(cx)
-            .child(row(
+            .child(fact(
                 tr(p, "Computer", "Computador"),
                 &format!("{} {}", tr(p, "Signed in as", "Conectado como"), i.user),
                 value(("sys-v", 0), i.computer.clone(), cx),
                 narrow,
                 cx,
             ))
-            .child(row(
+            .child(fact(
                 "Windows",
                 &uptime_text(i.uptime_secs, p),
                 value(("sys-v", 1), i.windows.clone(), cx),
                 narrow,
                 cx,
             ))
-            .child(row(
+            .child(fact(
                 tr(p, "Processor", "Processador"),
                 &format!("{} {}", i.cores, tr(p, "logical cores", "núcleos lógicos")),
                 div()
@@ -117,7 +104,7 @@ impl SettingsView {
             .saturating_mul(100)
             .checked_div(i.ram_total)
             .unwrap_or(0) as u8;
-        pc = pc.child(row(
+        pc = pc.child(fact(
             tr(p, "Memory", "Memória"),
             &i.memory_text(p),
             meter(ram_pct, cx),
@@ -126,7 +113,7 @@ impl SettingsView {
         ));
         for (n, d) in i.disks.iter().enumerate() {
             let letter = d.letter.clone();
-            pc = pc.child(row(
+            pc = pc.child(fact(
                 &format!("{} {}", tr(p, "Drive", "Unidade"), d.letter),
                 &format!(
                     "{} · {}% {}",
@@ -152,116 +139,11 @@ impl SettingsView {
             ));
         }
 
-        // Network.
-        let up: Vec<&Adapter> = snap
-            .adapters
-            .iter()
-            .filter(|a| a.up && a.main_ip().is_some())
-            .collect();
-        let mut nw = card(cx).child(
-            div()
-                .p_3()
-                .child(crate::ui::network::public_ip_row("sys-pub", cx)),
-        );
-        if up.is_empty() {
-            nw = nw.child(div().px_4().py_3().child(widgets::muted(
-                tr(p, "No connected adapter.", "Nenhum adaptador conectado."),
-                cx,
-            )));
-        }
-        for (n, a) in up.into_iter().enumerate() {
-            let ip = a.main_ip().map(|x| x.to_string()).unwrap_or_default();
-            let mut desc = a.kind.label(p).to_string();
-            if let Some(g) = a.gateways.first() {
-                desc.push_str(&format!(" · {} {g}", tr(p, "gateway", "gateway")));
-            }
-            if !a.description.is_empty() {
-                desc.push_str(&format!(" · {}", a.description));
-            }
-            nw = nw.child(row(
-                &a.name,
-                &desc,
-                value(("sys-ip", n), ip, cx),
-                narrow,
-                cx,
-            ));
-        }
-        let open_ports = snap.listeners.len();
-        let exposed = snap.listeners.iter().filter(|l| l.is_public()).count();
-        let ports_desc = if p {
-            format!("{open_ports} portas abertas, {exposed} acessíveis por outros PCs da rede.")
-        } else {
-            format!("{open_ports} open ports, {exposed} reachable from other PCs on the network.")
-        };
-        let check = &cx.global::<Keywright>().check;
-        let last = match check {
-            Check::Done(when, probe) => format!(
-                "{} · {}",
-                keywright_core::diag::judge(probe).title(p),
-                super::ago(*when, p)
-            ),
-            _ => tr(
-                p,
-                "Tests Wi-Fi or cable, router, internet, DNS and web pages, and says where the problem is.",
-                "Testa Wi-Fi ou cabo, roteador, internet, DNS e páginas, e diz onde está o problema.",
-            )
-            .to_string(),
-        };
-        let running = matches!(check, Check::Running);
-        nw = nw
-            .child(row(
-                tr(
-                    p,
-                    "Is it the internet or is it me?",
-                    "É a internet ou sou eu?",
-                ),
-                &last,
-                Button::new("sys-check")
-                    .primary()
-                    .small()
-                    .loading(running)
-                    .label(tr(p, "Test", "Testar"))
-                    .on_click(|_, _, cx| {
-                        cx.defer(|cx| {
-                            let _ = tasks::check_network(cx);
-                        })
-                    }),
-                narrow,
-                cx,
-            ))
-            .child(row(
-                tr(p, "Network and ports window", "Janela de rede e portas"),
-                &ports_desc,
-                Button::new("sys-net-open")
-                    .outline()
-                    .small()
-                    .icon(Lucide::Network)
-                    .label(tr(p, "Open", "Abrir"))
-                    .on_click(|_, _, cx| cx.defer(crate::ui::network::show)),
-                narrow,
-                cx,
-            ))
-            .child(row(
-                tr(
-                    p,
-                    "Windows network settings",
-                    "Configurações de rede do Windows",
-                ),
-                "",
-                Button::new("sys-net-ms")
-                    .ghost()
-                    .small()
-                    .label(tr(p, "Open", "Abrir"))
-                    .on_click(|_, _, _| shell::open_str("ms-settings:network")),
-                narrow,
-                cx,
-            ));
-
         // Power.
         let mut pw = card(cx);
         if let Some(b) = &snap.battery {
             let pct = b.percent;
-            pw = pw.child(row(
+            pw = pw.child(fact(
                 tr(p, "Battery", "Bateria"),
                 &b.health_text(p).unwrap_or_else(|| {
                     tr(
@@ -354,7 +236,7 @@ impl SettingsView {
                         h_flex()
                             .items_end()
                             .child(div().flex_1().child(group(
-                                tr(p, "This PC", "Este PC"),
+                                tr(p, "Machine", "Máquina"),
                                 Some(tr(
                                     p,
                                     "Read on this PC when the page opens. Click a value to copy it.",
@@ -366,21 +248,6 @@ impl SettingsView {
                     )
                     .child(pc),
             )
-            .child(
-                v_flex()
-                    .gap_2()
-                    .child(group(
-                        tr(p, "Network", "Rede"),
-                        Some(tr(
-                            p,
-                            "Local addresses come from Windows. The public IP needs one request to api.ipify.org, and only when you press Show.",
-                            "Os endereços locais vêm do Windows. O IP público precisa de uma consulta ao api.ipify.org, e só quando você aperta Mostrar.",
-                        )),
-                        cx,
-                    ))
-                    .child(nw),
-            )
-            .child(self.dns_card(&snap.adapters, narrow, cx))
             .child(
                 v_flex()
                     .gap_2()
