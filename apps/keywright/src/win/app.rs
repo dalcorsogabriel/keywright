@@ -2790,6 +2790,9 @@ pub fn copy_new_text(text: String, cx: &mut App) {
         }
         schedule_save(Saved::History, cx);
     }
+    if cx.global::<Keywright>().queue.is_active() {
+        tasks::queue_add(Content::Text(text.clone()), None, cx);
+    }
     copy_content(Content::Text(text), cx);
 }
 
