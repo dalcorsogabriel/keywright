@@ -11,10 +11,10 @@ use keywright_core::ring::position;
 use super::{Anchor, Nav, Navigable, Popup};
 use crate::win::app::{self, Keywright};
 
-const SIZE: f32 = 360.;
+const SIZE: f32 = 392.;
 /// Distance from the middle to the centre of an action.
-const RADIUS: f32 = 132.;
-const ITEM: (f32, f32) = (86., 60.);
+const RADIUS: f32 = 142.;
+const ITEM: (f32, f32) = (98., 72.);
 
 pub struct Ring {
     /// Shown while the button is held: the input thread picks.
@@ -154,9 +154,11 @@ impl Render for Ring {
                     .child(
                         div()
                             .w_full()
-                            .truncate()
+                            .whitespace_normal()
+                            .line_clamp(2)
                             .text_center()
                             .text_xs()
+                            .line_height(relative(1.2))
                             .child(text),
                     )
                     .when(!held, |d| {
