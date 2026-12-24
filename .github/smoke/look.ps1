@@ -59,6 +59,12 @@ Soft (T 'run','clipboard.open') 0 'clipboard for the image search'; Start-Sleep 
 $found = [System.Windows.Forms.Clipboard]::ContainsImage()
 "image found by its text: $found"
 if (-not $found) { $fails.Add('the image was not found by the text in it') }
-Note ("### Memory after reading an image's text: {0:N1} MB" -f (Mem $p))
+Note ("### Memory after reading an image's text, settings and network open: {0:N1} MB" -f (Mem $p))
+# What stays after the windows close (WM_CLOSE).
+for ($k = 0; $k -lt 5 -and ($h = [W]::First([uint32]$p.Id)) -ne [IntPtr]::Zero; $k++) { $r = [IntPtr]::Zero; [void][W]::SendMessageTimeout($h, 0x10, [IntPtr]::Zero, [IntPtr]::Zero, 2, 5000, [ref]$r); Start-Sleep 1 }
+Start-Sleep 5
+$kept = Mem $p
+Note ("### Memory after closing them: {0:N1} MB" -f $kept)
+if ($kept -gt 60) { $fails.Add("$kept MB stay in use with every window closed") }
 if ($p.HasExited) { $fails.Add('the app is gone') } else { Expect (T 'quit') 0 'quit' }
 Done
