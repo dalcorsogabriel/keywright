@@ -124,8 +124,8 @@ pub fn route(host: String, owners: bool, changed: UnboundedSender<()>) -> Live<R
         let ip = match first_address(&host) {
             Ok(ip) => ip,
             Err(e) => {
-                s.with(|r| r.error = Some(e));
                 *lock(&s.stop) = true;
+                s.with(|r| r.error = Some(e));
                 return;
             }
         };
@@ -235,8 +235,8 @@ pub fn ping(host: String, port: Option<u16>, changed: UnboundedSender<()>) -> Li
         let ip = match first_address(&host) {
             Ok(ip) => ip,
             Err(e) => {
-                s.with(|p| p.error = Some(e));
                 *lock(&s.stop) = true;
+                s.with(|p| p.error = Some(e));
                 return;
             }
         };

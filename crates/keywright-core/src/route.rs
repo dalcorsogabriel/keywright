@@ -10,6 +10,9 @@ use std::net::IpAddr;
 pub const RECENT: usize = 120;
 /// Probes before a loss means something.
 const ENOUGH: u32 = 10;
+/// Answers in a row from another router before the way has really changed;
+/// fewer are routers that share the load.
+const CHANGED: u8 = 8;
 pub const MAX_HOPS: u8 = 30;
 
 /// Round trips of one hop or host, in milliseconds.
@@ -98,6 +101,8 @@ pub struct Hop {
     /// Network it belongs to, "AS64500 Example", when asked for.
     pub owner: Option<String>,
     pub stats: Stats,
+    /// Who answers instead of `addr` lately, and how many times in a row.
+    instead: Option<(IpAddr, u8)>,
 }
 
 /// Whose equipment an address is likely to be.
@@ -138,6 +143,7 @@ impl Route {
         if ttl == 0 || self.reached.is_some_and(|r| ttl > r) {
             return;
         }
+        let before = self.reached;
         if is_host {
             self.reached = Some(ttl);
             // Farther probes only reached the host again.
@@ -150,14 +156,52 @@ impl Route {
             });
         }
         let hop = &mut self.hops[usize::from(ttl) - 1];
-        hop.stats.add(ms);
-        if let Some(ip) = from {
-            match hop.addr {
-                None => hop.addr = Some(ip),
-                Some(a) if a != ip && !hop.others.contains(&ip) => hop.others.push(ip),
-                Some(_) => {}
-            }
+        // The host answers where a router was: a shorter way.
+        let nearer = is_host
+            && before != Some(ttl)
+            && (before.is_some() || hop.addr.is_some_and(|a| Some(a) != from));
+        if nearer {
+            hop.stats = Stats::default(); // those were of the router
         }
+        hop.stats.add(ms);
+        let Some(ip) = from else { return };
+        let Some(old) = hop.addr.filter(|a| *a != ip) else {
+            hop.addr = Some(ip);
+            hop.instead = None;
+            return;
+        };
+        if !hop.others.contains(&ip) {
+            hop.others.push(ip);
+        }
+        let times = match hop.instead {
+            _ if nearer => CHANGED,
+            Some((who, n)) if who == ip => n + 1,
+            _ => 1,
+        };
+        hop.instead = Some((ip, times));
+        if times < CHANGED {
+            return;
+        }
+        // The way goes through another router now.
+        let mut others = std::mem::take(&mut hop.others);
+        others.retain(|o| *o != ip);
+        let mut stats = std::mem::take(&mut hop.stats);
+        if self.reached == Some(ttl) && !is_host {
+            // A longer way: the host is farther now, and what was measured
+            // here was the host.
+            self.reached = None;
+            stats = Stats::default();
+            stats.add(ms);
+        } else if !nearer {
+            others.push(old);
+        }
+        *hop = Hop {
+            ttl,
+            addr: Some(ip),
+            others,
+            stats,
+            ..Hop::default()
+        };
     }
 
     /// Distances worth probing in the next round: up to the host, or one step
@@ -305,6 +349,9 @@ pub fn judge(r: &Route) -> Finding {
     let Some((_, host)) = seen.last() else {
         return Finding::Silent(None);
     };
+    if host.sent < ENOUGH {
+        return Finding::Measuring; // The way just changed.
+    }
     let loss = host.loss();
     if loss >= 2.0 {
         let first = seen
@@ -498,6 +545,63 @@ mod tests {
     }
 
     #[test]
+    fn the_way_can_change_while_it_is_measured() {
+        let (a, b, c, host) = (
+            ip("192.168.1.1"),
+            ip("203.0.113.1"),
+            ip("203.0.113.2"),
+            ip("198.51.100.7"),
+        );
+        let start = || {
+            route(&[
+                ("192.168.1.1", 1, 0),
+                ("203.0.113.1", 9, 0),
+                ("198.51.100.7", 20, 5),
+            ])
+        };
+
+        // Another router takes over at the same distance.
+        let mut r = start();
+        r.set_name(b, "old.example");
+        for n in 0..CHANGED {
+            assert_eq!(r.hops[1].addr, Some(b), "{n}");
+            r.add_live(2, Some(c), Some(9), false);
+        }
+        assert_eq!((r.hops[1].addr, &r.hops[1].others), (Some(c), &vec![b]));
+        assert_eq!((r.hops[1].stats.sent, r.unnamed().contains(&c)), (28, true));
+        // Two that take turns are not a change.
+        let mut r = start();
+        for n in 0..50 {
+            r.add_live(2, Some(if n % 2 == 0 { c } else { b }), Some(9), false);
+        }
+        assert_eq!((r.hops[1].addr, &r.hops[1].others), (Some(b), &vec![c]));
+
+        // A longer way: the host is found again one step farther.
+        let mut r = start();
+        for _ in 0..CHANGED {
+            assert_eq!(r.next_round(), 3);
+            r.add_live(3, Some(c), Some(12), false);
+        }
+        assert_eq!((r.reached, r.hops[2].addr), (None, Some(c)));
+        assert_eq!((r.hops[2].stats.sent, r.hops[2].stats.loss()), (1, 0.0));
+        assert_eq!(r.next_round(), 4);
+        r.add_live(4, Some(host), Some(25), true);
+        assert_eq!((r.reached, r.hops.len()), (Some(4), 4));
+        assert_eq!(judge(&r), Finding::Measuring);
+
+        // A shorter one: at once, without the losses of the router.
+        let mut r = route(&[
+            ("192.168.1.1", 1, 0),
+            ("203.0.113.1", 9, 10),
+            ("198.51.100.7", 20, 0),
+        ]);
+        r.add_live(2, Some(host), Some(15), true);
+        assert_eq!((r.reached, r.hops.len()), (Some(2), 2));
+        assert_eq!((r.hops[0].addr, r.hops[1].addr), (Some(a), Some(host)));
+        assert_eq!((r.hops[1].stats.sent, r.hops[1].others.len()), (1, 0));
+    }
+
+    #[test]
     fn loss_counts_only_when_it_stays() {
         let calm = route(&[
             ("192.168.1.1", 1, 0),
@@ -521,7 +625,9 @@ mod tests {
         assert!(judge(&home).text(&home, true).1.contains("sua rede"));
         let host = route(&[("192.168.1.1", 1, 0), ("198.51.100.7", 20, 5)]);
         assert_eq!(judge(&host), Finding::Loss(1, 25.0));
-        assert!(judge(&host).text(&host, false).1.contains("host itself"));
+        let (title, why) = judge(&host).text(&host, false);
+        assert_eq!(title, "25% loss only at hop 2 (198.51.100.7)");
+        assert!(why.contains("host itself"));
     }
 
     #[test]

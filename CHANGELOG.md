@@ -9,8 +9,9 @@ All notable changes to Keywright. Versions follow [Semantic Versioning](https://
   "Keywright Network" in the Start menu):
   - **Route**: every hop to a site or address with its delay, jitter and loss,
     measured again each second like `mtr`, and one sentence that says where it
-    gets worse. Copy the table as text. The owner of each hop can be shown
-    (off by default; it asks a public DNS service).
+    gets worse. Notices when the way changes. Copy the table as text. The
+    owner of each hop can be shown (off by default; it asks a public DNS
+    service).
   - **Ping**: a host by ICMP, or by opening a TCP port when ICMP is blocked,
     with a live chart, loss, average and jitter.
   - **DNS**: A, AAAA, CNAME, MX, TXT, NS, SOA, SRV, PTR and CAA questions to
