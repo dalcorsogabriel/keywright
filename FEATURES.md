@@ -22,7 +22,7 @@ To request a feature, add a line under "Requests".
 - ✅ Crash safety: a panic or crash writes `crash-report.txt` and exits cleanly; the next start offers to open it
 - ✅ Encrypted local storage (XChaCha20-Poly1305, key wrapped by DPAPI); CI checks a secret is not readable in the vault
 - ✅ Window icon and tray icon from one embedded resource
-- 🔧 Settings window: 12 pages (Home, Shortcuts, Keyboard, Launchers, Windows, Clipboard, Snippets, Macros, Audio, Search, General, About), Mica, light/dark/system, English/Portuguese, an explanation under every option. CI opens every page and takes screenshots
+- 🔧 Settings window: 12 pages (Home, Shortcuts, Keys & mouse, Launchers, Windows, Clipboard, Snippets, Macros, Audio, Search, General, About), Mica, light/dark/system, English/Portuguese, an explanation under every option. CI opens every page and takes screenshots
 - 🔧 Responsive layout: icon-only sidebar under 760 px, rows stack instead of cutting text; works at 1366×768 and down to 440×380
 - 🔧 Home: status alerts (engine not running, crash report, config error, keyboard problems, paused), "Try these" tiles with your real keys, module switches
 - 🔧 Coexistence hints: warns when AltSnap, Espanso, PowerToys Keyboard Manager, Kanata or KMonad run alongside the module that overlaps them; informs about AutoHotkey, Ditto, CopyQ, FancyZones (process names only, read locally)
@@ -35,7 +35,7 @@ To request a feature, add a line under "Requests".
 - 💡 External plugins via the pipe API
 
 ## 1 · Keyboard, Hyper, shortcuts, launchers
-- 🔧 Hyper key: CapsLock by default, or Tab, Right Ctrl, Right Alt, Right Shift, Menu, Scroll Lock, F13–F20, or none (Settings → Hyper & keys; the Shortcuts page links there). Every choice is unit-tested to compile with the default shortcuts. Tap does Esc / its normal key / nothing; Shift+CapsLock toggles Caps Lock; hold time 100–600 ms
+- 🔧 Hyper key: CapsLock by default, or Tab, Right Ctrl, Right Alt, Right Shift, Menu, Scroll Lock, F13–F20, or none (Settings → Keys & mouse; the Shortcuts page links there). Every choice is unit-tested to compile with the default shortcuts. Tap does Esc / its normal key / nothing; Shift+CapsLock toggles Caps Lock; hold time 100–600 ms
 - ✅ Engine logic for tap/hold, layers and remaps (unit-tested on Linux and Windows)
 - 🔧 Navigation layer option (Hyper + IJKL / HJKL as arrows)
 - 🔧 Key remaps edited in the app, global or for one app (e.g. only in `code.exe`); invalid names rejected before saving
@@ -48,7 +48,10 @@ To request a feature, add a line under "Requests".
 - 🔧 Double-tap shortcuts: tap Shift, Ctrl or Alt twice (e.g. Shift ×2 → palette). Recorded like any shortcut; the taps still reach Windows. Engine logic unit-tested; PowerToys Find My Mouse overlap (Ctrl ×2) is flagged on Home
 - 💡 One-shot keys
 - 💡 Leader sequences, chords, per-device rules
-- 💡 Accent layer for PT/ES/IT (¿ ¡ ñ à …)
+- 🔧 Accents (Hyper+Alt+letter, again for the next variant, Shift for capitals) for PT/ES/IT; list editable in Settings → Keys & mouse, shown on the shortcut sheet. *Logic unit-tested; needs a physical keyboard*
+- ✅ Mouse ring as a popup (Hyper+Z): click, arrows or number keys; CI picks with a number and closes with Esc
+- 🔧 Mouse ring by holding the middle or a side button (off by default): move towards an action and let go; quick clicks and drags pass through. *Needs a physical mouse*
+- 🔧 Usage summary (Shortcuts page): most used, forgotten after 14 days, faster with keys; command names only (D-040)
 - 💡 Importers: Kanata `.kbd` subset, simple AutoHotkey remaps
 
 ## 2 · Macros
@@ -59,7 +62,8 @@ To request a feature, add a line under "Requests".
 - 🔧 Editor: rename, speed (0.25×–10×), repeat, remove mouse moves, shorten pauses, add text or Run steps, delete steps
 - 🔧 Bind any macro to a shortcut; play from the palette or CLI (`keywright run "macro.play:<name>"`)
 - ✅ Encrypted storage (`macros.vault`)
-- 💡 Wait-for-window, loops, variables, image conditions
+- 🔧 Wait for a window (program and/or part of the title, with a time limit); stops the macro if it never comes. Steps can be added anywhere. *Matching unit-tested*
+- 💡 Loops, variables, image conditions
 
 ## 3 · Windows (behavior inspired by AltSnap; no DLL injection)
 - 🔧 Alt (or Win, or Alt+Win) + left-drag anywhere moves a window; right-drag resizes from the nearest corner/edge
@@ -72,6 +76,7 @@ To request a feature, add a line under "Requests".
 - 🔧 Modifier + middle click (topmost, maximize, minimize, lower, close, center), modifier + wheel (opacity or volume), modifier + double click maximizes
 - 🔧 Alt+click without dragging still reaches the app; gestures off in full-screen apps; excluded apps list with a running-app picker
 - 🔧 Ghost window (Hyper+G): see-through (opacity setting, 45% by default), always on top and click-through; restore one with Hyper+G after Alt+Tab to it, or all from the tray. Undone on exit. *Style bits checked on Notepad in CI*
+- ✅ Saved desks (Hyper+Shift+D / Hyper+D): CI saves, moves Notepad, restores it, closes it and restores again
 - 💡 Zone editor, per-monitor layouts, dock/undock profiles
 - ❌ Auto-tiling window manager (different product)
 
@@ -85,6 +90,8 @@ To request a feature, add a line under "Requests".
 - 🔧 Paste as (right-click an item; offered only when it fits): a tab-separated table (what Excel, Sheets and browsers copy) as Markdown, CSV with commas, or CSV with semicolons for Excel in Italian/Portuguese locales; lines as a bulleted or numbered list (existing bullets and numbers replaced); one line. *Conversions unit-tested*
 - ✅ Skips content marked private by password managers (`ExcludeClipboardContentFromMonitorProcessing` and related formats) plus a built-in list of password-manager apps and your own list
 - 🔧 Sensitive-data filter (card numbers with a valid checksum, IBANs, private keys, access tokens and API keys), size limits, max items, max age, pause capture, clear history
+- ✅ Paste in sequence (Hyper+Shift+Q, then Hyper+Q for each): CI pastes two copies in order into Notepad. An indicator shows how many are waiting
+- 🔧 Copy text from the screen (Hyper+Shift+C) with Windows' OCR; language and line breaks in Settings → Clipboard. *Runs in CI; reading depends on the languages installed in Windows*
 - ❌ Win+V takeover. Windows reserves Win+V; overriding it needs a keyboard hook trick that breaks when Windows updates. Keywright uses Hyper+V and leaves Win+V to Windows (D-021). Revisit only if a supported way appears.
 - 💡 Ditto/CopyQ importers, sync between PCs (would break "everything local"; not planned)
 
@@ -129,6 +136,10 @@ To request a feature, add a line under "Requests".
 - 🔧 Addresses: each adapter with status, IPv4/IPv6 and prefix, gateway, DNS, MAC; click a value to copy it; right-click to copy all details
 - 🔧 Open ports: TCP and UDP listeners with program and PID, filter, "this PC only" vs "all networks"; right-click to open `http://localhost:port`, copy, or show the program file. *Parsing helpers unit-tested*
 - 🔧 Public IP: "Show" asks `api.ipify.org` once, only when pressed (D-035); also the "Copy my public IP" command. *Runs in CI; the answer depends on the runner's network*
+
+- ✅ Connection test (Hyper+Shift+W, or the Test tab): adapter and Wi-Fi signal, router, internet, DNS, web; one sentence says where the problem is (D-038). *Verdicts unit-tested*
+- ✅ DNS switch (Settings → System & network, tray, palette, shortcuts): automatic, presets or your own; Windows asks for administrator each time (D-039). CI changes it and puts it back
+- 🔧 Palette tools: `ping`, `dns`, `port 443`, `host:443`, subnet sums
 
 ## 10 · Quick actions (palette, tray → Quick actions, or any shortcut)
 - ✅ Clear the DNS cache, clean temporary files, copy my IP (run in CI)

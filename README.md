@@ -47,8 +47,8 @@ engine and one settings window**, and stays out of the way.
 |---|---|
 | 🪶 **Light** | ~9 MB of memory and ~0.05 % CPU when idle; popups open in ~35 ms |
 | ⌨️ **Keyboard-first** | Every action has a shortcut and lives in the command palette |
-| 🔒 **Private** | No telemetry, no accounts, no network unless you check for updates; clipboard and macros encrypted on disk |
-| 📦 **Portable** | A single exe; no installer, no administrator rights |
+| 🔒 **Private** | No telemetry, no accounts, no network beyond the update check and what you ask for; clipboard and macros encrypted on disk |
+| 📦 **Portable** | A single exe; no installer, no administrator rights (Windows asks for them only if you change the DNS) |
 | 🎛️ **No config files needed** | Everything is set in the app; TOML files are there if you want them |
 
 <sub>Numbers measured on the Windows CI runner for every commit; see [docs/SPEC-AUDIT.md](docs/SPEC-AUDIT.md).</sub>
@@ -57,7 +57,8 @@ engine and one settings window**, and stays out of the way.
 
 ### Command palette
 Every command, app, snippet, macro and setting in one search box, with the
-shortcut next to each. Type a sum and it becomes a calculator.
+shortcut next to each. Type a sum and it becomes a calculator; type
+`ping site.com`, `port 443` or `192.168.1.10/24` and it becomes a network tool.
 
 <table>
   <tr>
@@ -109,6 +110,12 @@ and clipboard. Espanso match files can be imported.
 | **Audio** | Per-app mixer, volume and mute for the app in front, solo, mic mute, output and mic switching, media keys; other sounds get quieter while you are on a call |
 | **Search** | Instant file search through [Everything](https://www.voidtools.com/) if you have it (never bundled) |
 | **Shelf** | A floating tray for files: select several and drag them out together |
+| **Text from the screen** | Select an area and copy the text in it, read by Windows on your PC |
+| **Paste in sequence** | Copy several things, then paste them one at a time; good for forms |
+| **Accents** | Hyper+Alt+letter types ñ, ¿, à, ç and more on any keyboard |
+| **Saved desks** | Save which apps are open and where, and bring them back with a shortcut |
+| **Mouse ring** | Hold a mouse button and pick one of eight actions around the pointer |
+| **Connection test** | Is it the Wi-Fi, the router, the DNS or the internet? One click to know, and to switch DNS |
 | **Network** | IP addresses, gateway, DNS and the ports programs listen on, read locally; public IP on request |
 | **System page** | This PC at a glance (Windows build, memory, drives, uptime), battery health, power plans and every system command with a button |
 | **Ghost window** | Make any window see-through, always on top and click-through (Hyper+G), e.g. a video or a reference over your work |
@@ -150,6 +157,9 @@ Hyper = hold CapsLock. Everything can be changed in **Settings → Shortcuts**.
 |---|---|
 | Hyper+Space | Command palette |
 | Hyper+V / Hyper+Shift+V | Clipboard history / paste as plain text |
+| Hyper+Shift+Q / Hyper+Q | Start a paste sequence / paste the next item |
+| Hyper+Shift+C | Copy text from the screen |
+| Hyper+Alt+letter | Accents (again for the next one) |
 | Hyper+E | Search files (Everything) |
 | Hyper+M | Audio mixer |
 | Hyper+Shift+= / − / 0 | Volume up / down / mute for the app in front |
@@ -157,10 +167,12 @@ Hyper = hold CapsLock. Everything can be changed in **Settings → Shortcuts**.
 | Hyper+R / Hyper+P | Record macro / play last macro |
 | Hyper+Arrows | Move the window between zones |
 | Hyper+Enter | Maximize inside the current zone |
+| Hyper+Shift+D / Hyper+D | Save the desk / restore it |
+| Hyper+Z | Mouse ring |
 | Hyper+T | Keep window on top |
 | Hyper+G | Ghost window (see-through, clicks pass through) |
 | Hyper+S | Shelf |
-| Hyper+W | Network: IP addresses and open ports |
+| Hyper+W / Hyper+Shift+W | Network: IP addresses and open ports / connection test |
 | Hyper+, | Settings |
 | Hyper+/ | Shortcut sheet |
 | Hyper+Esc | Pause everything |
@@ -176,11 +188,20 @@ keywright run <action>          e.g. keywright run clipboard.open
 
 ## Privacy
 
-- No telemetry, no accounts. Everything stays on your PC. Keywright makes only two kinds of network request: the daily update check (a plain read of the public release list; turn it off in Settings → About) and the public IP button (one request to api.ipify.org, only when you press it).
-- Clipboard history and macros are encrypted at rest (XChaCha20-Poly1305 with
+- No telemetry, no accounts. Everything stays on your PC. The only automatic
+  network request is the daily update check (a plain read of the public
+  release list; turn it off in Settings → About).
+- Other requests happen only when you ask: the public IP button
+  (api.ipify.org), the connection test (your router, 1.1.1.1 and
+  www.msftconnecttest.com) and the palette's `ping`, `dns` and `port` tools.
+- Clipboard history, macros and saved desks are encrypted at rest (XChaCha20-Poly1305 with
   a key protected by Windows DPAPI).
 - Keys are only recorded during a macro recording you started, with a
   visible indicator. The log never contains what you type.
+- The usage summary counts which Keywright commands ran, never keys or texts;
+  it stays encrypted on your PC and can be turned off.
+- Text copied from the screen is read by Windows on your PC; the picture is
+  never saved.
 
 ## Building from source
 

@@ -371,6 +371,39 @@ Research inputs: [Phase A](docs/research/01-phase-a-modules-1-3.md), [Phase B](d
 - **Decision.** `SHCreateDataObject` + `SetData` (HGLOBAL) + `SHDoDragDrop` with the shell's default drop source; images also go out as a PNG file in a temp folder we clean. The drag runs from a spawned task, never inside a GPUI event handler, because the OLE drag loop pumps window messages (D-023).
 - **Why.** No custom `IDropSource` / `IDataObject` COM classes to maintain; the shell's objects already handle formats and cursors.
 
+## D-038 · Connection check and network tools run only on request — `Accepted` (2026-12-24)
+
+- **Decision.** "Is it the internet or is it me?" pings the router and `1.1.1.1`, resolves and fetches `www.msftconnecttest.com` (the page Windows itself uses for the same question). It runs when the user asks, never on a timer. Palette tools (`ping`, `dns`, `port`) run only after Enter; subnet sums are local.
+- **Why.** Telling "Wi-Fi", "router", "provider" and "DNS" apart needs one probe beyond each of them. The signal strength comes from the WLAN RSSI query, which does not need the location permission Windows 11 asks for when listing networks.
+- **Limits.** Networks that block ping are judged by the web test. The two servers see the PC's address, like any visit.
+
+## D-039 · Changing DNS elevates one Windows command, never Keywright — `Accepted` (2026-12-24)
+
+- **Decision.** The DNS switch runs Windows' own `netsh` through the UAC prompt, once per change, with full paths under System32 and arguments built from parsed IP addresses only. Keywright stays unelevated, installs no service and stores no permission. The result is read back from the adapter, not assumed.
+- **Why.** Windows has no unelevated way to change an adapter's DNS. A helper service would remove the prompt but adds a privileged attack surface for a rare action.
+- **Limits.** One prompt per change. It affects the adapter in use now. Company networks may need their own DNS; "Automatic" restores it.
+
+## D-040 · Usage summary counts command names only — `Accepted` (2026-12-24)
+
+- **Decision.** For each day, how many times each Keywright command ran from a shortcut or from a menu; 90 days, encrypted on this PC, with a switch and a clear button. No keys, texts, window titles or app names.
+- **Why.** Enough to show forgotten shortcuts, and it cannot become a keylogger: only commands Keywright already ran are counted.
+
+## D-041 · Text from the screen uses Windows' OCR — `Accepted` (2026-12-24)
+
+- **Decision.** `Windows.Media.Ocr` on a picture of the selected area, kept in memory and dropped after reading. Languages are those installed in Windows.
+- **Why.** No model to ship (the exe stays small), nothing leaves the PC, and it is a documented API.
+- **Rejected.** Bundling Tesseract (tens of MB); any online service.
+
+## D-042 · Mouse ring and accents live in the input thread — `Accepted` (2026-12-24)
+
+- **Decision.** The ring button is off by default. When on, a press is held back only until it is clear whether it is a click, a drag or a hold; clicks and drags are passed on. The ring window never takes the focus while the button is held. Accents replace the last typed character only right after typing it.
+- **Why.** Delaying a mouse button is noticeable, so it has to be a choice.
+
+## D-043 · Saved desks remember apps and places, not documents — `Accepted` (2026-12-24)
+
+- **Decision.** A desk holds, per window, the program, its position, state and monitor, encrypted. Restoring moves open windows, starts each missing app once and waits up to 20 seconds for its window.
+- **Why.** What is open inside an app belongs to the app; guessing command lines could reopen the wrong thing or run something unexpected.
+
 ## D-036 · Update check on by default — `Accepted` (2026-12-15)
 
 - **Decision.** The daily update check (D-034) is on by default. Settings files from older versions are switched on once, at start, with a tray notification that says what is checked and where to turn it off; after that the user's choice stands.

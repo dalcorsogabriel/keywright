@@ -2,6 +2,39 @@
 
 All notable changes to Keywright. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+- Copy text from the screen (Hyper+Shift+C): select an area and the text in
+  it goes to the clipboard, read by Windows' own OCR on this PC. The picture
+  is never saved.
+- "Is it the internet or is it me?" (Hyper+Shift+W): tests the adapter,
+  router, internet, DNS and web pages and says where the problem is.
+- Paste in sequence (Hyper+Shift+Q starts, Hyper+Q pastes the next): copy
+  several things, then paste them one at a time, in order.
+- Accents (Hyper+Alt+letter, again for the next one; Shift for capitals) for
+  Portuguese, Spanish and Italian on any keyboard. The list can be edited.
+- Saved desks (Hyper+Shift+D saves, Hyper+D restores): open apps and the
+  places of their windows. Several desks can have names and shortcuts.
+- Mouse ring (Hyper+Z, or hold a mouse button you choose; off by default):
+  up to eight actions around the pointer.
+- DNS switching: automatic, well-known services or your own servers. Windows
+  asks for administrator permission at each change.
+- Network tools in the palette: `ping site.com`, `dns site.com`, `port 443`,
+  `site.com:443` and subnet sums such as `192.168.1.10/24`.
+- Macro step "Wait for a window", and steps can be added anywhere in a macro.
+- Usage summary on the Shortcuts page: what you use, which shortcuts you
+  forgot and what would be faster with keys. Counts command names only; can
+  be turned off and cleared.
+
+### Changed
+- "Hyper & keys" is now "Keys & mouse".
+- Long notices use a wider box and stay longer.
+
+### Fixed
+- Window commands chosen in the palette ("Center", "Minimize"...) said there
+  was no active window; they now act on the window you came from.
+
 ## 0.3.1 — 2026-12-23 (preview)
 
 ### Added
