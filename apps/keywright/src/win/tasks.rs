@@ -10,6 +10,7 @@ use gpui_kit::*;
 use keywright_core::clip::Content;
 use keywright_core::desks::{self, Desk};
 use keywright_core::settings::Settings;
+use keywright_core::text::count as amount;
 use keywright_core::usage::Via;
 use keywright_core::zones::Rect;
 use keywright_core::{diag as model, dns};
@@ -195,9 +196,9 @@ fn desk_saved(d: Desk, cx: &mut App) {
     schedule_save(Saved::Desks, cx);
     app::refresh_menu(cx);
     let msg = if pt {
-        format!("Mesa “{name}” salva: {n} janela(s)")
+        format!("Mesa “{name}” salva: {}", amount(n, "janela", "janelas"))
     } else {
-        format!("Desk “{name}” saved: {n} window(s)")
+        format!("Desk “{name}” saved: {}", amount(n, "window", "windows"))
     };
     ui::osd::show(&msg, cx);
 }
@@ -239,9 +240,15 @@ fn desk_restored(name: &str, r: &desk::Restored, cx: &mut App) {
         r.started.join(", ")
     ));
     let mut msg = if st.pt() {
-        format!("Mesa “{name}”: {} janela(s) no lugar", r.placed)
+        format!(
+            "Mesa “{name}”: {} no lugar",
+            amount(r.placed, "janela", "janelas")
+        )
     } else {
-        format!("Desk “{name}”: {} window(s) in place", r.placed)
+        format!(
+            "Desk “{name}”: {} in place",
+            amount(r.placed, "window", "windows")
+        )
     };
     if !r.missing.is_empty() {
         msg.push_str(&format!(

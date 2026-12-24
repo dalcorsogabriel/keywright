@@ -1,14 +1,15 @@
-# The network tools and the look. Build machines cannot ping the internet, so
+# The network tools. Build machines cannot ping the internet, so
 # KEYWRIGHT_TEST_NET gives the app a made-up network (documentation
 # addresses); the real calls are tried against this machine at the end.
 . (Join-Path $PSScriptRoot 'common.ps1')
 
+Laptop
 New-Item -ItemType Directory -Force $cfgDir | Out-Null
 $base = @"
 [general]
 welcome_done = true
 offer_install = false
-THEME
+theme = "light"
 [network]
 owners = true
 [network.watch]
@@ -24,7 +25,7 @@ target = "nas.home.arpa:22"
 target = "mail.example.com:25"
 "@
 $settings = Join-Path $cfgDir 'settings.toml'
-Set-Content $settings $base.Replace('THEME', 'theme = "light"')
+Set-Content $settings $base
 $env:KEYWRIGHT_TEST_NET = '1'
 # The Start menu entry of the tools: starts the app and opens them.
 $p = Start-Process $exe '--open','network.route:www.example.com' -PassThru
@@ -76,41 +77,12 @@ if ($p.HasExited) { throw 'the app is gone' }
 # Closing the window ends every measurement.
 [System.Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 3
 if ((Win) -ne [IntPtr]::Zero) { $fails.Add('Esc did not close the network window') }
-Set-Content $settings $base.Replace('THEME', 'theme = "light"').Replace("enabled = true", "enabled = false"); Start-Sleep 3
+Set-Content $settings $base.Replace("enabled = true", "enabled = false"); Start-Sleep 3
 $p.Refresh(); $c0 = $p.TotalProcessorTime; $w0 = Get-Date; Start-Sleep 12; $p.Refresh()
 $cpu = ($p.TotalProcessorTime - $c0).TotalMilliseconds / ((Get-Date) - $w0).TotalMilliseconds * 100 / [Environment]::ProcessorCount
 Note ("### CPU after closing the network window: {0:N3} %, threads: {1}" -f $cpu, $p.Threads.Count)
 if ($cpu -gt 0.3) { $fails.Add("CPU $cpu % with no network window open") }
 
-# --- the look: dark, and other accents, without a restart ---
-Set-Clipboard 'The quick brown fox jumps over the lazy dog'; Start-Sleep 1
-foreach ($look in @(@{n='dark-blue'; t="theme = `"dark`""}, @{n='dark-teal'; t="theme = `"dark`"`naccent = `"teal`""}, @{n='light-copper'; t="theme = `"light`"`naccent = `"copper`"`nexplain = true"})) {
-  Set-Content $settings $base.Replace('THEME', $look.t); Start-Sleep 3
-  Soft (T 'run','settings.page:home') 0 "home, $($look.n)"; Start-Sleep 1; Shot "09-$($look.n)-home"
-  Soft (T 'run','settings.page:network') 0 'network page'; Start-Sleep 1; Shot "09-$($look.n)-network"
-  Soft (T 'run','settings.page:general') 0 'general page'; Start-Sleep 1; Shot "09-$($look.n)-general"
-  Soft (T 'run','clipboard.open') 0 'clipboard'; Start-Sleep 1; Shot "09-$($look.n)-clipboard"
-  [void](T 'run','popup.close'); Start-Sleep 1
-}
-Soft (T 'run','network.route:www.example.com') 0 'route'; Start-Sleep 13; Shot '09-route-light-copper'
-Set-Content $settings $base.Replace('THEME', 'theme = "dark"'); Start-Sleep 3; Shot '09-route-dark'
-Soft (T 'run','help.cheatsheet') 0 'sheet'; Start-Sleep 1; Shot '09-sheet-dark'
-[void](T 'run','popup.close')
-
-# --- the text inside a copied image is found by the search ---
-$img = New-Object System.Drawing.Bitmap 640, 220
-$g = [System.Drawing.Graphics]::FromImage($img); $g.Clear([System.Drawing.Color]::White); $g.TextRenderingHint = 'AntiAlias'
-$g.DrawString("Invoice 4711`nTotal due Friday", (New-Object System.Drawing.Font 'Segoe UI', 34), [System.Drawing.Brushes]::Black, 20, 30); $g.Dispose()
-[System.Windows.Forms.Clipboard]::SetImage($img); $img.Dispose(); Start-Sleep 8
-Set-Clipboard 'something else'; Start-Sleep 1
-Soft (T 'run','clipboard.open') 0 'clipboard for the image search'; Start-Sleep 2
-[System.Windows.Forms.SendKeys]::SendWait('invoice'); Start-Sleep 1; Shot '10-image-found'
-# Enter picks the only match; with the image on the clipboard the search worked.
-[System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 2
-$found = [System.Windows.Forms.Clipboard]::ContainsImage()
-"image found by its text: $found"
-if (-not $found) { $fails.Add('the image was not found by the text in it') }
-Note ("### Memory after reading an image's text: {0:N1} MB" -f (Mem $p))
 Expect (T 'quit') 0 'quit'; [void]$p.WaitForExit(8000)
 
 # --- the real network calls, against this machine ---

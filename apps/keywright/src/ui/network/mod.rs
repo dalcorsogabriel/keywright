@@ -172,8 +172,8 @@ impl NetworkView {
         if !embedded {
             subs.push(super::intercept(window, cx));
         }
-        // Measurements report as often as they like; four redraws a second
-        // are plenty.
+        // Measurements report as often as they like; two redraws a second are
+        // plenty.
         let (changed, mut news) = unbounded();
         cx.spawn(async move |this, cx| {
             while news.next().await.is_some() {
@@ -182,7 +182,7 @@ impl NetworkView {
                     return;
                 }
                 cx.background_executor()
-                    .timer(Duration::from_millis(250))
+                    .timer(Duration::from_millis(500))
                     .await;
             }
         })
@@ -208,8 +208,16 @@ impl NetworkView {
             _subs: subs,
         };
         v.refresh();
-        v.follow(cx);
         if !embedded {
+            if let Some(to) = cx.global_mut::<Keywright>().network_goto.take() {
+                v.tab = to.tab;
+                if let Some(host) = to.host {
+                    v.fields
+                        .host
+                        .update(cx, |f, cx| f.set_value(host.clone(), window, cx));
+                    v.start(&host, cx);
+                }
+            }
             v.focus(window, cx);
         }
         v
@@ -231,7 +239,7 @@ impl NetworkView {
         };
         self.tab = to.tab;
         if let Some(host) = to.host {
-            // The field needs the window, which is busy opening: a moment.
+            // The field needs the window, which may be busy: a moment.
             let field = self.fields.host.clone();
             let shown = host.clone();
             let me = cx.weak_entity();
@@ -415,7 +423,7 @@ impl Render for NetworkView {
         let bar = widgets::tabs("net-tab", &tabs, self.tab, cx, move |t, window, cx| {
             let _ = me.update(cx, |this, cx| this.pick(t, window, cx));
         });
-        let narrow = window.viewport_size().width < px(if self.embedded { 960. } else { 760. });
+        let narrow = window.viewport_size().width < px(if self.embedded { 900. } else { 760. });
         let body = match self.tab {
             Tab::Overview => self.overview(narrow, cx),
             Tab::Route => self.route_tab(narrow, cx),

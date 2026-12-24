@@ -124,7 +124,7 @@ impl Default for WindowOptions {
             skip_fullscreen: true,
             topmost_border: true,
             exclude: Vec::new(),
-            accent: 0x8F4F12,
+            accent: 0x2B5FE3,
         }
     }
 }

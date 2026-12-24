@@ -833,22 +833,15 @@ impl SettingsView {
     ) -> Div {
         let p = pt(cx);
         let launchers = st(cx).launchers.clone();
-        let mut out = v_flex()
-            .gap_5()
-            .child(widgets::note(
-                tr(
-                    p,
-                    "Give any program, document, folder or website its own shortcut. \"Bring forward\" switches to the window when the program is already open instead of opening a second copy; \"Show or hide\" also minimizes it when it is already in front.",
-                    "Dê um atalho próprio a qualquer programa, documento, pasta ou site. \"Trazer para frente\" vai para a janela se o programa já estiver aberto em vez de abrir outra cópia; \"Mostrar ou esconder\" também minimiza se ele já estiver na frente.",
-                ),
-                Tone::Info,
-                cx,
-            ));
+        let mut out = v_flex().gap_5();
         if self.launcher.is_some() {
             out = out.child(self.launcher_editor(narrow, window, cx));
         } else {
             out = out.child(
-                h_flex().child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(
                     Button::new("l-add")
                         .primary()
                         .small()
@@ -857,7 +850,16 @@ impl SettingsView {
                         .on_click(
                             cx.listener(|this, _, window, cx| this.edit_launcher(None, window, cx)),
                         ),
-                ),
+                    )
+                    .child(widgets::why(
+                        "launchers",
+                        tr(
+                            p,
+                            "Give any program, document, folder or website its own shortcut. \"Bring forward\" switches to the window when the program is already open instead of opening a second copy; \"Show or hide\" also minimizes it when it is already in front.",
+                            "Dê um atalho próprio a qualquer programa, documento, pasta ou site. \"Trazer para frente\" vai para a janela se o programa já estiver aberto em vez de abrir outra cópia; \"Mostrar ou esconder\" também minimiza se ele já estiver na frente.",
+                        ),
+                        cx,
+                    )),
             );
         }
         let mut list = card(cx);
@@ -1244,20 +1246,15 @@ impl SettingsView {
         ];
         let mut out = v_flex()
             .gap_5()
-            .child(widgets::note(
-                tr(
-                    p,
-                    "Type a trigger in any app and it is replaced as you type. Backspace right after undoes it. In the text you can use {{date}}, {{time}}, {{clipboard}} and {{cursor}} (where the caret ends up).",
-                    "Digite um gatilho em qualquer app e ele é trocado na hora. Backspace logo depois desfaz. No texto você pode usar {{date}}, {{time}}, {{clipboard}} e {{cursor}} (onde o cursor termina).",
-                ),
-                Tone::Info,
-                cx,
-            ))
             .child(
                 card(cx)
                     .child(row(
                         tr(p, "Expand snippets", "Expandir snippets"),
-                        tr(p, "Never active inside Keywright's own windows.", "Nunca ativo nas janelas do próprio Keywright."),
+                        tr(
+                            p,
+                            "Type a trigger in any app and it is replaced as you type; Backspace right after undoes it. The text can hold {{date}}, {{time}}, {{clipboard}} and {{cursor}} (where the caret ends up). Never active inside Keywright's own windows.",
+                            "Digite um gatilho em qualquer app e ele é trocado na hora; Backspace logo depois desfaz. O texto pode ter {{date}}, {{time}}, {{clipboard}} e {{cursor}} (onde o cursor termina). Nunca ativo nas janelas do próprio Keywright.",
+                        ),
                         widgets::switch("x-on", on, |v, cx| app::update_settings(cx, |s| s.expansion.enabled = v)),
                         narrow,
                         cx,
@@ -1435,7 +1432,10 @@ impl SettingsView {
                                 }),
                         ),
                 )
-                .child(widgets::muted(format!("{total} snippets"), cx))
+                .child(widgets::muted(
+                    keywright_core::text::count(total, "snippet", "snippets"),
+                    cx,
+                ))
                 .child(items),
         )
         .child(

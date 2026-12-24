@@ -497,6 +497,7 @@ mod test {
             Kind::Mx => &["10 mx1.example.com", "20 mx2.example.com"],
             Kind::Ns => &["ns1.example.com", "ns2.example.com"],
             Kind::Txt => &["v=spf1 include:_spf.example.com -all"],
+            Kind::Ptr => &["www.example.com"],
             _ => &[],
         };
         let answers = data

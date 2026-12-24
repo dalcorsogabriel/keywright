@@ -41,7 +41,7 @@ pub(super) struct Lookup {
 impl NetworkView {
     /// Address of the server to ask.
     fn dns_server(&self, cx: &App) -> Option<IpAddr> {
-        let own = || main_adapter(&self.adapters).and_then(|a| a.dns.first().copied());
+        let own = || main_adapter(&self.adapters).and_then(|a| a.dns_server());
         if self.lookup.server.is_empty() {
             return own();
         }
@@ -79,8 +79,8 @@ impl NetworkView {
             self.problem = Some(
                 tr(
                     p,
-                    "This PC has no DNS server right now. Choose one.",
-                    "Este PC está sem servidor DNS agora. Escolha um.",
+                    "This PC has no DNS server that can be asked directly. Choose one.",
+                    "Este PC não tem um servidor DNS que dê para consultar direto. Escolha um.",
                 )
                 .to_string(),
             );
@@ -159,7 +159,7 @@ impl NetworkView {
         );
         let custom = cx.global::<Keywright>().settings.network.dns.clone();
         let own = main_adapter(&self.adapters)
-            .and_then(|a| a.dns.first())
+            .and_then(|a| a.dns_server())
             .map(|ip| format!(" ({ip})"))
             .unwrap_or_default();
         let mut servers = vec![(

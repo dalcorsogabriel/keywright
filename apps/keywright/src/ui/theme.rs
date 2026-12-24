@@ -146,6 +146,9 @@ pub fn apply(g: &General, cx: &mut App) {
         c.danger = hex(if dark { 0xFF8A80 } else { 0xC62828 });
         c.info = accent;
     });
+    if cx.has_global::<crate::win::app::Keywright>() {
+        super::paint_frames(cx);
+    }
 }
 
 /// Background of a whole window, over Mica.

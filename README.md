@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>Keyboard-first power tools for Windows 11, in one tiny tray app.</b><br>
-  Hyper key · window snapping · encrypted clipboard · snippets · macros · per-app audio
+  Hyper key · window snapping · encrypted clipboard · snippets · macros · per-app audio · network tools
 </p>
 
 <p align="center">
@@ -15,7 +15,7 @@
   <a href="https://github.com/dalcorsogabriel/keywright/releases"><img src="https://img.shields.io/github/downloads/dalcorsogabriel/keywright/total" alt="Downloads"></a>
   <img src="https://img.shields.io/badge/Windows-11-0078D4" alt="Windows 11">
   <img src="https://img.shields.io/badge/written%20in-Rust-B7410E" alt="Rust">
-  <img src="https://img.shields.io/badge/license-GPL--3.0-8F4F12" alt="GPL-3.0">
+  <img src="https://img.shields.io/badge/license-GPL--3.0-2F66EE" alt="GPL-3.0">
   <img src="https://img.shields.io/badge/telemetry-none-2E7D32" alt="No telemetry">
 </p>
 
@@ -78,6 +78,27 @@ Password managers are skipped automatically.
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/clipboard-image-dark.png"><img src="docs/images/clipboard-image-light.png" alt="Clipboard history with an image preview"></picture></p>
 
+Select a part of the text to copy only that part. Images are found by the text
+inside them, read on your PC.
+
+### Network tools
+For the daily questions of anyone who works with networks, without opening a
+terminal. <sub>New in 0.5.0</sub>
+
+| Tab | What it answers |
+|---|---|
+| **Overview** | Addresses, gateway, DNS and Wi-Fi signal of this PC; "is it the internet or is it me?" |
+| **Route** | Each hop to a site with delay, jitter and loss, measured live like `mtr`, and where it gets worse |
+| **Ping** | ICMP, or a TCP port when ICMP is blocked, with a live chart |
+| **DNS** | A, AAAA, CNAME, MX, TXT, NS, SOA, SRV, PTR and CAA from the server you choose |
+| **Ports** | Which ports of a host answer, and which programs listen on this PC |
+| **Watch** | Tells you when one of your servers goes down or comes back |
+| **Subnet** | Range, mask, wildcard and splitting |
+
+It has its own Start menu entry, works from the palette (`route site.com`,
+`ping site.com:443`, `10.1.2.3/22`), needs no administrator rights, and runs
+nothing while it is closed unless you ask it to watch your servers.
+
 ### Hyper key and shortcuts
 CapsLock becomes **Hyper** when held and Esc when tapped (or pick another key).
 Record any shortcut by pressing it; conflicts and keys Windows already uses are
@@ -116,7 +137,6 @@ and clipboard. Espanso match files can be imported.
 | **Saved desks** | Save which apps are open and where, and bring them back with a shortcut |
 | **Mouse ring** | Hold a mouse button and pick one of eight actions around the pointer |
 | **Connection test** | Is it the Wi-Fi, the router, the DNS or the internet? One click to know, and to switch DNS |
-| **Network** | IP addresses, gateway, DNS and the ports programs listen on, read locally; public IP on request |
 | **System page** | This PC at a glance (Windows build, memory, drives, uptime), battery health, power plans and every system command with a button |
 | **Ghost window** | Make any window see-through, always on top and click-through (Hyper+G), e.g. a video or a reference over your work |
 | **Paste as** | Right-click a clipboard item to paste a copied table as Markdown or CSV, or lines as a bulleted or numbered list |
@@ -177,7 +197,7 @@ Hyper = hold CapsLock. Everything can be changed in **Settings → Shortcuts**.
 | Hyper+T | Keep window on top |
 | Hyper+G | Ghost window (see-through, clicks pass through) |
 | Hyper+S | Shelf |
-| Hyper+W / Hyper+Shift+W | Network: IP addresses and open ports / connection test |
+| Hyper+W / Hyper+Shift+W | Network tools / connection test |
 | Hyper+, | Settings |
 | Hyper+/ | Shortcut sheet |
 | Hyper+Esc | Pause everything |
@@ -188,7 +208,8 @@ Keywright leaves Windows' own shortcuts (Win+V, Alt+Tab, Win+Shift+S…) alone.
 
 ```
 keywright status | pause | resume | reload | quit
-keywright run <action>          e.g. keywright run clipboard.open
+keywright run <action>          e.g. keywright run network.route:example.com
+keywright --open <action>       the same, starting Keywright first if needed
 ```
 
 ## Privacy
@@ -198,15 +219,18 @@ keywright run <action>          e.g. keywright run clipboard.open
   release list; turn it off in Settings → About).
 - Other requests happen only when you ask: the public IP button
   (api.ipify.org), the connection test (your router, 1.1.1.1 and
-  www.msftconnecttest.com) and the palette's `ping`, `dns` and `port` tools.
+  www.msftconnecttest.com) and the network tools, which contact the host you
+  type. Showing the owner of each hop is off by default; it sends the
+  addresses on the route to Team Cymru's public DNS service.
+- Watching servers is off by default and only tests the ones you list.
 - Clipboard history, macros and saved desks are encrypted at rest (XChaCha20-Poly1305 with
   a key protected by Windows DPAPI).
 - Keys are only recorded during a macro recording you started, with a
   visible indicator. The log never contains what you type.
 - The usage summary counts which Keywright commands ran, never keys or texts;
   it stays encrypted on your PC and can be turned off.
-- Text copied from the screen is read by Windows on your PC; the picture is
-  never saved.
+- Text on the screen and in copied images is read by Windows on your PC. The
+  picture taken from the screen is never saved.
 
 ## Building from source
 

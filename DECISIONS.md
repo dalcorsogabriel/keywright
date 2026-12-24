@@ -371,6 +371,26 @@ Research inputs: [Phase A](docs/research/01-phase-a-modules-1-3.md), [Phase B](d
 - **Decision.** `SHCreateDataObject` + `SetData` (HGLOBAL) + `SHDoDragDrop` with the shell's default drop source; images also go out as a PNG file in a temp folder we clean. The drag runs from a spawned task, never inside a GPUI event handler, because the OLE drag loop pumps window messages (D-023).
 - **Why.** No custom `IDropSource` / `IDataObject` COM classes to maintain; the shell's objects already handle formats and cursors.
 
+## D-048 · Network tools are part of the app, and run only while you look — `Accepted` (2026-12-24)
+
+- **Decision.** Route, ping, DNS, ports, watch and subnet live in one window with one tab each, next to the addresses and the connection test (D-038). They use Windows' own ICMP calls, which need no administrator rights, and plain sockets. A measurement starts with a click or a command and ends with Stop or when the window closes; another tab does not interrupt it. Port tests take at most 64 ports of one host per run. Watching servers is the only thing that runs by itself: off by default, only for targets the user typed, at most 30, every 15 s or slower, and silent while the PC is offline.
+- **Why.** The author and many of the users Keywright wants to reach work with networks, and today they keep four or five tools open for this. A separate program would need its own tray, updates and settings; a window that costs nothing while closed gives the same separation, and its own Start menu entry makes it findable.
+- **Privacy.** The log says how many watched servers are down, never which. The owner of a hop comes from Team Cymru's public DNS interface; it shows them the addresses on the route, so it is off by default and the switch says so.
+- **Limits.** Routers may answer slowly or not at all without losing traffic, so loss is only blamed on a hop when it continues to the end. ICMP can be blocked; ping can use a TCP port instead.
+- **Rejected.** Port ranges and whole subnets as targets (a scanner is another kind of tool, and is easily misused); packet capture (needs a driver and administrator rights); calling `tracert.exe` and reading its text (translated by Windows, slow).
+
+## D-047 · Text inside copied images is indexed on this PC — `Accepted` (2026-12-24)
+
+- **Decision.** When an image enters the clipboard history, Windows' OCR (D-041) reads it once in the background, and the text is stored encrypted with the item so that the search finds it. A switch in Settings → Clipboard turns it off. If the text holds something the sensitive-data filter would refuse, it is not stored.
+- **Why.** Screenshots are hard to find again by thumbnail. No model is shipped and nothing leaves the PC.
+- **Limits.** Only languages installed in Windows are read. Small or stylised text may be missed.
+
+## D-046 · Fewer words on screen — `Accepted` (2026-12-24)
+
+- **Decision.** Settings shows names and controls. An explanation sits behind an ⓘ, and one switch in General shows them all again. Thirteen pages became ten sections, with tabs where a section has several pages. The brand colour is blue instead of copper and the icon is a keycap. The accent is Windows' own or one of five, each checked for contrast in light and dark by a unit test.
+- **Why.** An explanation under every option helped once and was in the way ever after.
+- **Revises.** DESIGN.md's Teak identity.
+
 ## D-045 · Drags are paced by the app being dragged — `Accepted` (2026-12-24)
 
 - **Decision.** During a drag the hook only stores the newest window position. A worker thread per drag passes it on with a synchronous `SetWindowPos`, waits for the next screen composition (`DwmFlush`) and takes the newest position again. The end of the drag (snap, zone, maximize, put back) goes through the same worker, so nothing arrives out of order. Keywright's own windows still get asynchronous moves (D-032), at the same pace.

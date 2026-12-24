@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use futures::channel::mpsc::UnboundedSender;
 use keywright_core::net::Fault;
 use keywright_core::route::{MAX_HOPS, Route, Stats};
-use keywright_core::watch::{Online, Target};
+use keywright_core::watch::{Online, Target, counts};
 
 use super::probe::{self, Echo};
 
@@ -153,10 +153,12 @@ pub fn route(host: String, owners: bool, changed: UnboundedSender<()>) -> Live<R
     })
 }
 
-/// The first look: eight distances at a time, until the host answers or a
-/// whole batch stays silent.
+/// The first look: eight distances at a time, until the host answers. A
+/// batch of silence ends it too, unless the host is there and only the
+/// routers before it say nothing.
 fn map(s: &Arc<Shared<RouteState>>, ip: IpAddr) {
     let mut ttl = 1;
+    let mut there = None;
     while ttl <= MAX_HOPS && !s.stopped() {
         let last = (ttl + BATCH - 1).min(MAX_HOPS);
         let answers: Vec<(u8, Echo)> = std::thread::scope(|scope| {
@@ -174,7 +176,10 @@ fn map(s: &Arc<Shared<RouteState>>, ip: IpAddr) {
             }
             r.route.reached.is_some()
         });
-        if reached || silent {
+        if reached {
+            break;
+        }
+        if silent && !*there.get_or_insert_with(|| probe::echo(ip, 128, TIMEOUT_MS).host) {
             break;
         }
         ttl = last + 1;
@@ -283,6 +288,8 @@ pub fn watch(
         // list starts a new watch, so wait a moment before the first test.
         let mut full = Instant::now() + Duration::from_secs(2);
         let mut soon = full;
+        // Confirmed to be down: tested with the others from then on.
+        let mut down: Vec<String> = Vec::new();
         while s.sleep_until(soon.min(full)) {
             let all = Instant::now() >= full;
             let (todo, every) = {
@@ -312,28 +319,36 @@ pub fn watch(
                 .filter(|(_, _, r)| r.is_err())
                 .map(|(t, _, _)| t.clone())
                 .collect();
+            down.retain(|t| failed.contains(t) || !round.iter().any(|(x, _, _)| x == t));
+            let online = probe::online();
             // What failed for the first time is tested again in 10 seconds.
-            let fresh: Vec<String> = {
+            let fresh = {
                 let mut w = lock(&s.state);
-                let fresh = failed
+                let (known, new): (Vec<_>, Vec<_>) = failed
                     .into_iter()
-                    .filter(|t| all && !w.doubts.contains(t))
-                    .collect();
-                w.doubts = fresh;
-                w.doubts.clone()
+                    .filter(|t| !down.contains(t))
+                    .partition(|t| w.doubts.contains(t));
+                // Only what is counted: see `counts`.
+                down.extend(
+                    known
+                        .into_iter()
+                        .filter(|t| round.iter().any(|(x, ip, _)| x == t && counts(online, *ip))),
+                );
+                w.doubts = new;
+                !w.doubts.is_empty()
             };
             if s.stopped() {
                 return;
             }
-            report(probe::online(), round);
+            report(online, round);
             let now = Instant::now();
             if all {
                 full = now + every;
             }
-            soon = if fresh.is_empty() {
-                full
-            } else {
+            soon = if fresh {
                 now + Duration::from_secs(10)
+            } else {
+                full
             };
         }
     })

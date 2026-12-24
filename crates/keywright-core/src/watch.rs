@@ -128,11 +128,6 @@ impl State {
         }
     }
 
-    /// A failure that was not confirmed yet: test again soon.
-    pub fn in_doubt(&self) -> bool {
-        self.failures > 0 && self.up != Some(false)
-    }
-
     /// Answered tests in percent.
     pub fn uptime(&self) -> f32 {
         if self.checks == 0 {
@@ -193,9 +188,7 @@ mod tests {
         let mut s = State::default();
         assert_eq!(s.add(100, Ok(5)), None);
         assert_eq!(s.add(160, Err(Fault::TimedOut)), None);
-        assert!(s.in_doubt());
         assert_eq!(s.add(170, Ok(5)), None);
-        assert!(!s.in_doubt());
         s.add(200, Err(Fault::TimedOut));
         assert_eq!(
             s.add(210, Err(Fault::TimedOut)),

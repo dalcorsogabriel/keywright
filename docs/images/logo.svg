@@ -1,8 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Keywright">
-  <rect width="256" height="256" rx="56.32" fill="#8F4F12"/>
-  <g fill="none" stroke="#fff" stroke-width="43.52" stroke-linecap="round">
-    <line x1="105.22" y1="135.68" x2="179.20" y2="69.38"/>
-    <line x1="125.44" y1="115.20" x2="184.32" y2="186.62"/>
+  <rect width="256" height="256" rx="61.44" fill="#1B3FA3"/>
+  <rect width="256" height="223" rx="61.44" fill="#2F66EE"/>
+  <g fill="none" stroke="#fff" stroke-width="38.4" stroke-linecap="round">
+    <line x1="101.12" y1="124.30" x2="174.08" y2="60.27"/>
+    <line x1="122.88" y1="106.38" x2="179.20" y2="162.73"/>
   </g>
-  <rect x="70.40" y="56.32" width="43.52" height="143.36" fill="#fff"/>
+  <rect x="70.40" y="46.83" width="38.40" height="129.34" fill="#fff"/>
 </svg>

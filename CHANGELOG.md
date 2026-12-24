@@ -2,6 +2,46 @@
 
 All notable changes to Keywright. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+- Network tools, in a window of their own (Hyper+W, the tray, the palette, or
+  "Keywright Network" in the Start menu):
+  - **Route**: every hop to a site or address with its delay, jitter and loss,
+    measured again each second like `mtr`, and one sentence that says where it
+    gets worse. Copy the table as text. The owner of each hop can be shown
+    (off by default; it asks a public DNS service).
+  - **Ping**: a host by ICMP, or by opening a TCP port when ICMP is blocked,
+    with a live chart, loss, average and jitter.
+  - **DNS**: A, AAAA, CNAME, MX, TXT, NS, SOA, SRV, PTR and CAA questions to
+    this PC's servers, a well-known one or your own.
+  - **Ports**: try up to 64 ports of a host you choose, next to the list of
+    ports open on this PC.
+  - **Watch**: a list of your sites, addresses and ports. You are told when
+    one goes down and when it comes back. Off until you turn it on.
+  - **Subnet**: network, range, mask, wildcard and splitting.
+- In the palette: `route site.com`, also as `trace` or `mtr`.
+- Clipboard history: select a part of the text in the preview and press
+  Ctrl+C to copy only that part.
+- Clipboard history: images are found by the text in them, read by Windows'
+  own OCR on this PC (Settings → Clipboard).
+- Accent colour: Windows' own or one of five.
+- `keywright --open <action>` starts the program if needed and runs an action.
+
+### Changed
+- A new look and a new icon. Settings has ten sections instead of thirteen
+  pages; explanations moved behind an ⓘ (they can be shown again in General).
+- The clipboard list and preview always show their scrollbars.
+- The shortcut sheet is shorter and evenly divided.
+
+### Fixed
+- Holding a mouse button for the ring and holding Hyper for the shortcut sheet
+  did nothing. The time limit of macro recordings did not work either.
+- The shortcut sheet stayed open after Hyper was released.
+- Buttons and switches ignored the accent colour.
+- With the "system" theme, switching Windows between light and dark needed a
+  restart of Keywright.
+
 ## 0.4.1 — 2026-12-24 (preview)
 
 ### Fixed

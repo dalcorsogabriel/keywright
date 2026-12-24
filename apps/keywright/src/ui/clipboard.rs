@@ -14,7 +14,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use keywright_core::actions;
 use keywright_core::clip::Content;
-use keywright_core::text::TRANSFORMS;
+use keywright_core::text::{TRANSFORMS, count};
 
 use super::theme::Hue;
 use super::{Anchor, Nav, Navigable, Popup, widgets};
@@ -515,9 +515,17 @@ impl ClipboardView {
             }
             let s = keywright_core::text::stats(text);
             meta.push(if pt {
-                format!("{} caracteres · {} linhas", s.chars, s.lines)
+                format!(
+                    "{} · {}",
+                    count(s.chars, "caractere", "caracteres"),
+                    count(s.lines, "linha", "linhas")
+                )
             } else {
-                format!("{} characters · {} lines", s.chars, s.lines)
+                format!(
+                    "{} · {}",
+                    count(s.chars, "character", "characters"),
+                    count(s.lines, "line", "lines")
+                )
             });
             content = content.child(self.selectable(id, text, cx));
             if s.chars > PREVIEW_CHARS {

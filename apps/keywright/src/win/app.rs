@@ -2168,9 +2168,9 @@ pub fn run_action(name: &str, cx: &mut App) -> Result<String, ActionError> {
             refresh_menu(cx);
             let st = cx.global::<Keywright>();
             let msg = if st.pt() {
-                format!("{n} janela(s) restaurada(s)")
+                keywright_core::text::count(n, "janela restaurada", "janelas restauradas")
             } else {
-                format!("{n} window(s) restored")
+                keywright_core::text::count(n, "window restored", "windows restored")
             };
             ui::osd::show(&msg, cx);
             Ok(msg)

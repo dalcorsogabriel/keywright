@@ -73,10 +73,10 @@ impl Render for Sheet {
             Group::System,
         ];
         // Each group goes to the shortest column so far.
-        let count = if window.viewport_size().width < px(760.) {
-            2
-        } else {
-            3
+        let count = match window.viewport_size().width {
+            w if w < px(760.) => 2,
+            w if w < px(1080.) => 3,
+            _ => 4,
         };
         let mut columns: Vec<(usize, Vec<AnyElement>)> =
             (0..count).map(|_| (0, Vec::new())).collect();
@@ -87,7 +87,7 @@ impl Render for Sheet {
             }
             let height = rows.len() + 2;
             let block = v_flex()
-                .gap_1()
+                .gap_0p5()
                 .child(
                     div()
                         .text_xs()
@@ -185,13 +185,17 @@ impl Render for Sheet {
     }
 }
 
+/// Room for every shortcut in four columns on a 1366×768 screen.
+const WIDTH: f32 = 1200.;
+const HEIGHT: f32 = 680.;
+
 fn options(focus: bool, cx: &App) -> WindowOptions {
-    let mut o = super::popup_options(900., 560., cx);
+    let mut o = super::popup_options(WIDTH, HEIGHT, cx);
     o.focus = focus;
     if let Some(d) = cx.primary_display() {
         let b = d.bounds();
-        let w = (b.size.width - px(40.)).min(px(900.));
-        let h = (b.size.height - px(80.)).min(px(560.));
+        let w = (b.size.width - px(40.)).min(px(WIDTH));
+        let h = (b.size.height - px(80.)).min(px(HEIGHT));
         o.window_bounds = Some(WindowBounds::Windowed(Bounds::centered(
             None,
             size(w, h),

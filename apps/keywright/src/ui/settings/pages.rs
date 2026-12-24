@@ -280,9 +280,9 @@ impl SettingsView {
         let mut out = v_flex().gap_5();
 
         // Things that need attention first.
-        let mut alerts = v_flex().gap_2();
+        let mut alerts: Vec<Div> = Vec::new();
         if !k.input_running() {
-            alerts = alerts.child(widgets::note(
+            alerts.push(widgets::note(
                 tr(
                     p,
                     "The keyboard and mouse engine is not running, so shortcuts, snippets and window moves are off. Check the log (About page).",
@@ -294,7 +294,7 @@ impl SettingsView {
         }
         if k.crashed_before {
             let report = crash::report_path(&k.dirs.data);
-            alerts = alerts.child(
+            alerts.push(
                 v_flex()
                     .gap_1()
                     .child(widgets::note(
@@ -328,7 +328,7 @@ impl SettingsView {
             } else {
                 format!("The settings file has an error; the previous settings stay active.\n{e}")
             };
-            alerts = alerts.child(widgets::note(&msg, Tone::Danger, cx));
+            alerts.push(widgets::note(&msg, Tone::Danger, cx));
         }
         if !k.keyboard_problems.is_empty() {
             let head = tr(
@@ -337,10 +337,10 @@ impl SettingsView {
                 "Alguns atalhos não puderam ser ativados:",
             );
             let msg = format!("{head}\n• {}", k.keyboard_problems.join("\n• "));
-            alerts = alerts.child(widgets::note(&msg, Tone::Warning, cx));
+            alerts.push(widgets::note(&msg, Tone::Warning, cx));
         }
         if k.settings.general.offer_install && setup::can_install(&k.dirs) {
-            alerts = alerts.child(
+            alerts.push(
                 h_flex()
                     .gap_2()
                     .flex_wrap()
@@ -367,7 +367,7 @@ impl SettingsView {
             );
         }
         if k.paused {
-            alerts = alerts.child(
+            alerts.push(
                 h_flex()
                     .gap_2()
                     .items_center()
@@ -397,7 +397,7 @@ impl SettingsView {
         }
         for o in self.overlaps.clone().unwrap_or_default() {
             let text = if p { o.pt } else { o.en };
-            alerts = alerts.child(widgets::note(
+            alerts.push(widgets::note(
                 &text,
                 if o.conflict {
                     Tone::Warning
@@ -407,7 +407,9 @@ impl SettingsView {
                 cx,
             ));
         }
-        out = out.child(alerts);
+        if !alerts.is_empty() {
+            out = out.child(v_flex().gap_2().children(alerts));
+        }
 
         // What to open, with the user's real keys.
         let keys = |id: &str| k.keys_label_for(id);

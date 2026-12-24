@@ -50,6 +50,11 @@ public static class W {
 # The exe is a GUI-subsystem app: capture output so pwsh waits for it.
 function T([string[]]$a) { $o = & $exe @a 2>&1 | Out-String; [pscustomobject]@{ code = $LASTEXITCODE; out = $o.Trim() } }
 function Expect($r, $code, $what) { "> $what -> exit $($r.code)`n$($r.out)"; if ($r.code -ne $code) { throw "${what}: expected exit $code" } }
+# The size of a common small laptop, when the machine allows it.
+function Laptop {
+  try { Set-DisplayResolution -Width 1366 -Height 768 -Force -ErrorAction Stop; Start-Sleep 2 } catch { "resolution not changed: $_" }
+  $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; "screen: $($b.Width)x$($b.Height)"
+}
 $fails = [System.Collections.Generic.List[string]]::new()
 function Soft($r, $code, $what) { "> $what -> exit $($r.code)`n$($r.out)"; if ($r.code -ne $code) { $fails.Add("${what}: exit $($r.code) $($r.out)") } }
 function Shot($name) {

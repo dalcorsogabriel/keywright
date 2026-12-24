@@ -1,6 +1,11 @@
 //! Text tools: case changes and clean-ups applied to the selection or to a
 //! clipboard item when pasting. Unicode-aware (PT, ES, IT accents).
 
+/// "1 line", "2 lines": a number with its word.
+pub fn count(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
 /// The transformations offered in the palette and the clipboard history.
 pub const TRANSFORMS: &[&str] = &[
     "plain",
@@ -288,6 +293,12 @@ fn strip_marker(line: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numbers_agree_with_their_word() {
+        assert_eq!(count(1, "line", "lines"), "1 line");
+        assert_eq!(count(0, "line", "lines"), "0 lines");
+    }
 
     #[test]
     fn case_changes_handle_accents() {

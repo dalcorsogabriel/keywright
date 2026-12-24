@@ -362,7 +362,8 @@ impl Render for ShelfView {
             None
         } else if count > 0 {
             Some(if pt {
-                format!("{count} selecionado(s) · arraste para levar · Del tira · Esc desmarca")
+                let some = keywright_core::text::count(count, "selecionado", "selecionados");
+                format!("{some} · arraste para levar · Del tira · Esc desmarca")
             } else {
                 format!("{count} selected · drag to move them out · Del removes · Esc clears")
             })

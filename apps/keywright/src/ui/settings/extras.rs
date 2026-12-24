@@ -11,6 +11,7 @@ use keywright_core::accents::{self, AccentKey};
 use keywright_core::actions::ACTIONS;
 use keywright_core::i18n::Lang;
 use keywright_core::keyboard;
+use keywright_core::text::count;
 use keywright_core::usage::{Count, FORGOTTEN_AFTER};
 use keywright_core::{desks, ring};
 
@@ -342,13 +343,15 @@ impl SettingsView {
             let n = d.windows.len();
             let desc = if p {
                 format!(
-                    "{n} janela(s) · {} · salva {}",
+                    "{} · {} · salva {}",
+                    count(n, "janela", "janelas"),
                     d.summary(),
                     ago(d.saved, p)
                 )
             } else {
                 format!(
-                    "{n} window(s) · {} · saved {}",
+                    "{} · {} · saved {}",
+                    count(n, "window", "windows"),
                     d.summary(),
                     ago(d.saved, p)
                 )

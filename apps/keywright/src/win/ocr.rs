@@ -497,9 +497,11 @@ pub fn read_picture(png: &[u8], language: &str) -> Result<String, Failed> {
     let img = image::load_from_memory_with_format(png, image::ImageFormat::Png)
         .map_err(|e| Failed::Other(e.to_string()))?;
     let mut img = img.into_rgba8();
-    // Windows wants blue first.
+    // Windows wants blue first, and see-through parts on a page: white.
     for p in img.pixels_mut() {
-        p.0 = [p.0[2], p.0[1], p.0[0], 255];
+        let [r, g, b, a] = p.0.map(u32::from);
+        let on_white = |c: u32| ((c * a + 255 * (255 - a)) / 255) as u8;
+        p.0 = [on_white(b), on_white(g), on_white(r), 255];
     }
     recognise_image(img, language, true)
 }

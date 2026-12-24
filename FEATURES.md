@@ -22,9 +22,9 @@ To request a feature, add a line under "Requests".
 - ✅ Crash safety: a panic or crash writes `crash-report.txt` and exits cleanly; the next start offers to open it
 - ✅ Encrypted local storage (XChaCha20-Poly1305, key wrapped by DPAPI); CI checks a secret is not readable in the vault
 - ✅ Window icon and tray icon from one embedded resource
-- 🔧 Settings window: 12 pages (Home, Shortcuts, Keys & mouse, Launchers, Windows, Clipboard, Snippets, Macros, Audio, Search, General, About), Mica, light/dark/system, English/Portuguese, an explanation under every option. CI opens every page and takes screenshots
+- 🔧 Settings window: ten sections (Home, Keyboard, Text, Windows, Macros, Audio, Files, Network, This PC, Settings) with tabs, Mica, light/dark/system, accent colour, English/Portuguese; explanations behind an ⓘ or always shown (D-046). CI opens every page
 - 🔧 Responsive layout: icon-only sidebar under 760 px, rows stack instead of cutting text; works at 1366×768 and down to 440×380
-- 🔧 Home: status alerts (engine not running, crash report, config error, keyboard problems, paused), "Try these" tiles with your real keys, module switches
+- 🔧 Home: status alerts (engine not running, crash report, config error, keyboard problems, paused, servers down), tiles that open the main tools, module switches
 - 🔧 Coexistence hints: warns when AltSnap, Espanso, PowerToys Keyboard Manager, Kanata or KMonad run alongside the module that overlaps them; informs about AutoHotkey, Ditto, CopyQ, FancyZones (process names only, read locally)
 - 🔧 Command palette (Hyper+Space): launchers, actions with their keys, macros, snippets, settings pages, Start-menu apps; inline calculator (Enter copies the result)
 - 🔧 Backup export/import (one file, not encrypted so another PC can read it; the page says so), reset settings, open config folder, copy diagnostic info
@@ -93,6 +93,9 @@ To request a feature, add a line under "Requests".
 - 🔧 Sensitive-data filter (card numbers with a valid checksum, IBANs, private keys, access tokens and API keys), size limits, max items, max age, pause capture, clear history
 - ✅ Paste in sequence (Hyper+Shift+Q, then Hyper+Q for each): CI pastes two copies in order into Notepad. An indicator shows how many are waiting
 - 🔧 Copy text from the screen (Hyper+Shift+C) with Windows' OCR; language and line breaks in Settings → Clipboard. *Runs in CI; reading depends on the languages installed in Windows*
+- 🔧 Copy a part: select text in the preview, Ctrl+C copies only that
+- 🔧 Images are found by the text in them, read by Windows' OCR in the background (D-047); can be turned off
+- 🔧 Scrollbars always visible in the list and the preview
 - ❌ Win+V takeover. Windows reserves Win+V; overriding it needs a keyboard hook trick that breaks when Windows updates. Keywright uses Hyper+V and leaves Win+V to Windows (D-021). Revisit only if a supported way appears.
 - 💡 Ditto/CopyQ importers, sync between PCs (would break "everything local"; not planned)
 
@@ -132,15 +135,23 @@ To request a feature, add a line under "Requests".
 - 🔧 Search popup over Everything's IPC: open, show in folder, copy path. *Reply parser unit-tested; live search needs Everything installed.*
 - 🔧 Right-click a result: open, open with, show in folder, terminal here, copy path / name / file, add to the shelf, properties
 
-## 9 · Network (Hyper+W, or Settings → System & network → Open)
-- ✅ Window opens in CI. A regular window (title bar, resizable, stays open beside other work); Hyper+W brings it forward or closes it when it is in front. Read locally with IP Helper
-- 🔧 Addresses: each adapter with status, IPv4/IPv6 and prefix, gateway, DNS, MAC; click a value to copy it; right-click to copy all details
-- 🔧 Open ports: TCP and UDP listeners with program and PID, filter, "this PC only" vs "all networks"; right-click to open `http://localhost:port`, copy, or show the program file. *Parsing helpers unit-tested*
-- 🔧 Public IP: "Show" asks `api.ipify.org` once, only when pressed (D-035); also the "Copy my public IP" command. *Runs in CI; the answer depends on the runner's network*
-
-- ✅ Connection test (Hyper+Shift+W, or the Test tab): adapter and Wi-Fi signal, router, internet, DNS, web; one sentence says where the problem is (D-038). *Verdicts unit-tested*
-- ✅ DNS switch (Settings → System & network, tray, palette, shortcuts): automatic, presets or your own; Windows asks for administrator each time (D-039). CI changes it and puts it back
-- 🔧 Palette tools: `ping`, `dns`, `port 443`, `host:443`, subnet sums
+## 9 · Network (Hyper+W, "Keywright Network" in the Start menu, or Settings → Network)
+The look and the numbers are checked in CI with a made-up network, because its
+machines cannot ping the internet; the real calls are run there against the
+machine itself.
+- 🔧 One window with tabs (Ctrl+1…7): Overview, Route, Ping, DNS, Ports, Watch, Subnet. Nothing runs after it closes (D-048)
+- 🔧 Overview: each adapter with status, IPv4/IPv6 and prefix, gateway, DNS, MAC; click a value to copy it. Public IP on request (D-035)
+- ✅ Connection test (Hyper+Shift+W): adapter and Wi-Fi signal, router, internet, DNS, web; one sentence says where the problem is (D-038). *Verdicts unit-tested*
+- 🔧 Route: every hop with delay, average, jitter, loss and recent probes, live; one sentence says where it gets worse; IPv4 and IPv6; copy as text; owner of each hop as an option. *Statistics and verdicts unit-tested*
+- 🔧 Ping by ICMP or to a TCP port, with a live chart
+- 🔧 DNS questions (ten types), over UDP and then TCP when the answer is cut, to this PC's servers, a known one or your own. *Parser tested with hostile input*
+- 🔧 Ports: test up to 64 ports of a host; TCP and UDP listeners of this PC with program and PID, filter, right-click menu
+- 🔧 Watch: up to 30 sites, addresses or ports, every 15 s or slower; a notification when one goes down (after two failures) or returns; off by default
+- 🔧 Subnet: range, mask, wildcard, splitting. *Unit-tested*
+- ✅ DNS switch: automatic, presets or your own; Windows asks for administrator each time (D-039). CI changes it and puts it back
+- 🔧 Palette tools: `ping`, `route` (or `trace`, `mtr`), `dns`, `port 443`, `host:443`, subnet sums
+- ❌ Network scanner and packet capture (D-048)
+- 💡 Export of a route or a watch history; Wake-on-LAN; whois
 
 ## 10 · Quick actions (palette, tray → Quick actions, or any shortcut)
 - ✅ Clear the DNS cache, clean temporary files, copy my IP (run in CI)
@@ -156,11 +167,10 @@ To request a feature, add a line under "Requests".
 - 🔧 Daily check is on by default since 0.3; older settings files are switched on once, with a notification saying so and where to turn it off (D-036)
 - 🔧 "Update and restart": downloads the single exe, verifies SHA-256 against `SHA256SUMS.txt`, swaps the exe and restarts (D-034). *Needs a public repository and a second release to test end to end*
 
-## 13 · System & network page (Settings)
+## 13 · This PC (Settings)
 - ✅ Renders in CI
 - 🔧 Power: battery charge, power source, health (full charge vs. design capacity) and charge cycles; power plans with one-click switching, plus "Next power plan" and "Battery status" commands. Windows 11's power *mode* slider has no documented API and is left to Windows Settings. *Plan switching runs in CI; the CI machine has no battery*
 - 🔧 This PC: computer and user name, Windows edition and build, uptime, processor and cores, memory in use, every local drive with free space (network drives are skipped so the page never stalls). Read from the registry and kernel counters, no WMI; click a value to copy it
-- 🔧 Network summary: connected adapters with IPv4 and gateway, public IP on request, count of open ports, buttons for the network window and Windows' network settings
 - 🔧 Every system command listed with its keys and a Run button
 
 ## Settings

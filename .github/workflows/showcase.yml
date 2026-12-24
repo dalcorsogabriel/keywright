@@ -107,13 +107,13 @@ jobs:
               'https://github.com/dalcorsogabriel/keywright',
               "fn main() {`n    println!(`"Hello from Keywright`");`n}",
               'Meeting moved to Thursday 10:30 — room 4B',
-              '#8F4F12',
+              '#2F66EE',
               'Grazie mille! See you at the conference.'
             )) { Set-Clipboard $t; Start-Sleep -Milliseconds 900 }
             $img = New-Object System.Drawing.Bitmap 480, 300
             $gi = [System.Drawing.Graphics]::FromImage($img)
             $gi.SmoothingMode = 'AntiAlias'
-            $br = New-Object System.Drawing.Drawing2D.LinearGradientBrush ([System.Drawing.Point]::new(0, 0)), ([System.Drawing.Point]::new(480, 300)), ([System.Drawing.Color]::FromArgb(255, 143, 79, 18)), ([System.Drawing.Color]::FromArgb(255, 232, 176, 96))
+            $br = New-Object System.Drawing.Drawing2D.LinearGradientBrush ([System.Drawing.Point]::new(0, 0)), ([System.Drawing.Point]::new(480, 300)), ([System.Drawing.Color]::FromArgb(255, 27, 63, 163)), ([System.Drawing.Color]::FromArgb(255, 122, 176, 255))
             $gi.FillRectangle($br, 0, 0, 480, 300)
             $gi.FillEllipse((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(90, 255, 255, 255))), 260, 40, 180, 180)
             $gi.FillRectangle((New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(70, 255, 255, 255))), 40, 190, 220, 60)

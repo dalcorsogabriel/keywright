@@ -5,7 +5,7 @@
 ## Summary
 
 - **Look:** calm, native, fast. Windows 11 (Fluent 2, Mica), with more care for density, typography and motion than typical utilities.
-- **Identity:** brand colour **Teak**, a warm amber. The user's Windows accent colour wins; Teak is the default and the icon colour.
+- **Identity:** brand colour **Key blue** and a keycap icon (since 0.5, D-046; before that a copper called Teak). The user can choose Windows' own accent or one of five.
 - **Built for 1366×768:** 880×600 settings window, automatic compact mode, small popups anchored to the cursor.
 - **Keyboard first:** everything is in the command palette (Hyper+Space), focus is always visible and Esc closes everything.
 - **Accessible:** AA contrast checked, Windows high contrast, Narrator and reduced motion.
@@ -32,7 +32,7 @@ Text never sits on a raw backdrop. It always has a `layer` fill under it, so con
 
 ## 3. Color tokens
 
-The **accent** follows the Windows accent color by default (read from the system; updates live). The Keywright brand accent **Teak** is used for the app icon, for marketing, and as the accent when the user picks "Keywright" in Appearance.
+The **accent** follows the Windows accent color by default (read from the system; updates live). The Keywright brand accent **Key blue** is used for the app icon, for marketing, and as the accent when the user picks "Keywright" in Appearance.
 
 | Token | Light | Dark | Use |
 |---|---|---|---|
@@ -44,8 +44,8 @@ The **accent** follows the Windows accent color by default (read from the system
 | `text.primary` | `#1B1B1B` | `#FFFFFF` | Body text |
 | `text.secondary` | `#5C5C5C` | `#C8C8C8` | Descriptions, hints, shortcuts |
 | `text.disabled` | `#A0A0A0` | `#787878` | Disabled (exempt from contrast) |
-| `accent` (Teak) | `#8F4F12` | `#F0A868` | Links, selection, focus fills, primary buttons |
-| `on.accent` | `#FFFFFF` | `#1B1B1B` | Text on accent fills |
+| `accent` (Key blue) | `#2B5FE3` | `#8CAEFF` | Links, selection, focus fills, primary buttons |
+| `on.accent` | `#FFFFFF` | `#10141C` | Text on accent fills |
 | `success` | `#0F7B0F` | `#6CCB5F` | Saved, connected |
 | `warning` | `#8A5300` | `#FCE100` | Conflicts, degraded (Everything missing) |
 | `danger` | `#B3261E` | `#FF99A4` | Errors, destructive actions |
@@ -56,16 +56,16 @@ The **accent** follows the Windows accent color by default (read from the system
 - Light theme:
   - `text.primary`: 17.2:1 on `layer`, 15.5:1 on `bg.base`
   - `text.secondary`: 6.7:1 / 6.0:1
-  - `accent` text: 6.4:1 / 5.7:1
-  - `on.accent` on accent: 6.4:1
+  - `accent` text: 5.5:1 / 4.9:1
+  - `on.accent` on accent: 5.5:1
   - `stroke.control`: 3.45:1
   - `danger` 6.5:1, `success` 5.4:1, `warning` 6.3:1
   - recording pill: 5.7:1
 - Dark theme:
   - `text.primary`: 14.2:1 / 16.3:1
   - `text.secondary`: 8.5:1 / 9.7:1
-  - `accent` text: 7.1:1 / 8.2:1
-  - `on.accent` on accent: 8.6:1
+  - `accent` text: 6.5:1 / 7.5:1
+  - `on.accent` on accent: 8.4:1
   - `stroke.control`: 5.0:1
   - `danger` 7.0:1, `success` 7.0:1, `warning` 10.7:1
 - When the **system accent** is used, Keywright picks the light/dark variant of it that reaches ≥4.5:1 against `layer`. Windows itself provides such variants (AccentLight1–3, AccentDark1–3).
@@ -90,10 +90,8 @@ Key caps (shortcut hints) use Caption in a 1 px `stroke.subtle` box with 4 px ra
 
 - **Fluent UI System Icons** (MIT), *Regular* at 16/20 px, *Filled* for the selected or active state. Bundled as an SVG subset.
 - Module icons: Keyboard (keys), Record (macros), Window (windows), Clipboard (clipboard), TextExpand (expansion), Speaker (audio), Tray (shelf), Search (Everything).
-- **App icon / logo:** a **T monogram** drawn as a window frame whose crossbar is the latch: a vertical window mullion crossed by a horizontal Teak bar. It reads as "T" and as "keywright".
-  - Tray icon: monochrome version that follows the taskbar theme.
-  - Recording state: a small red dot on the tray icon.
-  - Paused state: the crossbar drawn open.
+- **App icon / logo:** a blue **keycap** seen slightly from above, with a white K. Drawn in code (`keywright-core/src/icon.rs`) at every size.
+  - Tray icon: the same drawing, grey when paused.
 
 ## 6. Spacing, shape, elevation
 

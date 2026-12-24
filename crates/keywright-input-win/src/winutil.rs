@@ -499,6 +499,20 @@ pub fn set_border_color(h: HWND, rgb: Option<u32>) {
     }
 }
 
+/// A dark or light title bar, whatever Windows itself uses.
+pub fn set_dark_frame(h: HWND, dark: bool) {
+    let value = u32::from(dark);
+    // SAFETY: DWMWA_USE_IMMERSIVE_DARK_MODE (20) takes a 4-byte BOOL.
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            h,
+            DWMWINDOWATTRIBUTE(20),
+            &value as *const u32 as *const _,
+            4,
+        );
+    }
+}
+
 /// Hidden by DWM (a suspended UWP app, another virtual desktop).
 pub fn is_cloaked(h: HWND) -> bool {
     let mut v = 0u32;

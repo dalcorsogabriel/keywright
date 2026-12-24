@@ -24,6 +24,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::win::app::Keywright;
+use keywright_input_win::winutil;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Popup {
@@ -162,6 +163,27 @@ pub fn hwnd_of(window: &Window) -> Option<isize> {
     }
 }
 
+/// Title bars drawn by Windows follow the theme chosen here.
+pub fn paint_frames(cx: &mut App) {
+    // Later: the window that caused the change is busy right now.
+    cx.defer(|cx| {
+        let dark = gpui_kit::component::ActiveTheme::theme(cx).is_dark();
+        for p in [Popup::Network, Popup::Shelf] {
+            let window = cx.global::<Keywright>().windows.get(&p).copied();
+            if let Some(w) = window {
+                let _ = w.update(cx, |_, window, _| {
+                    if let Some(h) = hwnd_of(window) {
+                        winutil::set_dark_frame(
+                            windows::Win32::Foundation::HWND(h as *mut _),
+                            dark,
+                        );
+                    }
+                });
+            }
+        }
+    });
+}
+
 /// Brings one of our windows to the front with the keyboard focus, from the
 /// shell worker (Windows only lets a process take the focus in some cases,
 /// and the calls involved must not run on the UI thread).
@@ -228,6 +250,9 @@ pub fn show<V: Render>(
                     return;
                 }
                 cx.global_mut::<Keywright>().windows.insert(p, handle);
+                if matches!(p, Popup::Network | Popup::Shelf) {
+                    paint_frames(cx);
+                }
                 if wants_focus {
                     let _ = handle.update(cx, |_, window, _| force_focus(window));
                 }
@@ -464,7 +489,7 @@ pub fn frame(cx: &App) -> Div {
         .text_color(t.foreground)
         .border_1()
         .border_color(t.border)
-        .rounded(px(12.))
+        .rounded(px(8.)) // as Windows rounds the window
         .overflow_hidden()
 }
 

@@ -278,6 +278,7 @@ impl NetworkView {
         };
         h_flex()
             .id(("port", i))
+            .w_full()
             .h(px(28.))
             .px_2()
             .gap_2()

@@ -89,7 +89,7 @@ impl NetworkView {
         scrolled(
             "net-overview",
             v_flex()
-                .child(check(narrow, cx))
+                .child(check(cx))
                 .child(
                     h_flex().items_start().gap_3().children(
                         lists
@@ -103,7 +103,7 @@ impl NetworkView {
 }
 
 /// "Is it the internet or is it me?"
-fn check(narrow: bool, cx: &App) -> Div {
+fn check(cx: &App) -> Div {
     let t = cx.theme();
     let p = pt(cx);
     let st = cx.global::<Keywright>();
@@ -133,7 +133,11 @@ fn check(narrow: bool, cx: &App) -> Div {
                 (Lucide::TriangleAlert, t.warning)
             };
             let ago = crate::ui::settings::ago(*when, p);
-            (icon, color, v.title(p), format!("{} · {ago}", v.advice(p)))
+            let line = match v.advice(p) {
+                "" => ago,
+                advice => format!("{advice} · {ago}"),
+            };
+            (icon, color, v.title(p), line)
         }
     };
     let button = Button::new("chk-run")
@@ -190,8 +194,7 @@ fn check(narrow: bool, cx: &App) -> Div {
             div()
                 .id("chk-lines")
                 .flex()
-                .when(narrow, |d| d.flex_col())
-                .when(!narrow, |d| d.flex_row())
+                .flex_wrap()
                 .border_t_1()
                 .border_color(t.border)
                 .cursor_pointer()
@@ -204,7 +207,7 @@ fn check(narrow: bool, cx: &App) -> Div {
                     };
                     v_flex()
                         .flex_1()
-                        .min_w_0()
+                        .min_w(px(124.))
                         .px_4()
                         .py_2()
                         .child(

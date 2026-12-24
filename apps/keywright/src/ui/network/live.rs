@@ -30,6 +30,7 @@ impl NetworkView {
             return;
         };
         let shown = match port {
+            Some(p) if host.contains(':') => format!("[{host}]:{p}"),
             Some(p) => format!("{host}:{p}"),
             None => host.clone(),
         };
@@ -41,11 +42,7 @@ impl NetworkView {
     fn go(&self, running: bool, cx: &mut Context<Self>) -> Button {
         let p = pt(cx);
         Button::new("net-go")
-            .when(running, |b| {
-                b.outline()
-                    .icon(Lucide::Square)
-                    .label(tr(p, "Stop", "Parar"))
-            })
+            .when(running, |b| b.outline().label(tr(p, "Stop", "Parar")))
             .when(!running, |b| {
                 b.primary()
                     .icon(Lucide::Play)
@@ -241,7 +238,7 @@ impl NetworkView {
                 cx,
             ));
         let who = match ip {
-            Some(ip) if ip.to_string() != *host => format!("{host}  ·  {ip}"),
+            Some(ip) if !host.contains(&ip.to_string()) => format!("{host}  ·  {ip}"),
             _ => host.clone(),
         };
         let text = format!(
@@ -376,7 +373,14 @@ fn table(route: &Route, finding: Finding, narrow: bool, cx: &App) -> Div {
         })
         .child(cell(46.).child(tr(p, "Now", "Agora")))
         .when(!narrow, |d| {
-            d.child(div().flex_none().w(px(130.)).pl_3().child("ms"))
+            d.child(
+                div()
+                    .flex_none()
+                    .w(px(130.))
+                    .pl_3()
+                    .text_right()
+                    .child(tr(p, "Latest", "Últimos")),
+            )
         });
     let hurt = |i: usize| match finding {
         Finding::Loss(first, _) => i >= first,

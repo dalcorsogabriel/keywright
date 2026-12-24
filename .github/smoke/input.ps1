@@ -1,6 +1,7 @@
 # Keyboard and mouse as a person uses them: keys and buttons held down, taps,
 # drags. KEYWRIGHT_TEST_INPUT makes the app take synthetic input for real.
 . (Join-Path $PSScriptRoot 'common.ps1')
+Laptop
 
 New-Item -ItemType Directory -Force $cfgDir | Out-Null
 Set-Content (Join-Path $cfgDir 'settings.toml') @"
