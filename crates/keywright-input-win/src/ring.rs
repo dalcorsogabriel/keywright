@@ -5,11 +5,10 @@
 use crossbeam_channel::Sender;
 use keywright_core::macros::Button;
 use keywright_core::ring::slice;
-use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
+use crate::timer::Timer;
 use crate::{Notice, RingOptions, send, winutil};
 
-pub const TIMER_RING: usize = 0x7A_1D;
 /// Moving further than this before the ring opens is a drag.
 const DRAG_PX: i32 = 6;
 
@@ -30,6 +29,7 @@ enum Phase {
 pub struct Ring {
     opts: RingOptions,
     phase: Phase,
+    pub timer: Timer,
 }
 
 impl Ring {
@@ -37,6 +37,7 @@ impl Ring {
         Ring {
             opts: RingOptions::default(),
             phase: Phase::Idle,
+            timer: Timer::default(),
         }
     }
 
@@ -50,7 +51,7 @@ impl Ring {
         if matches!(self.phase, Phase::Open { .. }) {
             let _ = notices.send(Notice::RingPick(None));
         }
-        self.stop_timer();
+        self.timer.stop();
         self.phase = Phase::Idle;
     }
 
@@ -76,10 +77,7 @@ impl Ring {
             return false;
         }
         self.phase = Phase::Pressed(x, y);
-        // SAFETY: thread timer on the current thread.
-        unsafe {
-            SetTimer(None, TIMER_RING, self.opts.hold_ms, None);
-        }
+        self.timer.set(self.opts.hold_ms);
         true
     }
 
@@ -87,7 +85,7 @@ impl Ring {
         match self.phase {
             Phase::Pressed(sx, sy) if (x - sx).abs() > DRAG_PX || (y - sy).abs() > DRAG_PX => {
                 // A drag: the app gets the press now and the rest directly.
-                self.stop_timer();
+                self.timer.stop();
                 self.phase = Phase::Idle;
                 if let Some(b) = self.opts.button {
                     send::button_here(b, true);
@@ -121,7 +119,7 @@ impl Ring {
             Phase::Idle => false,
             Phase::Pressed(..) => {
                 // A plain click, handed over whole.
-                self.stop_timer();
+                self.timer.stop();
                 send::button_here(b, true);
                 send::button_here(b, false);
                 true
@@ -137,7 +135,7 @@ impl Ring {
 
     /// The hold time passed.
     pub fn due(&mut self, notices: &Sender<Notice>) {
-        self.stop_timer();
+        self.timer.stop();
         if let Phase::Pressed(x, y) = self.phase {
             self.phase = Phase::Open { x, y, slice: None };
             let _ = notices.send(Notice::RingOpen { x, y });
@@ -152,13 +150,5 @@ impl Ring {
         self.phase = Phase::Cancelled;
         let _ = notices.send(Notice::RingPick(None));
         true
-    }
-
-    fn stop_timer(&self) {
-        // SAFETY: thread timer on the current thread; killing a timer that
-        // does not exist is harmless.
-        unsafe {
-            let _ = KillTimer(None, TIMER_RING);
-        }
     }
 }

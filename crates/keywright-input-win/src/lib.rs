@@ -194,6 +194,8 @@ mod ring;
 #[cfg(windows)]
 pub mod send;
 #[cfg(windows)]
+mod timer;
+#[cfg(windows)]
 pub mod winutil;
 
 #[cfg(windows)]

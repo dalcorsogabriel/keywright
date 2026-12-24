@@ -17,25 +17,23 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, EVENT_SYSTEM_FOREGROUND, GetMessageW, HHOOK, KBDLLHOOKSTRUCT,
-    KillTimer, LLKHF_EXTENDED, LLKHF_INJECTED, LLKHF_UP, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT,
-    PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SetTimer, SetWindowsHookExW, TranslateMessage,
-    UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL, WINEVENT_OUTOFCONTEXT, WM_APP,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_TIMER, WM_USER, WM_XBUTTONDOWN, WM_XBUTTONUP,
+    LLKHF_EXTENDED, LLKHF_INJECTED, LLKHF_UP, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE,
+    PeekMessageW, PostThreadMessageW, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx,
+    WH_KEYBOARD_LL, WH_MOUSE_LL, WINEVENT_OUTOFCONTEXT, WM_APP, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN,
+    WM_RBUTTONUP, WM_TIMER, WM_USER, WM_XBUTTONDOWN, WM_XBUTTONUP,
 };
 use windows::core::PCWSTR;
 
 use crate::drag::{Decision, Drag};
 use crate::expand::{Expander, LastExpansion, Mods, Pending};
 use crate::record::{Player, Recorder};
-use crate::ring::{Ring, TIMER_RING};
+use crate::ring::Ring;
+use crate::timer::Timer;
 use crate::{ExpansionOptions, INJECTED_SIGNATURE, Notice, Request, WindowOptions, send, winutil};
 
 const WM_REQUEST: u32 = WM_APP + 1;
 const WM_DEFERRED: u32 = WM_APP + 2;
-const TIMER_ENGINE: usize = 0x7A_1A;
-const TIMER_RECORD: usize = 0x7A_1B;
-const TIMER_SHEET: usize = 0x7A_1C;
 /// How long Hyper must be held alone before the shortcut sheet shows.
 const SHEET_DELAY_MS: u32 = 550;
 
@@ -170,7 +168,11 @@ struct State {
     start: Instant,
     kb_hook: Option<HHOOK>,
     mouse_hook: Option<HHOOK>,
-    timer_armed: bool,
+    engine_timer: Timer,
+    record_timer: Timer,
+    sheet_timer: Timer,
+    /// Take synthetic input for real (`KEYWRIGHT_TEST_INPUT`, for CI).
+    test_input: bool,
     max_us: u64,
     events: u64,
     /// The settings window is recording a shortcut.
@@ -244,7 +246,10 @@ fn run(
             start: Instant::now(),
             kb_hook: None,
             mouse_hook: None,
-            timer_armed: false,
+            engine_timer: Timer::default(),
+            record_timer: Timer::default(),
+            sheet_timer: Timer::default(),
+            test_input: std::env::var_os("KEYWRIGHT_TEST_INPUT").is_some_and(|v| v == "1"),
             max_us: 0,
             events: 0,
             capture: false,
@@ -275,12 +280,7 @@ fn run(
     // SAFETY: standard message loop on this thread.
     while unsafe { GetMessageW(&mut msg, None, 0, 0) }.as_bool() {
         match msg.message {
-            WM_TIMER if msg.wParam.0 == TIMER_ENGINE => on_timer(),
-            WM_TIMER if msg.wParam.0 == TIMER_RECORD => check_recording(),
-            WM_TIMER if msg.wParam.0 == TIMER_SHEET => sheet_due(),
-            WM_TIMER if msg.wParam.0 == TIMER_RING => {
-                with_state(|s| s.ring.due(&s.notices));
-            }
+            WM_TIMER => on_timer(msg.wParam.0),
             WM_DEFERRED => run_deferred(),
             WM_REQUEST => {
                 let mut stop = false;
@@ -487,10 +487,7 @@ fn on_request(req: Request) -> bool {
                 if s.recorder.is_none() {
                     s.recorder = Some(Recorder::new(record_moves, max_seconds));
                     s.expander.reset();
-                    // SAFETY: thread timer on the current thread.
-                    unsafe {
-                        SetTimer(None, TIMER_RECORD, 1000, None);
-                    }
+                    s.record_timer.set(1000);
                     let _ = s.notices.send(Notice::Recording(true));
                 }
             });
@@ -655,20 +652,14 @@ fn update_sheet(s: &mut State) {
     }
     if !s.sheet.armed && !s.sheet.shown && !s.sheet.used {
         s.sheet.armed = true;
-        // SAFETY: thread timer on the current thread.
-        unsafe {
-            SetTimer(None, TIMER_SHEET, SHEET_DELAY_MS, None);
-        }
+        s.sheet_timer.set(SHEET_DELAY_MS);
     }
 }
 
 fn hide_sheet(s: &mut State) {
     if s.sheet.armed {
         s.sheet.armed = false;
-        // SAFETY: thread timer on the current thread.
-        unsafe {
-            let _ = KillTimer(None, TIMER_SHEET);
-        }
+        s.sheet_timer.stop();
     }
     if s.sheet.shown {
         s.sheet.shown = false;
@@ -679,10 +670,7 @@ fn hide_sheet(s: &mut State) {
 fn sheet_due() {
     with_state(|s| {
         s.sheet.armed = false;
-        // SAFETY: thread timer on the current thread.
-        unsafe {
-            let _ = KillTimer(None, TIMER_SHEET);
-        }
+        s.sheet_timer.stop();
         if s.cheat_sheet && !s.sheet.used && s.engine.layer_active("hyper") {
             s.sheet.shown = true;
             let _ = s.notices.send(Notice::HyperHeld(true));
@@ -700,10 +688,7 @@ fn on_our_window(x: i32, y: i32) -> bool {
 fn stop_recording() {
     with_state(|s| {
         if let Some(r) = s.recorder.take() {
-            // SAFETY: thread timer on the current thread.
-            unsafe {
-                let _ = KillTimer(None, TIMER_RECORD);
-            }
+            s.record_timer.stop();
             let _ = s.notices.send(Notice::Recording(false));
             let _ = s.notices.send(Notice::Recorded(r.finish()));
         }
@@ -726,7 +711,38 @@ fn run_deferred() {
     }
 }
 
-fn on_timer() {
+fn on_timer(id: usize) {
+    enum Due {
+        Engine,
+        Record,
+        Sheet,
+        Ring,
+    }
+    let due = with_state(|s| {
+        if s.engine_timer.is(id) {
+            Some(Due::Engine)
+        } else if s.record_timer.is(id) {
+            Some(Due::Record)
+        } else if s.sheet_timer.is(id) {
+            Some(Due::Sheet)
+        } else if s.ring.timer.is(id) {
+            Some(Due::Ring)
+        } else {
+            None // already stopped, but its message was on the way
+        }
+    });
+    match due.flatten() {
+        Some(Due::Engine) => engine_due(),
+        Some(Due::Record) => check_recording(),
+        Some(Due::Sheet) => sheet_due(),
+        Some(Due::Ring) => {
+            with_state(|s| s.ring.due(&s.notices));
+        }
+        None => {}
+    }
+}
+
+fn engine_due() {
     with_state(|s| {
         let now = s.start.elapsed().as_millis() as u64;
         let step = s.engine.tick(now);
@@ -749,9 +765,14 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
 
+fn test_input() -> bool {
+    with_state(|s| s.test_input).unwrap_or(false)
+}
+
 /// Returns `Some(true)` to swallow the event.
 fn handle_key(info: &KBDLLHOOKSTRUCT) -> Option<bool> {
-    if info.flags.0 & LLKHF_INJECTED.0 != 0 || info.dwExtraInfo == INJECTED_SIGNATURE {
+    let synthetic = info.flags.0 & LLKHF_INJECTED.0 != 0;
+    if info.dwExtraInfo == INJECTED_SIGNATURE || (synthetic && !test_input()) {
         // Our own output, or another program's synthetic input: never remap
         // it (prevents feedback loops with AutoHotkey, Espanso, etc.).
         return None;
@@ -917,7 +938,8 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
 }
 
 fn handle_mouse(msg: u32, info: &MSLLHOOKSTRUCT) -> Option<bool> {
-    if info.flags & LLMHF_INJECTED != 0 || info.dwExtraInfo == INJECTED_SIGNATURE {
+    let synthetic = info.flags & LLMHF_INJECTED != 0;
+    if info.dwExtraInfo == INJECTED_SIGNATURE || (synthetic && !test_input()) {
         return None;
     }
     let (x, y) = (info.pt.x, info.pt.y);
@@ -1058,19 +1080,10 @@ fn apply_step(s: &mut State, step: &Step) {
 }
 
 fn rearm_timer(s: &mut State, now: u64) {
-    // SAFETY: thread timers (no window) on the current thread.
-    unsafe {
-        match s.engine.next_deadline() {
-            Some(deadline) => {
-                let ms = deadline.saturating_sub(now).max(1) as u32;
-                SetTimer(None, TIMER_ENGINE, ms, None);
-                s.timer_armed = true;
-            }
-            None if s.timer_armed => {
-                let _ = KillTimer(None, TIMER_ENGINE);
-                s.timer_armed = false;
-            }
-            None => {}
-        }
+    match s.engine.next_deadline() {
+        Some(deadline) => s
+            .engine_timer
+            .set(deadline.saturating_sub(now).clamp(1, 60_000) as u32),
+        None => s.engine_timer.stop(),
     }
 }
