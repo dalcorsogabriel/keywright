@@ -503,10 +503,11 @@ pub fn set_border_color(h: HWND, rgb: Option<u32>) {
 /// Takes the frame off a popup that draws its own border: a window made
 /// without a style gets a caption from Windows, and with it a line on three
 /// sides that nobody paints. The window becomes exactly its content, which
-/// stays where it is. Corners and shadow stay as Windows draws them. Sends
+/// stays where it is. `round`: with the corners and shadow of Windows;
+/// without them for shapes of their own on a transparent window. Sends
 /// messages to the window, so not from its own busy thread.
-pub fn borderless(h: HWND) {
-    let round = 2u32; // DWMWCP_ROUND
+pub fn borderless(h: HWND, round: bool) {
+    let round = if round { 2u32 } else { 1 }; // DWMWCP_ROUND, DWMWCP_DONOTROUND
     let mut size = RECT::default();
     let mut at = POINT::default();
     // SAFETY: only styles, attributes and the place of a window; everything

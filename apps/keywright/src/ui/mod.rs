@@ -260,12 +260,13 @@ pub fn show<V: Render>(
                 if wants_focus {
                     let _ = handle.update(cx, |_, window, _| force_focus(window));
                 }
-                // Not the ring: it is transparent, with nothing to frame.
-                if (p.is_transient() && p != Popup::Ring) || p == Popup::Sheet {
+                let kind = backdrop::Kind::of(p);
+                if kind != backdrop::Kind::Window {
+                    let round = kind == backdrop::Kind::Popup;
                     let _ = handle.update(cx, |_, window, _| {
                         if let Some(h) = hwnd_of(window) {
                             crate::win::shell::run(move || {
-                                winutil::borderless(winutil::from_raw(h));
+                                winutil::borderless(winutil::from_raw(h), round);
                             });
                         }
                     });

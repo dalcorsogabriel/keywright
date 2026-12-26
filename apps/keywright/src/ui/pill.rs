@@ -2,15 +2,45 @@
 //! macro records or plays, or a paste sequence collects copies. It never
 //! takes focus.
 
-use gpui_kit::component::button::Button;
-use gpui_kit::component::{ActiveTheme as _, h_flex};
+use std::time::Duration;
+
+use gpui_kit::component::h_flex;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::Popup;
 use crate::win::app::{self, Keywright};
 
-pub struct Pill;
+pub struct Pill {
+    /// The weak half of the beat.
+    dim: bool,
+}
+
+impl Pill {
+    fn new(cx: &mut Context<Self>) -> Self {
+        // Two redraws a second, not sixty: something else is being recorded.
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(650))
+                    .await;
+                let went = this.update(cx, |this, cx| {
+                    let beats = cx.global::<Keywright>().recording
+                        && super::theme::look(cx).cfg.motion != "none";
+                    if beats || this.dim {
+                        this.dim = beats && !this.dim;
+                        cx.notify();
+                    }
+                });
+                if went.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+        Pill { dim: false }
+    }
+}
 
 impl Render for Pill {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -18,11 +48,6 @@ impl Render for Pill {
         let t = st.t;
         let recording = st.recording;
         let sequence = !recording && !st.playing;
-        let color = if sequence {
-            cx.theme().primary
-        } else {
-            super::theme::recording()
-        };
         let text = if sequence {
             let n = st.queue.remaining();
             let keys = st.keys_label_for("queue.paste_next").unwrap_or_default();
@@ -43,17 +68,16 @@ impl Render for Pill {
         } else {
             white()
         };
-        // The dot beats while something records; still when motion is off.
-        let dot = div().size(px(10.)).flex_shrink_0().rounded_full().bg(ink);
-        let dot = if recording && l.cfg.motion != "none" {
-            dot.with_animation(
-                "beat",
-                Animation::new(std::time::Duration::from_millis(1400)).repeat(),
-                |d, t| d.opacity(0.45 + 0.55 * (t * std::f32::consts::TAU).cos().abs()),
-            )
-            .into_any_element()
+        // The dot beats while something records.
+        let dot = div()
+            .size(px(10.))
+            .flex_shrink_0()
+            .rounded_full()
+            .bg(ink.opacity(if self.dim { 0.45 } else { 1. }));
+        let stop = if sequence {
+            st.tr("Cancel", "Cancelar")
         } else {
-            dot.into_any_element()
+            t.stop
         };
         h_flex()
             .size_full()
@@ -66,7 +90,7 @@ impl Render for Pill {
                 if sequence {
                     d.bg(l.gradient())
                 } else {
-                    d.bg(color)
+                    d.bg(super::theme::recording())
                 }
             })
             .text_color(ink)
@@ -75,13 +99,18 @@ impl Render for Pill {
             .child(dot)
             .child(div().flex_1().min_w_0().truncate().child(text))
             .child(
-                Button::new("pill-stop")
-                    .compact()
-                    .label(if sequence {
-                        st.tr("Cancel", "Cancelar")
-                    } else {
-                        t.stop
-                    })
+                div()
+                    .id("pill-stop")
+                    .role(Role::Button)
+                    .aria_label(stop)
+                    .flex_none()
+                    .px_3()
+                    .py_1()
+                    .rounded_full()
+                    .bg(ink.opacity(0.18))
+                    .hover(|d| d.bg(ink.opacity(0.30)))
+                    .cursor_pointer()
+                    .child(stop)
                     .on_click(move |_, _, cx| {
                         let action = if sequence {
                             "queue.toggle"
@@ -125,5 +154,5 @@ pub fn sync(cx: &mut App) {
         window_background: WindowBackgroundAppearance::Transparent,
         ..WindowOptions::default()
     };
-    super::show(Popup::Pill, options, cx, |_, cx| cx.new(|_| Pill));
+    super::show(Popup::Pill, options, cx, |_, cx| cx.new(Pill::new));
 }
