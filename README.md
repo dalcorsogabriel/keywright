@@ -32,7 +32,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/tour.gif" width="720" alt="A short tour: settings, the live route, clipboard history, the command palette, window moves and the shortcut sheet">
+  <img src="docs/images/tour.webp" width="720" alt="A short tour: Home, the live route, clipboard history, the command palette, the Appearance page and the shortcut sheet">
 </p>
 
 ## Why Keywright
