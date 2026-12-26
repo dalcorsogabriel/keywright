@@ -80,7 +80,7 @@ impl SettingsView {
                         .gap_1()
                         .pl_2()
                         .items_center()
-                        .rounded(px(6.))
+                        .rounded(crate::ui::theme::look(cx).small_radius())
                         .border_1()
                         .border_color(t.border)
                         .child(

@@ -981,7 +981,7 @@ fn verdict(
         .gap_3()
         .px_4()
         .py_3()
-        .rounded(px(12.))
+        .rounded(crate::ui::theme::look(cx).radius())
         .bg(color.opacity(0.12))
         .child(Icon::new(icon).with_size(px(20.)).text_color(color))
         .child(

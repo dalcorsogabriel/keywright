@@ -249,7 +249,7 @@ impl NetworkView {
                         .gap_1p5()
                         .px_2()
                         .py_1()
-                        .rounded(px(8.))
+                        .rounded(crate::ui::theme::look(cx).small_radius())
                         .bg(color.opacity(0.12))
                         .text_xs()
                         .child(div().text_color(color).child(mark))
@@ -282,9 +282,13 @@ impl NetworkView {
             .h(px(28.))
             .px_2()
             .gap_2()
-            .rounded(px(6.))
-            .when(active, |d| d.bg(t.list_active))
-            .hover(|d| d.bg(t.list_hover))
+            .map(|d| {
+                if active {
+                    widgets::chosen(d, cx)
+                } else {
+                    widgets::not_chosen(d, cx).hover(|d| d.bg(t.list_hover))
+                }
+            })
             .child(div().w(px(36.)).text_xs().child(l.proto.label()))
             .child(div().w(px(56.)).child(mono(l.port.to_string())))
             .child(

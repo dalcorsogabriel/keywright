@@ -1119,7 +1119,6 @@ impl SettingsView {
 
     pub(super) fn about(&mut self, narrow: bool, _: &mut Window, cx: &mut Context<Self>) -> Div {
         let p = pt(cx);
-        let t = cx.theme().clone();
         let k = cx.global::<Keywright>();
         let report = crash::report_path(&k.dirs.data);
         let has_report = report.exists();
@@ -1143,10 +1142,10 @@ impl SettingsView {
                     .gap_4()
                     .items_center()
                     .p_4()
-                    .rounded(px(10.))
+                    .rounded(crate::ui::theme::look(cx).radius())
                     .border_1()
-                    .border_color(t.border)
-                    .bg(t.background.opacity(0.6))
+                    .border_color(crate::ui::theme::look(cx).edge())
+                    .bg(crate::ui::theme::look(cx).card())
                     .child(widgets::logo(56.))
                     .child(
                         v_flex()
@@ -1392,7 +1391,7 @@ impl SettingsView {
                                         .rounded(px(10.))
                                         .bg(t.primary.opacity(0.12))
                                         .text_xs()
-                                        .text_color(t.primary)
+                                        .text_color(crate::ui::theme::look(cx).accent_text())
                                         .child(tr(p, "in use", "em uso")),
                                 )
                             })

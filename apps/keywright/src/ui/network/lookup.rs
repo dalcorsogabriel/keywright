@@ -303,7 +303,7 @@ impl NetworkView {
                         .text_xs()
                         .pt_0p5()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(t.primary)
+                        .text_color(crate::ui::theme::look(cx).accent_text())
                         .child(r.kind.clone()),
                 )
                 .child(mono(r.data.clone()).flex_1().min_w_0().whitespace_normal())

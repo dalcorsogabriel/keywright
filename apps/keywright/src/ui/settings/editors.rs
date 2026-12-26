@@ -149,12 +149,12 @@ impl SettingsView {
                     div()
                         .px_2()
                         .py_1()
-                        .rounded(px(6.))
+                        .rounded(crate::ui::theme::look(cx).small_radius())
                         .border_1()
                         .border_color(t.primary)
                         .bg(t.primary.opacity(0.12))
                         .text_xs()
-                        .text_color(t.primary)
+                        .text_color(crate::ui::theme::look(cx).accent_text())
                         .child(tr(
                             p,
                             "Press the keys… Esc cancels",
@@ -192,7 +192,7 @@ impl SettingsView {
             .py_1()
             .min_h(px(28.))
             .items_center()
-            .rounded(px(6.))
+            .rounded(crate::ui::theme::look(cx).small_radius())
             .border_1()
             .border_color(t.border)
             .cursor_pointer()
@@ -1041,7 +1041,7 @@ impl SettingsView {
                     .px_2()
                     .py_1()
                     .gap_2()
-                    .rounded(px(5.))
+                    .rounded(crate::ui::theme::look(cx).small_radius())
                     .cursor_pointer()
                     .hover(|d| d.bg(t.secondary_hover))
                     .child(crate::ui::widgets::muted("↳", cx))
@@ -2292,7 +2292,7 @@ impl SettingsView {
                 .child(self.wait_row(name, window, cx))
                 .child(
                     v_flex()
-                        .rounded(px(6.))
+                        .rounded(crate::ui::theme::look(cx).small_radius())
                         .border_1()
                         .border_color(t.border.opacity(0.7))
                         .child(

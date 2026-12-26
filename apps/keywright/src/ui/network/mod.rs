@@ -355,7 +355,7 @@ fn copy_line(id: impl Into<ElementId>, label: &str, value: String, cx: &App) -> 
         .gap_2()
         .px_2()
         .py_0p5()
-        .rounded(px(6.))
+        .rounded(crate::ui::theme::look(cx).small_radius())
         .hover(|d| d.bg(t.list_hover))
         .cursor_pointer()
         .child(

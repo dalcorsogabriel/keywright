@@ -16,6 +16,14 @@ public static class W {
   public delegate bool EnumProc(IntPtr h, IntPtr l);
   [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc f, IntPtr l);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, System.Text.StringBuilder s, int n);
+  // The light along the edges of the screen: counted apart from windows.
+  static bool IsGlow(IntPtr h) { var s = new System.Text.StringBuilder(64); GetClassNameW(h, s, 64); return s.ToString() == "KeywrightGlow"; }
+  public static int Glow(uint pid) {
+    int n = 0;
+    EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (p == pid && IsWindowVisible(h) && IsGlow(h)) n++; return true; }, IntPtr.Zero);
+    return n;
+  }
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll")] public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint ms, out IntPtr r);
   // What Windows does to an app at sign-out: ask, then tell, every top-level window.
@@ -37,7 +45,7 @@ public static class W {
   // The first visible window of a process bigger than a notice.
   public static IntPtr First(uint pid) {
     IntPtr found = IntPtr.Zero;
-    EnumWindows((h, l) => { uint p; RECT r; GetWindowThreadProcessId(h, out p); if (p == pid && IsWindowVisible(h) && GetWindowRect(h, out r) && r.Right - r.Left > 400) { found = h; return false; } return true; }, IntPtr.Zero);
+    EnumWindows((h, l) => { uint p; RECT r; GetWindowThreadProcessId(h, out p); if (p == pid && IsWindowVisible(h) && !IsGlow(h) && GetWindowRect(h, out r) && r.Right - r.Left > 400) { found = h; return false; } return true; }, IntPtr.Zero);
     return found;
   }
   // Pixels of a window that are frame, not content.
@@ -48,7 +56,7 @@ public static class W {
   }
   public static int Visible(uint pid) {
     int n = 0;
-    EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (p == pid && IsWindowVisible(h)) n++; return true; }, IntPtr.Zero);
+    EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (p == pid && IsWindowVisible(h) && !IsGlow(h)) n++; return true; }, IntPtr.Zero);
     return n;
   }
 }

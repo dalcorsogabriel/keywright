@@ -25,7 +25,10 @@ function Clear-Text { [System.Windows.Forms.SendKeys]::SendWait('^(a)'); [System
 $base = Vis; "base windows: $base"
 
 # --- holding Hyper alone shows the shortcut sheet; letting go hides it ---
-Hyper $true; Start-Sleep -Milliseconds 1500; $held = Vis; Shot '01-hyper-held'; Hyper $false; Start-Sleep 1; $after = Vis
+Hyper $true; Start-Sleep -Milliseconds 700; $lit = [W]::Glow([uint32]$p.Id); Shot '01-hyper-light'
+Start-Sleep -Milliseconds 900; $held = Vis; Shot '01-hyper-held'; Hyper $false; Start-Sleep 1; $after = Vis; $dark = [W]::Glow([uint32]$p.Id)
+"light at the edges: $lit pieces while held, $dark after"
+if ($lit -ne 4 -or $dark -ne 0) { $fails.Add("the light at the edges: $lit pieces while Hyper was held, $dark after") }
 "hold Hyper: $base -> $held -> $after"
 if ($held -le $base) { $fails.Add('holding Hyper did not show the shortcut sheet') }
 if ($after -ne $base) { $fails.Add('the shortcut sheet stayed after Hyper was released') }
