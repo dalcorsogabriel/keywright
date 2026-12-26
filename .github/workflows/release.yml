@@ -7,8 +7,12 @@ name: Release
 #   section as notes (nothing happens when the tag already exists);
 # - a tag like v0.1.0 pushed with git;
 # - a release created from the GitHub "Draft a new release" page.
-# Running it by hand (workflow_dispatch) is a dry run that uploads the same
-# files as a workflow artifact instead.
+# Running it by hand (workflow_dispatch) does the same on main; on another
+# branch it is a dry run that only uploads the files as a workflow artifact.
+#
+# Push nothing under .github/workflows to main while this runs: GitHub does
+# not let the job's token tag a commit whose workflows differ from main's,
+# and publishing stops with "403 Resource not accessible by integration".
 on:
   push:
     branches: [main]

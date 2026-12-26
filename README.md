@@ -83,7 +83,7 @@ inside them, read on your PC.
 
 ### Network tools
 For the daily questions of anyone who works with networks, without opening a
-terminal. <sub>New in 0.5.0</sub>
+terminal.
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/network-route-dark.png"><img src="docs/images/network-route-light.png" alt="Live route: every hop with loss, delay and jitter, and where it gets worse"></picture></p>
 
@@ -134,6 +134,14 @@ and clipboard. Espanso match files can be imported.
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/recording-dark.png"><img src="docs/images/recording-light.png" alt="Recording indicator"></picture><br>
 <sub>Keys are recorded only while you record a macro, and you always see it.</sub></p>
+
+### Make it yours
+Eight ready-made styles, or your own: background, main and second colour,
+letter, text size, glass, corners, movement, icons and charts, all changed on
+one page and seen at once. Share a style as one line of text.
+<sub>New in 0.6.0</sub>
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/look-dark.png"><img src="docs/images/look-light.png" alt="Appearance page: ready-made styles and colours"></picture></p>
 
 ### Everything else
 
