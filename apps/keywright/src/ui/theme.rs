@@ -3,6 +3,7 @@
 //! in `keywright_core::look`; here they reach the widgets.
 
 use std::borrow::Cow;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use gpui_kit::component::scroll::ScrollbarMode;
@@ -166,14 +167,19 @@ pub fn load_fonts(cx: &App) {
 
 /// What to choose the letter from: the ones that come with the app, then
 /// everything installed.
-pub fn fonts(cx: &App) -> Vec<String> {
-    let mut list: Vec<String> = look::FONTS.iter().map(|f| f.to_string()).collect();
-    let mut installed = cx.text_system().all_font_names();
-    installed.retain(|f| !f.starts_with(['.', '@']) && !list.contains(f));
-    installed.sort_by_key(|f| f.to_lowercase());
-    installed.dedup();
-    list.extend(installed);
-    list
+pub fn fonts(cx: &App) -> &'static [String] {
+    // GPUI reads the fonts once, when it starts; asking again is slow and
+    // brings nothing new.
+    static LIST: OnceLock<Vec<String>> = OnceLock::new();
+    LIST.get_or_init(|| {
+        let mut list: Vec<String> = look::FONTS.iter().map(|f| f.to_string()).collect();
+        let mut installed = cx.text_system().all_font_names();
+        installed.retain(|f| !f.starts_with(['.', '@']) && !list.contains(f));
+        installed.sort_by_key(|f| f.to_lowercase());
+        installed.dedup();
+        list.extend(installed);
+        list
+    })
 }
 
 /// The user turned on a contrast theme in Windows: plain surfaces, strong

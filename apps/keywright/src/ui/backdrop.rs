@@ -139,8 +139,10 @@ pub fn relight(cx: &mut App) {
         colour,
         strength,
     };
+    // Wider than 512 pixels on purpose: GPUI gives such a picture a texture of
+    // its own size, and any smaller one a shared texture of 4 MB per window.
     let aurora = picture(
-        (120, 80),
+        (516, 72),
         &[
             light((0.04, 0.), (0.55, 0.60), l.c.accent, 0.60 * strength),
             light((1., 1.), (0.60, 0.65), l.c.second, 0.62 * strength),
@@ -148,7 +150,7 @@ pub fn relight(cx: &mut App) {
         ],
     );
     let pointer = picture(
-        (64, 64),
+        (516, 64),
         &[light(
             (0.5, 0.5),
             (0.5, 0.5),
@@ -192,9 +194,7 @@ fn drawing(cx: &App) -> impl IntoElement + use<> {
         move |area, (), window, _| {
             let (w, h) = (area.size.width, area.size.height);
             match pattern.as_str() {
-                // Its outermost pixels end up just outside the window: at
-                // the rim of a picture its neighbours in memory shine in.
-                "aurora" => show(aurora, area.dilate(w / 100.), window),
+                "aurora" => show(aurora, area, window),
                 "horizon" => {
                     let low =
                         Bounds::new(point(area.left(), area.top() + h * 0.45), size(w, h * 0.55));
@@ -228,6 +228,25 @@ fn drawing(cx: &App) -> impl IntoElement + use<> {
                 }
                 _ => {}
             }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+/// The light on the top edge of the card this is a child of. As a shadow of
+/// the card itself, every pixel of the card would be worked out for one line.
+pub fn shine(radius: Pixels, cx: &App) -> impl IntoElement + use<> {
+    const EDGE: Pixels = px(1.);
+    let light = theme::look(cx).shine();
+    canvas(
+        |_, _, _| (),
+        move |b, (), window, _| {
+            let card = b.dilate(EDGE);
+            let top = Bounds::new(card.origin, size(card.size.width, radius + EDGE * 2.));
+            window.with_content_mask(Some(ContentMask { bounds: top }), |window| {
+                window.paint_inset_shadows(card, Corners::all(radius), &[light]);
+            });
         },
     )
     .absolute()

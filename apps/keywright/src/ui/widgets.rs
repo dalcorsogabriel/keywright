@@ -16,7 +16,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::assets::Lucide;
-use super::backdrop::glow;
+use super::backdrop::{glow, shine};
 use super::hints;
 use super::theme::{self, Hue};
 
@@ -274,17 +274,6 @@ pub fn card(cx: &App) -> Div {
     let bg = l.card();
     let solid = bg.a >= 1.;
     let dark = l.c.dark;
-    let mut shadows = vec![l.shine()];
-    if solid {
-        shadows.push(
-            BoxShadow::new(
-                px(0.),
-                px(2.),
-                black().opacity(if dark { 0.30 } else { 0.07 }),
-            )
-            .blur_radius(px(5.)),
-        );
-    }
     v_flex()
         .relative()
         .w_full()
@@ -292,7 +281,17 @@ pub fn card(cx: &App) -> Div {
         .border_1()
         .border_color(l.edge())
         .bg(bg)
-        .shadow(shadows)
+        .child(shine(l.radius(), cx))
+        .when(solid, |d| {
+            d.shadow(vec![
+                BoxShadow::new(
+                    px(0.),
+                    px(2.),
+                    black().opacity(if dark { 0.30 } else { 0.07 }),
+                )
+                .blur_radius(px(5.)),
+            ])
+        })
         // A glass card would show a normal shadow through itself.
         .when(!solid, |d| {
             d.child(glow(

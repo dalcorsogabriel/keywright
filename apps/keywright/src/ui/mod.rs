@@ -545,14 +545,16 @@ pub fn step(sel: usize, len: usize, down: bool) -> usize {
 pub fn frame(cx: &App) -> Div {
     use gpui_kit::component::ActiveTheme as _;
     let l = theme::look(cx);
+    let round = px(8.); // as Windows rounds the window
     v_flex()
+        .relative()
         .size_full()
         .text_color(cx.theme().foreground)
         .border_1()
         .border_color(l.edge())
-        .rounded(px(8.)) // as Windows rounds the window
-        .shadow(vec![l.shine()])
+        .rounded(round)
         .overflow_hidden()
+        .child(backdrop::shine(round, cx))
 }
 
 /// The top of a popup you type in: its icon and the field.
