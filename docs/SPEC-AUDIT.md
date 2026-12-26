@@ -1,7 +1,7 @@
 # Requirements audit
 
 Each product requirement, where it stands, and how we know.
-Updated 2026-12-14. Numbers come from the Windows CI runner (Windows Server 2025, 2 vCPU); a laptop will differ.
+Updated 2026-12-26. Numbers come from the Windows CI runner (Windows Server 2025, 2 vCPU); a laptop will differ.
 
 Status: ✅ done and checked in CI · 🔧 done, needs a real device or a human look ·
 🟡 partly done · 📋 not done yet · ❌ not done on purpose (reason given)
@@ -47,8 +47,8 @@ input by design, so its own output never triggers it again.
 
 | Target | Status | Measured |
 |---|---|---|
-| Idle memory < 40 MB | ✅ | 8.7 MB private bytes idle with no window open; 34.9 MB with every window open at once; 28–33 MB after closing them (CI, 2026-12-14). Earlier runs measured 21–24 MB because the welcome window was open |
-| Idle CPU < 0.3 % | ✅ | 0.026–0.052 % of the machine over 30 s across runs (CI runner, 2 cores) |
+| Idle memory < 40 MB | ✅ | 9.5 MB private bytes idle with no window opened yet; 39 MB after opening and closing every kind of window; 48–58 MB with several windows open (CI, 2026-12-26, no graphics card, so the drawing surfaces count too). The new look costs about 7 MB more than 0.5.0 once windows were open |
+| Idle CPU < 0.3 % | ✅ | 0.000–0.052 % of the machine over 30 s across runs (CI runner, 4 cores). A live route on screen, redrawn twice a second: 5.5 % with glass, 2.5 % with the solid material, on a machine that draws without a graphics card |
 | Popups < 100 ms | ✅ | Median 29–38 ms (max 47 ms) from command to visible window over 5 runs each, *including* starting the CLI process (a hotkey skips that step). Painting of the first frame is not timed separately |
 | Fluent look with Mica | 🔧 | Mica on settings; screenshots in CI artifacts |
 | DPI aware | 🔧 | GPUI is per-monitor DPI aware; sizes are in logical pixels |
