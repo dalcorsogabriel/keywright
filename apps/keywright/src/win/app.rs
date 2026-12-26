@@ -19,6 +19,7 @@ use keywright_core::i18n::{Lang, Strings, strings};
 use keywright_core::ipc::{Response, Status, code, method};
 use keywright_core::keyboard::{self, Chord};
 use keywright_core::log::Log;
+use keywright_core::look::{self, LookCfg};
 use keywright_core::macros::{Library, Macro};
 use keywright_core::paths::Dirs;
 use keywright_core::queue::PasteQueue;
@@ -187,6 +188,8 @@ pub struct Keywright {
     pub settings_filter: Option<String>,
     /// Words the settings window should search for.
     pub settings_find: Option<String>,
+    /// The look and the mode to go back to after a change of style.
+    pub look_before: Option<(LookCfg, String)>,
     pub update: UpdateState,
     pub public_ip: PublicIp,
     /// Windows made see-through and click-through, with how to undo it.
@@ -688,6 +691,7 @@ fn start(
         settings_page: None,
         settings_filter: None,
         settings_find: None,
+        look_before: None,
         update: UpdateState::Idle,
         public_ip: PublicIp::Unknown,
         ghosts: Vec::new(),
@@ -1738,10 +1742,7 @@ pub fn run_action(name: &str, cx: &mut App) -> Result<String, ActionError> {
             let Some((look, mode)) = keywright_core::look::style(name, &s.styles, &s.look) else {
                 return fail(format!("no style `{name}`"));
             };
-            update_settings(cx, |s| {
-                s.look = look;
-                s.general.theme = mode;
-            });
+            wear(look, mode, cx);
             return Ok("style applied".into());
         }
         ("desk.save", Some(n)) => return tasks::desk_save(n, cx),
@@ -3108,6 +3109,35 @@ pub fn load_profile(name: &str, cx: &mut App) -> Result<String, String> {
     );
     ui::osd::show(&msg, cx);
     Ok(msg)
+}
+
+/// Puts a style on. What was there can be put back (Appearance page): trying
+/// several styles in a row still leads back to a mix that has no name.
+pub fn wear(look: LookCfg, mode: String, cx: &mut App) {
+    let st = cx.global_mut::<Keywright>();
+    let s = &st.settings;
+    let now = (s.look.clone(), s.general.theme.clone());
+    if now.0 == look && now.1 == mode {
+        return;
+    }
+    if st.look_before.is_none() || !look::known(&now.0, &now.1, &s.styles) {
+        st.look_before = Some(now);
+    }
+    update_settings(cx, |s| {
+        s.look = look;
+        s.general.theme = mode;
+    });
+}
+
+/// Undoes the last changes of style.
+pub fn wear_before(cx: &mut App) {
+    let Some((look, mode)) = cx.global_mut::<Keywright>().look_before.take() else {
+        return;
+    };
+    update_settings(cx, |s| {
+        s.look = look;
+        s.general.theme = mode;
+    });
 }
 
 /// Deletes a saved profile file. The current settings stay as they are.

@@ -380,6 +380,9 @@ fn line(
     let found = hints::aimed(title);
     let on = found || (told && hints::is(title, cx));
     let hint = (told && !desc.is_empty()).then(|| (title.to_string(), desc.to_string()));
+    if let Some((title, desc)) = hint.as_ref().filter(|_| found) {
+        hints::explain(title, desc);
+    }
     let row = div()
         .w_full()
         .px_4()
@@ -416,7 +419,7 @@ fn line(
         .when(found, |d| d.child(hints::marker()))
         .when_some(hint, |d, (title, desc)| {
             d.on_hover(move |over, _, cx| {
-                if *over {
+                if *over && !hints::aiming() {
                     hints::set(&title, &desc, cx);
                 }
             })

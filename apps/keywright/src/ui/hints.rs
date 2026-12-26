@@ -57,12 +57,34 @@ pub fn clear(cx: &mut App) {
 thread_local! {
     static AIM: RefCell<Option<String>> = const { RefCell::new(None) };
     static SPOT: Cell<Option<Pixels>> = const { Cell::new(None) };
+    static WORDS: RefCell<Option<Hint>> = const { RefCell::new(None) };
 }
 
 /// The next row drawn with this name is the one looked for.
 pub fn aim(title: Option<String>) {
     AIM.set(title);
     SPOT.set(None);
+    WORDS.set(None);
+}
+
+/// A row is being pointed out: the mouse does not change the panel.
+pub fn aiming() -> bool {
+    AIM.with_borrow(|a| a.is_some())
+}
+
+/// What the panel says about the row looked for.
+pub fn explain(title: &str, text: &str) {
+    WORDS.set(Some(Hint {
+        title: title.into(),
+        text: text.into(),
+    }));
+}
+
+/// Moves that explanation to the panel.
+pub fn show_words(cx: &mut App) {
+    if let Some(h) = WORDS.take() {
+        set(&h.title, &h.text, cx);
+    }
 }
 
 /// This row is the one looked for.

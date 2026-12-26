@@ -403,7 +403,7 @@ Research inputs: [Phase A](docs/research/01-phase-a-modules-1-3.md), [Phase B](d
 
 ## D-054 · Own styles belong to the user, not to a profile — `Accepted` (2026-12-26)
 
-- **Decision.** A saved style is a name and the same line of text "Copy to share" gives (`[[styles]]` in `settings.toml`), at most 24. Loading a profile or starting over keeps them. Switching styles can be undone until the settings window closes.
+- **Decision.** A saved style is a name and the same line of text "Copy to share" gives (`[[styles]]` in `settings.toml`), at most 24. Loading a profile or starting over keeps them. Switching styles, one or several in a row, can be undone until Keywright quits.
 - **Why.** A mix that took time to make must not be lost by one click on another tile or profile.
 
 ## D-055 · Measurements stop when nobody can see them — `Accepted` (2026-12-26)

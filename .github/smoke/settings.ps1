@@ -32,7 +32,7 @@ function Kept($pattern, $what) {
   for ($k = 0; $k -lt 12; $k++) { if ((Get-Content $settings -Raw) -match $pattern) { "ok: $what"; return }; Start-Sleep -Milliseconds 250 }
   $fails.Add($what + ': not in settings.toml')
 }
-function Type($t) { [System.Windows.Forms.SendKeys]::SendWait($t); Start-Sleep -Milliseconds 700 }
+function Keys($t) { [System.Windows.Forms.SendKeys]::SendWait($t); Start-Sleep -Milliseconds 700 }
 
 # --- a ping that is left alone, minimized ---
 Soft (T 'run','network.ping:www.example.com') 0 'ping'; Start-Sleep 5
@@ -44,19 +44,19 @@ Soft (T 'run','settings.page:windows/Zones') 0 'one row further down'; Start-Sle
 
 # --- the search ---
 $w = Win $setTitle; [void][W]::SetForegroundWindow($w); Start-Sleep 1
-Type '^(f)'; Shot '02-find-empty'
-Type 'trasnparencia'; Shot '02-find-slip'
-Type '{ENTER}'; Start-Sleep 2; Shot '03-found'
+Keys '^(f)'; Shot '02-find-empty'
+Keys 'trasnparencia'; Shot '02-find-slip'
+Keys '{ENTER}'; Start-Sleep 2; Shot '03-found'
 Soft (T 'run','settings.find:notificacoes') 0 'search from a command'; Start-Sleep 2; Shot '02-find-switch'
 Press $setTitle 'On-screen feedback'
 Kept 'osd = false' 'a switch turned in the results'
 Soft (T 'run','settings.find:mute') 0 'search for commands'; Start-Sleep 2; Shot '02-find-commands'
-Type '{ESC}'; Shot '03-after-esc'
+Keys '{ESC}'; Shot '03-after-esc'
 
 # --- a style of one's own ---
 Soft (T 'run','settings.page:look') 0 'appearance'; Start-Sleep 2
 Press $setTitle 'Save as my style'; Shot '04-style-name'
-Type 'Smoke test{ENTER}'
+Keys 'Smoke test{ENTER}'
 Kept 'name = "Smoke test"' 'own style saved'
 Soft (T 'run','look.style:paper') 0 'a ready-made style by name'; Start-Sleep 2
 Kept 'background = "paper"' 'ready-made style applied'
@@ -86,7 +86,7 @@ foreach ($side in 'Left', 'Top', 'Right', 'Bottom') { if ([Math]::Abs($a.$side -
 Shot '07-back'
 # A narrow window has the search behind an icon.
 [void][W]::MoveWindow((Win $setTitle), 90, 70, 600, 560, $true); Start-Sleep 1
-Press $setTitle 'Search (Ctrl+F)'; Type 'fonte'; Shot '08-narrow-find'
+Press $setTitle 'Search (Ctrl+F)'; Keys 'fonte'; Shot '08-narrow-find'
 
 # --- the ping stopped by itself ---
 $left = 72 - ((Get-Date) - $away).TotalSeconds; if ($left -gt 0) { Start-Sleep ([int]$left + 1) }

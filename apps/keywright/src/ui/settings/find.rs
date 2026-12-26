@@ -126,6 +126,7 @@ impl SettingsView {
                 .min(px(0.))
                 .max(-self.scroll.max_offset().y);
             self.scroll.set_offset(point(old.x, new));
+            hints::show_words(cx);
             self.shine += 1;
             let turn = self.shine;
             cx.spawn(async move |this, cx| {
@@ -144,6 +145,8 @@ impl SettingsView {
             // The page leaves this row out right now: show what decides it.
             hints::aim(near);
             self.aim = Some(None);
+        } else {
+            hints::aim(None);
         }
         cx.notify();
     }
@@ -465,6 +468,11 @@ impl Navigable for SettingsView {
     fn nav(&mut self, nav: Nav, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if nav == Nav::Ctrl('f') {
             self.start_find(window, cx);
+            return true;
+        }
+        if nav == Nav::Escape && self.style_edit.is_some() && !self.finding {
+            self.style_edit = None;
+            cx.notify();
             return true;
         }
         let typing = self.find.read(cx).focus_handle(cx).is_focused(window);

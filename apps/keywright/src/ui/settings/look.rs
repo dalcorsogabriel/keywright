@@ -411,17 +411,10 @@ impl SettingsView {
             )
     }
 
-    /// Puts a style on, and keeps what was there to go back to.
+    /// Puts a style on; [`app::wear`] keeps what was there to go back to.
     fn wear(&mut self, look: LookCfg, mode: String, cx: &mut Context<Self>) {
-        let s = st(cx);
-        self.look_before = Some((s.look.clone(), s.general.theme.clone()));
         self.look_edit = None;
-        cx.defer(move |cx| {
-            app::update_settings(cx, |s| {
-                s.look = look;
-                s.general.theme = mode;
-            })
-        });
+        cx.defer(move |cx| app::wear(look, mode, cx));
         cx.notify();
     }
 
@@ -1190,7 +1183,9 @@ impl SettingsView {
                             .and_then(|c| c.text())
                             .unwrap_or_default();
                         match LookCfg::from_code(&text) {
-                            Some((look, mode)) => {
+                            Some((mut look, mode)) => {
+                                // Not part of how it looks.
+                                look.side_panel = st(cx).look.side_panel;
                                 this.wear(look, mode, cx);
                                 this.say(tr(p, "Style applied.", "Estilo aplicado."), Tone::Success, cx);
                             }
@@ -1217,7 +1212,7 @@ impl SettingsView {
                         this.wear(LookCfg::default(), mode, cx);
                     })),
             )
-            .when_some(self.look_before.clone(), |d, (look, was)| {
+            .when_some(cx.global::<app::Keywright>().look_before.clone(), |d, (look, was)| {
                 // Gone once it is the same again.
                 d.when(look != l || was != mode, |d| {
                     d.child(
@@ -1226,9 +1221,10 @@ impl SettingsView {
                             .small()
                             .icon(Lucide::RotateCcw)
                             .label(tr(p, "Undo the change of style", "Desfazer a troca de estilo"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.wear(look.clone(), was.clone(), cx);
-                                this.look_before = None;
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.look_edit = None;
+                                cx.defer(app::wear_before);
+                                cx.notify();
                             })),
                     )
                 })

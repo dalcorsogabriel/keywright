@@ -310,8 +310,6 @@ pub struct SettingsView {
     /// Appearance page: the style being named; `Some("")` = a new one.
     style_edit: Option<String>,
     style_name: Entity<InputState>,
-    /// The look and the mode before a style replaced them.
-    look_before: Option<(keywright_core::look::LookCfg, String)>,
 
     // The search.
     find: Entity<InputState>,
@@ -466,7 +464,6 @@ impl SettingsView {
             look_hex: field("#2dd4bf", window, cx),
             style_edit: None,
             style_name: field(tr(p, "Name of the style", "Nome do estilo"), window, cx),
-            look_before: None,
             find,
             finding: false,
             find_sel: 0,

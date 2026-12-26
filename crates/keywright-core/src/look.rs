@@ -477,6 +477,11 @@ pub fn style(name: &str, own: &[OwnStyle], now: &LookCfg) -> Option<(LookCfg, St
         .map(|p| (p.look(now), p.mode.to_string()))
 }
 
+/// This look is one of the styles, unchanged: replacing it loses nothing.
+pub fn known(look: &LookCfg, mode: &str, own: &[OwnStyle]) -> bool {
+    own.iter().any(|s| s.is(look, mode)) || PRESETS.iter().any(|p| p.is(look, mode))
+}
+
 /// `"#2dd4bf"`, `"2dd4bf"` or `"#2db"` as 0xRRGGBB.
 pub fn parse_hex(s: &str) -> Option<u32> {
     let s = s.trim().trim_start_matches('#');
@@ -863,6 +868,10 @@ mod tests {
         assert_eq!(style("late night", &own, &now).unwrap().0, look);
         assert_eq!(style("Cristal", &own, &now).unwrap().1, "light");
         assert!(style("nothing", &own, &now).is_none());
+        // What can be found again, and what would be lost.
+        assert!(known(&look, "light", &own) && !known(&look, "light", &[]));
+        assert!(known(&now, "dark", &[]));
+        assert!(!known(&LookCfg { corners: 4, ..now }, "dark", &own));
     }
 
     #[test]
