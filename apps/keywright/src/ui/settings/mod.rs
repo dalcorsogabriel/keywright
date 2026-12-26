@@ -963,12 +963,18 @@ const PANEL: f32 = 292.;
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = pt(cx);
+        // Looked at before it is taken: `global_mut` tells everyone who
+        // follows the app that something changed, this view included, and
+        // from here that would draw the window again and again.
+        let k = cx.global::<Keywright>();
+        let (filter, find) = (k.settings_filter.is_some(), k.settings_find.is_some());
         if self.page == Page::Shortcuts
+            && filter
             && let Some(f) = cx.global_mut::<Keywright>().settings_filter.take()
         {
             self.filter.update(cx, |i, cx| i.set_value(f, window, cx));
         }
-        if let Some(words) = cx.global_mut::<Keywright>().settings_find.take() {
+        if find && let Some(words) = cx.global_mut::<Keywright>().settings_find.take() {
             self.find.update(cx, |i, cx| i.set_value(words, window, cx));
             self.start_find(window, cx);
         }

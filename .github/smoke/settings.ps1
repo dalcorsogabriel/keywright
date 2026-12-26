@@ -34,6 +34,25 @@ function Kept($pattern, $what) {
 }
 function Keys($t) { [System.Windows.Forms.SendKeys]::SendWait($t); Start-Sleep -Milliseconds 700 }
 
+# --- an open window that nobody touches costs nothing ---
+[void][W]::SetCursorPos(1360, 400)
+function Idle($what, $most) {
+  $p.Refresh(); $c0 = $p.TotalProcessorTime; $w0 = Get-Date; Start-Sleep 3; $p.Refresh()
+  $cpu = ($p.TotalProcessorTime - $c0).TotalMilliseconds / ((Get-Date) - $w0).TotalMilliseconds * 100 / [Environment]::ProcessorCount
+  "left alone, {0}: {1:N2} % CPU" -f $what, $cpu
+  $script:idle.Add($cpu)
+  if ($cpu -gt $most) { $fails.Add(("{0} uses {1:N2} % CPU while nobody touches it" -f $what, $cpu)) }
+}
+$idle = [System.Collections.Generic.List[double]]::new()
+foreach ($page in 'about', 'shortcuts', 'keyboard', 'apps', 'clipboard', 'snippets', 'windows', 'macros', 'audio', 'search', 'system', 'general', 'look') {
+  [void](T 'run',"settings.page:$page"); Start-Sleep 2; Idle "settings, $page" 0.7
+}
+Note ("### Settings open and left alone: {0:N2} % CPU, the worst of {1} pages" -f ($idle | Measure-Object -Maximum).Maximum, $idle.Count)
+# Home and the network page show what goes on right now.
+foreach ($page in 'home', 'network') { [void](T 'run',"settings.page:$page"); Start-Sleep 2; Idle "settings, $page" 4 }
+[void](T 'run','settings.page:about')
+foreach ($tab in 'subnet', 'dns', 'ports') { [void](T 'run',"network.$tab"); Start-Sleep 2; Idle "network, $tab" 0.7 }
+
 # --- a ping that is left alone, minimized ---
 Soft (T 'run','network.ping:www.example.com') 0 'ping'; Start-Sleep 5
 [void][W]::ShowWindow((Win $netTitle), 6); $away = Get-Date

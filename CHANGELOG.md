@@ -29,6 +29,8 @@ All notable changes to Keywright. Versions follow [Semantic Versioning](https://
 
 ### Fixed
 - Picking a ready-made style threw away one's own mix without a way back.
+- The settings window drew itself without pause while its Shortcuts page was
+  open, which kept a processor core busy (also in 0.6.0).
 - `keywright quit` could report an error although the program closed.
 
 ## 0.6.0 — 2026-12-26 (preview)
