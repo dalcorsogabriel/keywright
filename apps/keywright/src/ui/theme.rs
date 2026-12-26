@@ -62,7 +62,8 @@ impl Look {
 
     fn see_through(&self) -> f32 {
         if self.clear {
-            f32::from(self.cfg.see_through) / 100.
+            // Whatever is dark behind a light window turns it grey.
+            f32::from(self.cfg.see_through) / 100. * if self.c.dark { 1. } else { 0.4 }
         } else {
             0.
         }

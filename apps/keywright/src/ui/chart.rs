@@ -82,8 +82,8 @@ fn line(
         return;
     };
     if run.len() == 1 {
-        let dot = Bounds::centered_at(*first, size(px(3.), px(3.)));
-        window.paint_quad(fill(dot, from).corner_radii(px(1.5)));
+        let dot = Bounds::centered_at(*first, size(px(4.), px(4.)));
+        window.paint_quad(fill(dot, from).corner_radii(px(2.)));
         return;
     }
     let curve = |p: &mut PathBuilder| {

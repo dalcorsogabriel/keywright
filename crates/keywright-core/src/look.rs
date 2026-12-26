@@ -635,15 +635,8 @@ pub fn colours(l: &LookCfg, dark: bool, windows: Option<u32>) -> Colours {
         let fill = match l.modules.as_str() {
             "each" => EACH[i],
             "accent" => accent,
-            _ => mix(
-                accent,
-                if l.second == "none" {
-                    turn(raw, 75.0)
-                } else {
-                    far
-                },
-                i as f32 / (PARTS - 1) as f32,
-            ),
+            // Without a second colour this is the accent everywhere.
+            _ => mix(accent, far, i as f32 / (PARTS - 1) as f32),
         };
         *part = (fill, readable(fill, card, 3.6), text_on_both(fill, fill).0);
     }

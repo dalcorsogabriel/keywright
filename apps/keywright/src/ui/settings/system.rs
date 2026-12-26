@@ -39,7 +39,10 @@ fn value(id: (&'static str, usize), text: String, cx: &App) -> Stateful<Div> {
         .id(id)
         .px_1p5()
         .py_0p5()
-        .rounded(px(4.))
+        .rounded(crate::ui::theme::look(cx).small_radius())
+        .max_w(px(270.))
+        .whitespace_normal()
+        .text_right()
         .text_sm()
         .font_family("Cascadia Mono")
         .cursor_pointer()
@@ -94,7 +97,8 @@ impl SettingsView {
                 div()
                     .text_sm()
                     .whitespace_normal()
-                    .max_w(px(320.))
+                    .text_right()
+                    .max_w(px(270.))
                     .child(i.cpu.clone()),
                 narrow,
                 cx,
