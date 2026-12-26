@@ -1,56 +1,9 @@
-//! Colour arithmetic for the look: accents the user can choose, and the
-//! contrast that keeps text readable whichever one it is (WCAG 2.1).
+//! Colour arithmetic for the look ([`crate::look`]): mixing, turning around
+//! the colour wheel, and the contrast that keeps text readable (WCAG 2.1).
 //! Colours are 0xRRGGBB.
 
-/// An accent of the app: how it looks on light and on dark surfaces.
-pub struct Accent {
-    pub id: &'static str,
-    pub en: &'static str,
-    pub pt: &'static str,
-    pub light: u32,
-    pub dark: u32,
-}
-
-/// The colour Windows uses for its own accents.
+/// The accent setting that means the colour Windows uses for its own.
 pub const FROM_WINDOWS: &str = "windows";
-
-pub const ACCENTS: &[Accent] = &[
-    Accent {
-        id: "blue",
-        en: "Blue",
-        pt: "Azul",
-        light: 0x2B5FE3,
-        dark: 0x8CAEFF,
-    },
-    Accent {
-        id: "teal",
-        en: "Teal",
-        pt: "Turquesa",
-        light: 0x0B7A75,
-        dark: 0x5CD6CC,
-    },
-    Accent {
-        id: "copper",
-        en: "Copper",
-        pt: "Cobre",
-        light: 0x9A5316,
-        dark: 0xF0A868,
-    },
-    Accent {
-        id: "rose",
-        en: "Rose",
-        pt: "Rosa",
-        light: 0xC02661,
-        dark: 0xFF9DBF,
-    },
-    Accent {
-        id: "graphite",
-        en: "Graphite",
-        pt: "Grafite",
-        light: 0x3D4657,
-        dark: 0xC3CCDA,
-    },
-];
 
 fn channels(c: u32) -> [f32; 3] {
     [16, 8, 0].map(|s| ((c >> s) & 0xFF) as f32 / 255.0)
@@ -96,25 +49,46 @@ pub fn readable(color: u32, surface: u32, min: f32) -> u32 {
         .unwrap_or(to)
 }
 
-/// White or near-black, whichever reads better on `color`.
-pub fn text_on(color: u32) -> u32 {
-    const DARK: u32 = 0x10141C;
-    if contrast(0xFFFFFF, color) >= contrast(DARK, color) {
-        0xFFFFFF
-    } else {
-        DARK
+/// Hue (0..360), saturation and lightness (0..1).
+pub fn hsl(c: u32) -> (f32, f32, f32) {
+    let [r, g, b] = channels(c);
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    let (l, d) = ((max + min) / 2.0, max - min);
+    if d <= f32::EPSILON {
+        return (0.0, 0.0, l);
     }
+    let s = d / (1.0 - (2.0 * l - 1.0).abs());
+    let h = if max == r {
+        ((g - b) / d).rem_euclid(6.0)
+    } else if max == g {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    };
+    (h * 60.0, s.min(1.0), l)
 }
 
-/// The accent for a setting. `windows` is Windows' own colour, when known.
-pub fn accent(id: &str, windows: Option<u32>, dark: bool) -> u32 {
-    if id == FROM_WINDOWS
-        && let Some(c) = windows
-    {
-        return c;
-    }
-    let a = ACCENTS.iter().find(|a| a.id == id).unwrap_or(&ACCENTS[0]);
-    if dark { a.dark } else { a.light }
+pub fn from_hsl(h: f32, s: f32, l: f32) -> u32 {
+    let a = s * l.min(1.0 - l);
+    [0.0, 8.0, 4.0].iter().fold(0, |out, n| {
+        let k = (n + h / 30.0).rem_euclid(12.0);
+        let v = l - a * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0);
+        (out << 8) | (v * 255.0).round() as u32
+    })
+}
+
+pub fn hue(c: u32) -> f32 {
+    hsl(c).0
+}
+
+pub fn saturation(c: u32) -> f32 {
+    hsl(c).1
+}
+
+/// The same colour, `degrees` further around the wheel.
+pub fn turn(c: u32, degrees: f32) -> u32 {
+    let (h, s, l) = hsl(c);
+    from_hsl((h + degrees).rem_euclid(360.0), s, l)
 }
 
 #[cfg(test)]
@@ -129,17 +103,7 @@ mod tests {
     }
 
     #[test]
-    fn every_accent_reads_well_in_both_modes() {
-        for a in ACCENTS {
-            assert!(contrast(a.light, 0xFFFFFF) >= 4.5, "{} light", a.id);
-            assert!(contrast(a.dark, 0x1C212A) >= 4.5, "{} dark", a.id);
-            assert!(contrast(text_on(a.light), a.light) >= 4.5, "{}", a.id);
-            assert!(contrast(text_on(a.dark), a.dark) >= 4.5, "{}", a.id);
-        }
-    }
-
-    #[test]
-    fn a_colour_of_windows_is_made_readable() {
+    fn a_colour_is_made_readable() {
         // Yellow on white, navy on a dark card.
         for (c, on) in [(0xFFE600, 0xFFFFFF), (0x001A66, 0x1C212A)] {
             assert!(contrast(c, on) < 4.5);
@@ -147,9 +111,18 @@ mod tests {
         }
         // Colours that already work are left alone.
         assert_eq!(readable(0x2B5FE3, 0xFFFFFF, 4.5), 0x2B5FE3);
-        assert_eq!(accent("windows", Some(0x123456), false), 0x123456);
-        assert_eq!(accent("windows", None, false), ACCENTS[0].light);
-        assert_eq!(accent("nope", None, true), ACCENTS[0].dark);
         assert_eq!(mix(0x000000, 0xFFFFFF, 0.5), 0x808080);
+    }
+
+    #[test]
+    fn colours_go_around_the_wheel_and_back() {
+        for c in [0x2DD4BF, 0xE5231B, 0x6F9BFF, 0x808080, 0xFFFFFF, 0x000000] {
+            let (h, s, l) = hsl(c);
+            assert_eq!(from_hsl(h, s, l), c, "{c:06x}");
+            assert_eq!(turn(c, 360.0), c);
+        }
+        assert_eq!(turn(0xFF0000, 120.0), 0x00FF00);
+        assert!((hue(0x0000FF) - 240.0).abs() < 0.01);
+        assert_eq!(saturation(0x777777), 0.0);
     }
 }

@@ -22,7 +22,7 @@ use gpui_kit::*;
 use keywright_core::net::{Adapter, Listener};
 
 use super::menus::copy_text;
-use super::settings::{pt, tr};
+use super::settings::{SettingsView, pt, tr};
 use super::theme::{self, Hue};
 use super::{Nav, Navigable, Popup, widgets};
 use crate::ui::assets::Lucide;
@@ -63,18 +63,6 @@ impl Tab {
             Tab::Subnet => tr(p, "Subnet", "Sub-rede"),
         }
     }
-
-    fn icon(self) -> Lucide {
-        match self {
-            Tab::Overview => Lucide::Network,
-            Tab::Route => Lucide::Route,
-            Tab::Ping => Lucide::Activity,
-            Tab::Dns => Lucide::Globe,
-            Tab::Ports => Lucide::EthernetPort,
-            Tab::Watch => Lucide::Radar,
-            Tab::Subnet => Lucide::Calculator,
-        }
-    }
 }
 
 /// What the window should show next: a tool, and the host to start it with.
@@ -100,8 +88,8 @@ struct Fields {
 }
 
 pub struct NetworkView {
-    /// Part of the settings window instead of a window of its own.
-    embedded: bool,
+    /// The settings window it is a page of; None = a window of its own.
+    host: Option<WeakEntity<SettingsView>>,
     tab: Tab,
     host_name: String,
     adapters: Vec<Adapter>,
@@ -110,6 +98,8 @@ pub struct NetworkView {
     listeners: Vec<Listener>,
     fields: Fields,
     route: Option<(String, Live<RouteState>)>,
+    /// The hop whose details show, by its distance.
+    hop: Option<u8>,
     ping: Option<(String, Live<PingState>)>,
     lookup: lookup::Lookup,
     scan: ports::Scan,
@@ -124,7 +114,12 @@ pub struct NetworkView {
 }
 
 impl NetworkView {
-    pub fn new(embedded: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        host: Option<WeakEntity<SettingsView>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let embedded = host.is_some();
         let p = pt(cx);
         let mut subs = Vec::new();
         let mut field = |hint: &'static str, cx: &mut Context<Self>| {
@@ -188,7 +183,7 @@ impl NetworkView {
         })
         .detach();
         let mut v = NetworkView {
-            embedded,
+            host,
             tab: Tab::Overview,
             host_name: net::host_name(),
             adapters: Vec::new(),
@@ -196,6 +191,7 @@ impl NetworkView {
             listeners: Vec::new(),
             fields,
             route: None,
+            hop: None,
             ping: None,
             lookup: lookup::Lookup::default(),
             scan: ports::Scan::default(),
@@ -231,7 +227,7 @@ impl NetworkView {
             self.generation = generation;
             self.refresh();
         }
-        if self.embedded || cx.global::<Keywright>().network_goto.is_none() {
+        if self.host.is_some() || cx.global::<Keywright>().network_goto.is_none() {
             return;
         }
         let Some(to) = cx.global_mut::<Keywright>().network_goto.take() else {
@@ -388,7 +384,7 @@ fn scrolled(id: &'static str, body: Div) -> AnyElement {
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
-        .child(body.p_3().gap_3())
+        .child(body.px(px(SIDE)).pt_2().pb_6().gap_3())
         .into_any_element()
 }
 
@@ -417,60 +413,85 @@ impl Render for NetworkView {
         let p = pt(cx);
         let tabs: Vec<(Tab, Option<Lucide>, &'static str)> = Tab::ALL
             .into_iter()
-            .map(|t| (t, Some(t.icon()), t.label(p)))
+            .map(|t| (t, None, t.label(p)))
             .collect();
         let me = cx.weak_entity();
         let bar = widgets::tabs("net-tab", &tabs, self.tab, cx, move |t, window, cx| {
             let _ = me.update(cx, |this, cx| this.pick(t, window, cx));
         });
-        let narrow = window.viewport_size().width < px(if self.embedded { 900. } else { 760. });
+        let embedded = self.host.is_some();
+        let narrow = window.viewport_size().width < px(if embedded { 900. } else { 720. });
         let body = match self.tab {
             Tab::Overview => self.overview(narrow, cx),
-            Tab::Route => self.route_tab(narrow, cx),
+            Tab::Route => self.route_tab(narrow, window, cx),
             Tab::Ping => self.ping_tab(narrow, cx),
             Tab::Dns => self.dns_tab(narrow, cx),
             Tab::Ports => self.ports_tab(narrow, cx),
             Tab::Watch => self.watch_tab(narrow, cx),
             Tab::Subnet => self.subnet_tab(narrow, cx),
         };
-        let t = cx.theme();
+        let button = |id: &'static str, icon: Lucide, name: &'static str| {
+            Button::new(id)
+                .ghost()
+                .small()
+                .icon(icon)
+                .accessibility_label(name)
+                .tooltip(name)
+        };
+        let title = tr(p, "Network", "Rede");
+        let head = h_flex()
+            .flex_wrap()
+            .px(px(SIDE))
+            .pb_1()
+            .gap_x_3()
+            .gap_y_2()
+            .items_center()
+            .child(widgets::title(title, cx).flex_1())
+            .child(bar)
+            .when_some(self.host.clone(), |d, host| {
+                d.child(
+                    h_flex()
+                        .child(
+                            button(
+                                "net-keys",
+                                Lucide::Keyboard,
+                                tr(p, "Shortcuts for these tools", "Atalhos destas ferramentas"),
+                            )
+                            .on_click(move |_, window, cx| {
+                                let _ = host.update(cx, |s, cx| s.network_keys(window, cx));
+                            }),
+                        )
+                        .child(
+                            button(
+                                "net-window",
+                                Lucide::ExternalLink,
+                                tr(p, "Open in a window of its own", "Abrir em janela própria"),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let tab = this.tab;
+                                cx.defer(move |cx| open(tab, None, cx));
+                            })),
+                        ),
+                )
+            });
         v_flex()
             .size_full()
-            .text_color(t.foreground)
-            .when(!self.embedded, |d| d.bg(theme::window(cx)))
-            .child(
-                h_flex()
-                    .px_3()
-                    .pt_3()
-                    .pb_1()
-                    .gap_2()
-                    .child(div().flex_1().min_w_0().child(bar))
-                    .when(self.embedded, |d| {
-                        d.child(
-                            Button::new("net-window")
-                                .ghost()
-                                .small()
-                                .icon(IconName::ExternalLink)
-                                .accessibility_label(tr(
-                                    p,
-                                    "Open in a window of its own",
-                                    "Abrir em janela própria",
-                                ))
-                                .tooltip(tr(
-                                    p,
-                                    "Open in a window of its own",
-                                    "Abrir em janela própria",
-                                ))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    let tab = this.tab;
-                                    cx.defer(move |cx| open(tab, None, cx));
-                                })),
-                        )
-                    }),
-            )
-            .child(body)
+            .text_color(cx.theme().foreground)
+            .when(!embedded, |d| {
+                d.child(super::title_bar(title, cx)).child(div().h_1())
+            })
+            .child(head)
+            .child(super::backdrop::enter(
+                SharedString::from(format!("net-{:?}", self.tab)),
+                v_flex().flex_1().min_h_0().child(body),
+                0,
+                cx,
+            ))
     }
 }
+
+/// Space at both sides of the page, as in the settings.
+const SIDE: f32 = 22.;
 
 /// The field shared by the host tools, with its button.
 fn host_bar(field: &Entity<InputState>, button: Button, rest: Vec<AnyElement>) -> Div {
@@ -503,16 +524,13 @@ fn options(cx: &App) -> WindowOptions {
             None,
             size(
                 px(940.).min(room.width - px(40.)),
-                px(640.).min(room.height - px(90.)),
+                px(660.).min(room.height - px(90.)),
             ),
             cx,
         ))),
-        titlebar: Some(TitlebarOptions {
-            title: Some(title.into()),
-            ..Default::default()
-        }),
+        titlebar: Some(super::own_title_bar(title)),
         window_min_size: Some(size(px(420.), px(320.))),
-        window_background: WindowBackgroundAppearance::MicaBackdrop,
+        window_background: theme::behind(cx),
         ..WindowOptions::default()
     }
 }
@@ -539,7 +557,7 @@ pub fn toggle(cx: &mut App) {
 pub fn show(cx: &mut App) {
     let options = options(cx);
     super::show(Popup::Network, options, cx, |window, cx| {
-        cx.new(|cx| NetworkView::new(false, window, cx))
+        cx.new(|cx| NetworkView::new(None, window, cx))
     });
 }
 

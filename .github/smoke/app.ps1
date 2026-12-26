@@ -257,11 +257,11 @@ Soft (T 'run','palette.open') 0 'palette for tools'; Start-Sleep 2
 [void](T 'run','popup.close'); Start-Sleep 1
 
 # --- every settings page renders (and a narrow window stacks instead of cutting) ---
-foreach ($pg in @('home','shortcuts','keyboard','apps','windows','clipboard','snippets','macros','audio','search','network','system','general','about')) {
+foreach ($pg in @('home','shortcuts','keyboard','apps','windows','clipboard','snippets','macros','audio','search','network','system','general','look','about')) {
   Soft (T 'run',"settings.page:$pg") 0 "settings page $pg"; Start-Sleep 1
   Shot ("04-settings-" + $pg)
   # The long pages, further down.
-  if ($pg -in 'shortcuts','keyboard','windows','clipboard','system') {
+  if ($pg -in 'shortcuts','keyboard','windows','clipboard','system','look') {
     $sr = New-Object W+RECT; [void][W]::GetWindowRect([W]::FindWindow([NullString]::Value, 'Keywright settings'), [ref]$sr)
     [void][W]::SetCursorPos([int](($sr.Left + $sr.Right) / 2) + 60, [int](($sr.Top + $sr.Bottom) / 2))
     foreach ($part in 2..$(if ($pg -eq 'shortcuts') { 2 } else { 5 })) {

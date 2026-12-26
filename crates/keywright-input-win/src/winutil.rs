@@ -553,6 +553,20 @@ pub fn set_dark_frame(h: HWND, dark: bool) {
     }
 }
 
+/// Takes Mica or any other system backdrop away from a window.
+pub fn no_backdrop(h: HWND) {
+    let none = 1u32; // DWMSBT_NONE
+    // SAFETY: DWMWA_SYSTEMBACKDROP_TYPE (38) takes a 4-byte value.
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            h,
+            DWMWINDOWATTRIBUTE(38),
+            &none as *const u32 as *const _,
+            4,
+        );
+    }
+}
+
 /// Hidden by DWM (a suspended UWP app, another virtual desktop).
 pub fn is_cloaked(h: HWND) -> bool {
     let mut v = 0u32;
@@ -591,6 +605,35 @@ unsafe fn monitor_rects(m: HMONITOR) -> (Rect, Rect) {
         (rect(mi.rcMonitor), rect(mi.rcWork))
     } else {
         (Rect::new(0, 0, 1366, 768), Rect::new(0, 0, 1366, 728))
+    }
+}
+
+/// The whole monitor at a point.
+pub fn monitor_at(x: i32, y: i32) -> Rect {
+    // SAFETY: monitor handle from the system.
+    unsafe { monitor_rects(MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST)) }.0
+}
+
+/// Dots per inch of the monitor at a point; 96 is 100 %.
+pub fn dpi_at(x: i32, y: i32) -> i32 {
+    use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+    let (mut dx, mut dy) = (96u32, 96u32);
+    // SAFETY: monitor handle from the system, valid out pointers.
+    unsafe {
+        let m = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);
+        let _ = GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
+    }
+    dx.max(48) as i32
+}
+
+/// Lets the mouse through a window of ours that only shows something.
+pub fn click_through(h: HWND) {
+    use windows::Win32::UI::WindowsAndMessaging::WS_EX_TRANSPARENT;
+    // SAFETY: style bits of our own window.
+    unsafe {
+        let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
+        let new = ex | WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0 | WS_EX_NOACTIVATE.0;
+        SetWindowLongPtrW(h, GWL_EXSTYLE, new as isize);
     }
 }
 

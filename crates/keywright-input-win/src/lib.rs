@@ -164,6 +164,9 @@ pub enum Request {
     /// Characters of the Hyper + Alt accent layer.
     SetAccents(Vec<AccentKey>),
     SetRing(RingOptions),
+    /// Light the edges of the screen while Hyper is held, from one colour
+    /// to the other (0xRRGGBB); `None` = off.
+    SetGlow(Option<(u32, u32)>),
     /// Keywright windows that Esc closes even when Windows did not give
     /// them the keyboard focus. `popups` (raw HWNDs of the palette,
     /// clipboard, mixer, search): Esc closes them unless one of them has the
@@ -181,6 +184,8 @@ pub enum Request {
 mod drag;
 #[cfg(windows)]
 mod expand;
+#[cfg(windows)]
+mod glow;
 #[cfg(windows)]
 mod hook;
 #[cfg(windows)]

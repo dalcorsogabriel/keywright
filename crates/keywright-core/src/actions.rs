@@ -150,6 +150,14 @@ pub const ACTIONS: &[ActionInfo] = &[
         "Mostra todos os atalhos Hyper na tela (também aparece ao segurar o Hyper sozinho)."
     ),
     a!(
+        "look.toggle_mode",
+        General,
+        "Switch between light and dark",
+        "Alternar claro e escuro",
+        "Changes the look of Keywright's windows.",
+        "Muda a aparência das janelas do Keywright."
+    ),
+    a!(
         "core.toggle_pause",
         General,
         "Pause or resume Keywright",

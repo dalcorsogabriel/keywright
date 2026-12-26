@@ -87,6 +87,19 @@ const EXTRA: &[(&str, &[u8])] = &[
     Activity,
     Radar,
     Stethoscope,
+    ArrowLeft,
+    ArrowRight,
+    ArrowUp,
+    ArrowDown,
+    Maximize,
+    Search,
+    Copy,
+    Eye,
+    ExternalLink,
+    Sun,
+    Moon,
+    Close,
+    FolderOpen,
 ];
 
 impl AssetSource for Assets {

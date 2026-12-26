@@ -7,13 +7,15 @@ use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
 };
-use windows::Win32::Graphics::Gdi::{CreateSolidBrush, HBRUSH};
+use windows::Win32::Graphics::Gdi::{
+    CreateSolidBrush, DeleteObject, HBRUSH, HGDIOBJ, InvalidateRect,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, HWND_TOPMOST, LWA_ALPHA, RegisterClassW, SW_HIDE,
-    SWP_NOACTIVATE, SWP_SHOWWINDOW, SetLayeredWindowAttributes, SetWindowPos, ShowWindow,
-    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
-    WS_POPUP,
+    CreateWindowExW, DefWindowProcW, GCLP_HBRBACKGROUND, HWND_TOPMOST, LWA_ALPHA, RegisterClassW,
+    SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetClassLongPtrW, SetLayeredWindowAttributes,
+    SetWindowPos, ShowWindow, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::w;
 
@@ -28,6 +30,12 @@ unsafe extern "system" fn proc_(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESUL
     unsafe { DefWindowProcW(h, m, w, l) }
 }
 
+fn brush(rgb: u32) -> HBRUSH {
+    let (r, g, b) = ((rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff);
+    // SAFETY: plain GDI object.
+    unsafe { CreateSolidBrush(COLORREF(r | (g << 8) | (b << 16))) }
+}
+
 impl Overlay {
     pub fn new(accent: u32) -> Overlay {
         Overlay {
@@ -38,20 +46,26 @@ impl Overlay {
     }
 
     pub fn set_accent(&mut self, accent: u32) {
-        if accent != self.accent {
-            self.hide();
-            self.hwnd = None; // recreated with the new brush on next show
-            self.accent = accent;
+        if accent == self.accent {
+            return;
+        }
+        self.accent = accent;
+        if let Some(h) = self.hwnd {
+            // The class keeps its first brush, so it is changed in place.
+            // SAFETY: our own window class; the old brush is ours to delete
+            // once the class uses the new one.
+            unsafe {
+                let old = SetClassLongPtrW(h, GCLP_HBRBACKGROUND, brush(accent).0 as isize);
+                if old != 0 {
+                    let _ = DeleteObject(HGDIOBJ(old as *mut _));
+                }
+                let _ = InvalidateRect(Some(h), None, true);
+            }
         }
     }
 
     fn ensure(&mut self) -> Option<HWND> {
         if self.hwnd.is_none() {
-            let (r, g, b) = (
-                (self.accent >> 16) & 0xff,
-                (self.accent >> 8) & 0xff,
-                self.accent & 0xff,
-            );
             let class = w!("KeywrightSnapOverlay");
             // SAFETY: a static class and a hidden popup owned by this thread.
             unsafe {
@@ -60,7 +74,7 @@ impl Overlay {
                     lpfnWndProc: Some(proc_),
                     hInstance: inst.into(),
                     lpszClassName: class,
-                    hbrBackground: HBRUSH(CreateSolidBrush(COLORREF(r | (g << 8) | (b << 16))).0),
+                    hbrBackground: brush(self.accent),
                     ..Default::default()
                 };
                 RegisterClassW(&wc);

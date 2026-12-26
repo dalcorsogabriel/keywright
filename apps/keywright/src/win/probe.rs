@@ -383,6 +383,11 @@ pub fn owner_of(ip: IpAddr) -> String {
     format!("AS{number} {name}").trim_end().to_string()
 }
 
+/// The automatic tests run on a made-up network.
+pub fn made_up() -> bool {
+    test::on()
+}
+
 /// A made-up network for the automatic tests: build machines cannot ping.
 /// Only with KEYWRIGHT_TEST_NET in the environment; addresses and names are
 /// the ones reserved for documentation.

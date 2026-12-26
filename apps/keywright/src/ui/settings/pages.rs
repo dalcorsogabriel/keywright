@@ -9,9 +9,8 @@ use gpui_kit::*;
 use keywright_core::settings::ALWAYS_IGNORED;
 use keywright_core::zones::LAYOUTS;
 
-use super::{Page, SettingsView, pt, st, tr};
+use super::{SettingsView, pt, st, tr};
 use crate::ui::assets::Lucide;
-use crate::ui::theme::Hue;
 use crate::ui::widgets::{self, Tone, card, fact, group, row};
 use crate::win::app::{self, Keywright};
 use crate::win::{audio, autostart, crash, everything, setup, shell};
@@ -47,81 +46,6 @@ macro_rules! pick {
             app::update_settings(cx, |s| s.$($f).+ = v)
         })
     };
-}
-
-/// A part of the app on the Home page.
-struct Module {
-    title: &'static str,
-    icon: Lucide,
-    hue: Hue,
-    keys: Option<String>,
-    page: Page,
-    on: bool,
-    set: fn(&mut keywright_core::settings::Settings, bool),
-}
-
-/// A block of the Home page: icon, name and keys.
-fn tile(
-    id: (&'static str, usize),
-    icon: Lucide,
-    hue: Hue,
-    title: &str,
-    keys: Option<String>,
-    cx: &App,
-) -> Stateful<Div> {
-    let t = cx.theme();
-    h_flex()
-        .id(id)
-        .role(Role::Button)
-        .aria_label(title.to_string())
-        .flex_1()
-        .min_w_0()
-        .gap_3()
-        .p_3()
-        .rounded(px(12.))
-        .border_1()
-        .border_color(t.border)
-        .bg(t.background)
-        .cursor_pointer()
-        .hover(|d| d.border_color(hue.color().opacity(0.6)))
-        .child(widgets::chip(icon, hue, 34.))
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap_0p5()
-                .child(
-                    div()
-                        .text_sm()
-                        .truncate()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(title.to_string()),
-                )
-                .children(keys.map(|k| {
-                    div()
-                        .text_xs()
-                        .truncate()
-                        .text_color(t.muted_foreground)
-                        .child(k)
-                })),
-        )
-}
-
-/// Blocks in rows of the same width.
-fn tiles(list: Vec<AnyElement>, per_row: usize) -> Div {
-    let mut rows = v_flex().gap_2();
-    let mut list = list.into_iter().peekable();
-    while list.peek().is_some() {
-        let mut row = h_flex().gap_2().items_stretch();
-        for _ in 0..per_row {
-            row = row.child(match list.next() {
-                Some(e) => div().flex().flex_1().min_w_0().child(e),
-                None => div().flex_1(),
-            });
-        }
-        rows = rows.child(row);
-    }
-    rows
 }
 
 /// Readable name of a Hyper key setting.
@@ -169,7 +93,7 @@ fn open_button(id: &'static str, label: &'static str, action: &'static str) -> B
 }
 
 /// Installs the loose exe as a program and restarts from there.
-fn install_button(id: &'static str, p: bool) -> Button {
+pub(super) fn install_button(id: &'static str, p: bool) -> Button {
     Button::new(id)
         .primary()
         .small()
@@ -271,347 +195,6 @@ impl SettingsView {
                         cx,
                     )),
             )
-    }
-
-    pub(super) fn home(&mut self, narrow: bool, _: &mut Window, cx: &mut Context<Self>) -> Div {
-        let p = pt(cx);
-        let t = cx.theme().clone();
-        let k = cx.global::<Keywright>();
-        let mut out = v_flex().gap_5();
-
-        // Things that need attention first.
-        let mut alerts: Vec<Div> = Vec::new();
-        if !k.input_running() {
-            alerts.push(widgets::note(
-                tr(
-                    p,
-                    "The keyboard and mouse engine is not running, so shortcuts, snippets and window moves are off. Check the log (About page).",
-                    "O motor de teclado e mouse não está rodando: atalhos, snippets e janelas estão desligados. Veja o log (página Sobre).",
-                ),
-                Tone::Danger,
-                cx,
-            ));
-        }
-        if k.crashed_before {
-            let report = crash::report_path(&k.dirs.data);
-            alerts.push(
-                v_flex()
-                    .gap_1()
-                    .child(widgets::note(
-                        tr(
-                            p,
-                            "Keywright closed unexpectedly last time. A report was saved on this PC (nothing is sent anywhere).",
-                            "O Keywright fechou de forma inesperada da última vez. Um relatório foi salvo neste PC (nada é enviado).",
-                        ),
-                        Tone::Warning,
-                        cx,
-                    ))
-                    .when(report.exists(), |d| {
-                        d.child(
-                            h_flex().child(
-                                Button::new("crash-open")
-                                    .ghost()
-                                    .small()
-                                    .icon(Lucide::FileText)
-                                    .label(tr(p, "Open the report", "Abrir o relatório"))
-                                    .on_click(move |_, _, _| shell::open(&report)),
-                            ),
-                        )
-                    }),
-            );
-        }
-        if let Some(e) = &k.config_error {
-            let msg = if p {
-                format!(
-                    "Erro no arquivo de configurações; as configurações anteriores continuam valendo.\n{e}"
-                )
-            } else {
-                format!("The settings file has an error; the previous settings stay active.\n{e}")
-            };
-            alerts.push(widgets::note(&msg, Tone::Danger, cx));
-        }
-        if !k.keyboard_problems.is_empty() {
-            let head = tr(
-                p,
-                "Some shortcuts could not be set up:",
-                "Alguns atalhos não puderam ser ativados:",
-            );
-            let msg = format!("{head}\n• {}", k.keyboard_problems.join("\n• "));
-            alerts.push(widgets::note(&msg, Tone::Warning, cx));
-        }
-        if k.settings.general.offer_install && setup::can_install(&k.dirs) {
-            alerts.push(
-                h_flex()
-                    .gap_2()
-                    .flex_wrap()
-                    .items_center()
-                    .child(div().flex_1().min_w(px(260.)).child(widgets::note(
-                        tr(
-                            p,
-                            "Keywright is running as a loose file. Install it to have it in the Start menu, in Windows search and in Installed apps. Your settings stay; no administrator needed.",
-                            "O Keywright está rodando como arquivo solto. Instale para ele aparecer no menu Iniciar, na busca do Windows e em Aplicativos instalados. Suas configurações ficam; não precisa de administrador.",
-                        ),
-                        Tone::Info,
-                        cx,
-                    )))
-                    .child(install_button("home-install", p))
-                    .child(
-                        Button::new("home-install-no")
-                            .ghost()
-                            .small()
-                            .label(tr(p, "Not now", "Agora não"))
-                            .on_click(|_, _, cx| {
-                                app::update_settings(cx, |s| s.general.offer_install = false)
-                            }),
-                    ),
-            );
-        }
-        if k.paused {
-            alerts.push(
-                h_flex()
-                    .gap_2()
-                    .items_center()
-                    .child(div().flex_1().min_w_0().child(widgets::note(
-                        tr(
-                            p,
-                            "Keywright is paused: shortcuts, snippets and window moves are off.",
-                            "O Keywright está pausado: atalhos, snippets e janelas estão desligados.",
-                        ),
-                        Tone::Warning,
-                        cx,
-                    )))
-                    .child(
-                        Button::new("resume")
-                            .primary()
-                            .small()
-                            .label(tr(p, "Resume", "Retomar"))
-                            .on_click(|_, _, cx| {
-                                let _ = app::run_action("core.resume", cx);
-                            }),
-                    ),
-            );
-        }
-        if self.overlaps.is_none() {
-            let procs = keywright_input_win::winutil::running_processes();
-            self.overlaps = Some(keywright_core::coexist::overlaps(&procs, st(cx)));
-        }
-        for o in self.overlaps.clone().unwrap_or_default() {
-            let text = if p { o.pt } else { o.en };
-            alerts.push(widgets::note(
-                &text,
-                if o.conflict {
-                    Tone::Warning
-                } else {
-                    Tone::Info
-                },
-                cx,
-            ));
-        }
-        if !alerts.is_empty() {
-            out = out.child(v_flex().gap_2().children(alerts));
-        }
-
-        // What to open, with the user's real keys.
-        let keys = |id: &str| k.keys_label_for(id);
-        let kb = &k.settings.keyboard;
-        let hyper = hyper_name(&kb.hyper_key, p);
-        let alone = match (kb.hyper_tap.as_str(), p) {
-            ("esc", true) => format!("Tocado sozinho, {hyper} vira Esc."),
-            ("esc", false) => format!("Tapped alone, {hyper} is Esc."),
-            ("none", true) => format!("Tocado sozinho, {hyper} não faz nada."),
-            ("none", false) => format!("Tapped alone, {hyper} does nothing."),
-            (_, true) => format!("Tocado sozinho, {hyper} funciona como antes."),
-            (_, false) => format!("Tapped alone, {hyper} works as before."),
-        };
-        let shift_caps = kb.hyper_key == "caps" && kb.shift_tap_caps && kb.hyper_tap != "key";
-        let shift_caps = match (shift_caps, p) {
-            (true, true) => " Shift + Caps Lock liga o Caps Lock.",
-            (true, false) => " Shift + Caps Lock turns Caps Lock on.",
-            _ => "",
-        };
-        let hold = tr(
-            p,
-            "Held alone for a moment, it shows every shortcut.",
-            "Segurado sozinho por um instante, mostra todos os atalhos.",
-        );
-        let about_hyper = format!("{alone}{shift_caps} {hold}");
-        let hyper_line = (kb.hyper_key != "none").then(|| {
-            h_flex()
-                .gap_2()
-                .px_1()
-                .items_center()
-                .text_sm()
-                .text_color(t.muted_foreground)
-                .child("Hyper =")
-                .child(widgets::keys(&hyper, cx))
-                .child(widgets::why("home-hyper", &about_hyper, cx))
-        });
-        let open: [(&str, Lucide, Hue, &str); 4] = [
-            (
-                "palette.open",
-                Lucide::Command,
-                Hue::Home,
-                tr(p, "Commands", "Comandos"),
-            ),
-            (
-                "clipboard.open",
-                Lucide::Clipboard,
-                Hue::Text,
-                tr(p, "Clipboard", "Cópias"),
-            ),
-            (
-                "network.open",
-                Lucide::Network,
-                Hue::Network,
-                tr(p, "Network", "Rede"),
-            ),
-            (
-                "help.cheatsheet",
-                Lucide::Keyboard,
-                Hue::Keyboard,
-                tr(p, "All shortcuts", "Todos os atalhos"),
-            ),
-        ];
-        let open: Vec<AnyElement> = open
-            .into_iter()
-            .enumerate()
-            .map(|(i, (action, icon, hue, title))| {
-                tile(("open", i), icon, hue, title, keys(action), cx)
-                    .on_click(move |_, _, cx| {
-                        cx.defer(move |cx| {
-                            app::run_reported(action, keywright_core::usage::Via::Menu, cx)
-                        })
-                    })
-                    .into_any_element()
-            })
-            .collect();
-
-        // The parts of the app: a click configures, the switch turns off.
-        let drag = match k.settings.windows.modifier.as_str() {
-            "win" => "Win + drag",
-            "lalt+win" => "Alt + Win + drag",
-            _ => "Alt + drag",
-        };
-        let drag = if p {
-            drag.replace("drag", "arrastar")
-        } else {
-            drag.to_string()
-        };
-        let s = &k.settings;
-        let modules: Vec<Module> = vec![
-            Module {
-                title: tr(p, "Windows", "Janelas"),
-                icon: Lucide::AppWindow,
-                hue: Hue::Windows,
-                keys: Some(drag),
-                page: Page::Windows,
-                on: s.windows.enabled,
-                set: |s, v| s.windows.enabled = v,
-            },
-            Module {
-                title: tr(p, "Clipboard history", "Histórico de cópias"),
-                icon: Lucide::Clipboard,
-                hue: Hue::Text,
-                keys: keys("clipboard.open"),
-                page: Page::Clipboard,
-                on: s.clipboard.enabled,
-                set: |s, v| s.clipboard.enabled = v,
-            },
-            Module {
-                title: "Snippets",
-                icon: Lucide::WandSparkles,
-                hue: Hue::Text,
-                keys: Some(":date".into()),
-                page: Page::Snippets,
-                on: s.expansion.enabled,
-                set: |s, v| s.expansion.enabled = v,
-            },
-            Module {
-                title: "Macros",
-                icon: Lucide::Play,
-                hue: Hue::Macros,
-                keys: keys("macro.record_toggle"),
-                page: Page::Macros,
-                on: s.macros.enabled,
-                set: |s, v| s.macros.enabled = v,
-            },
-            Module {
-                title: tr(p, "Sound", "Som"),
-                icon: Lucide::Volume2,
-                hue: Hue::Sound,
-                keys: keys("audio.mixer"),
-                page: Page::Audio,
-                on: s.audio.enabled,
-                set: |s, v| s.audio.enabled = v,
-            },
-            Module {
-                title: tr(p, "File search", "Busca de arquivos"),
-                icon: Lucide::FolderSearch,
-                hue: Hue::Files,
-                keys: keys("everything.search"),
-                page: Page::Search,
-                on: s.everything.enabled,
-                set: |s, v| s.everything.enabled = v,
-            },
-            Module {
-                title: tr(p, "Shelf", "Prateleira"),
-                icon: Lucide::Layers,
-                hue: Hue::Files,
-                keys: keys("shelf.toggle"),
-                page: Page::Search,
-                on: s.shelf.enabled,
-                set: |s, v| s.shelf.enabled = v,
-            },
-            Module {
-                title: tr(p, "Watched servers", "Servidores vigiados"),
-                icon: Lucide::Radar,
-                hue: Hue::Network,
-                keys: match k.watch.down() {
-                    0 => keys("network.watch"),
-                    n => Some(format!("⚠ {n} {}", tr(p, "down", "fora do ar"))),
-                },
-                page: Page::Network,
-                on: s.network.watch.enabled,
-                set: |s, v| s.network.watch.enabled = v,
-            },
-        ];
-        let modules: Vec<AnyElement> = modules
-            .into_iter()
-            .enumerate()
-            .map(|(i, m)| {
-                let (page, set) = (m.page, m.set);
-                tile(("module", i), m.icon, m.hue, m.title, m.keys, cx)
-                    .when(!m.on, |d| d.opacity(0.75))
-                    .child(
-                        // The switch is not a click on the tile.
-                        div()
-                            .id(("module-on", i))
-                            .occlude()
-                            .on_click(|_, _, cx| cx.stop_propagation())
-                            .child(
-                                widgets::switch(("module-sw", i), m.on, move |v, cx| {
-                                    app::update_settings(cx, |s| set(s, v))
-                                })
-                                .accessibility_label(m.title),
-                            ),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)))
-                    .into_any_element()
-            })
-            .collect();
-        let per_row = if narrow { 1 } else { 2 };
-        out.child(
-            v_flex()
-                .gap_2()
-                .child(tiles(open, if narrow { 2 } else { 4 }))
-                .children(hyper_line),
-        )
-        .child(
-            v_flex()
-                .gap_2()
-                .child(group(tr(p, "Modules", "Módulos"), None, cx))
-                .child(tiles(modules, per_row)),
-        )
     }
 
     pub(super) fn windows(
@@ -1357,14 +940,6 @@ impl SettingsView {
             ("en".to_string(), "English".to_string()),
             ("pt".to_string(), "Português (Brasil)".to_string()),
         ];
-        let themes = widgets::options(
-            p,
-            &[
-                ("system", "Same as Windows", "Igual ao Windows"),
-                ("light", "Light", "Claro"),
-                ("dark", "Dark", "Escuro"),
-            ],
-        );
         let confirm = self.confirm.as_deref() == Some("reset");
         let dirs = cx.global::<Keywright>().dirs.clone();
         let program = if setup::is_installed_copy() {
@@ -1412,14 +987,6 @@ impl SettingsView {
                         cx,
                     ))
                     .child(row(
-                        tr(p, "Theme", "Tema"),
-                        "",
-                        pick!(cx, "g-theme", general.theme, themes),
-                        narrow,
-                        cx,
-                    ))
-                    .child(row(tr(p, "Accent colour", "Cor de destaque"), "", accents(cx), narrow, cx))
-                    .child(row(
                         tr(p, "Show explanations", "Mostrar explicações"),
                         tr(p, "Shows the text behind every ⓘ, always.", "Mostra sempre o texto que fica atrás de cada ⓘ."),
                         sw!(cx, "g-explain", general.explain),
@@ -1445,7 +1012,7 @@ impl SettingsView {
                     })
                     .child(row(
                         tr(p, "On-screen feedback", "Avisos na tela"),
-                        tr(p, "A small pill near the bottom of the screen confirms volume, always-on-top, zones and other actions.", "Uma pequena pílula perto da base da tela confirma volume, sempre visível, zonas e outras ações."),
+                        tr(p, "A small message confirms volume, always-on-top, zones and other actions.", "Um pequeno aviso confirma volume, sempre visível, zonas e outras ações."),
                         sw!(cx, "g-osd", general.osd),
                         narrow,
                         cx,
@@ -1691,67 +1258,6 @@ impl SettingsView {
                     )),
             )
     }
-}
-
-/// The accent colours as dots; a ring marks the one in use.
-fn accents(cx: &App) -> Div {
-    use keywright_core::color;
-    let p = pt(cx);
-    let t = cx.theme();
-    let dark = t.is_dark();
-    let now = st(cx).general.accent.clone();
-    let windows = crate::win::system::accent_colour();
-    let names = color::ACCENTS
-        .iter()
-        .map(|a| (a.id, if p { a.pt } else { a.en }))
-        .chain([(
-            color::FROM_WINDOWS,
-            tr(p, "Same as Windows", "Igual ao Windows"),
-        )]);
-    let known = color::ACCENTS.iter().any(|a| a.id == now) || now == color::FROM_WINDOWS;
-    h_flex()
-        .gap_1()
-        .children(names.enumerate().map(|(i, (id, name))| {
-            let on = now == id || (!known && i == 0);
-            let c: Hsla = rgb(color::accent(id, windows, dark)).into();
-            div()
-                .id(("accent", i))
-                .role(Role::RadioButton)
-                .aria_label(name)
-                .aria_selected(on)
-                .p(px(3.))
-                .rounded_full()
-                .border_2()
-                .border_color(if on {
-                    t.foreground
-                } else {
-                    transparent_black()
-                })
-                .cursor_pointer()
-                .when(!on, |d| d.hover(|d| d.border_color(t.border)))
-                .child(
-                    div()
-                        .size(px(20.))
-                        .rounded_full()
-                        .bg(c)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .when(id == color::FROM_WINDOWS, |d| {
-                            d.child(
-                                Icon::new(Lucide::AppWindow)
-                                    .with_size(px(11.))
-                                    .text_color(white()),
-                            )
-                        }),
-                )
-                .tooltip(move |window, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new(name).build(window, cx)
-                })
-                .on_click(move |_, _, cx| {
-                    app::update_settings(cx, |s| s.general.accent = id.to_string())
-                })
-        }))
 }
 
 fn layout_name(l: &str, p: bool) -> String {

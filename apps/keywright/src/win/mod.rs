@@ -22,6 +22,7 @@ pub mod ocr;
 pub mod pipe;
 pub mod power;
 pub mod probe;
+pub mod pulse;
 pub mod setup;
 pub mod shell;
 pub mod store;

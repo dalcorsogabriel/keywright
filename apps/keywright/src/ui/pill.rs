@@ -37,16 +37,43 @@ impl Render for Pill {
         } else {
             t.playing.to_string()
         };
+        let l = super::theme::look(cx);
+        let ink = if sequence {
+            super::theme::hex(l.c.on_accent)
+        } else {
+            white()
+        };
+        // The dot beats while something records; still when motion is off.
+        let dot = div().size(px(10.)).flex_shrink_0().rounded_full().bg(ink);
+        let dot = if recording && l.cfg.motion != "none" {
+            dot.with_animation(
+                "beat",
+                Animation::new(std::time::Duration::from_millis(1400)).repeat(),
+                |d, t| d.opacity(0.45 + 0.55 * (t * std::f32::consts::TAU).cos().abs()),
+            )
+            .into_any_element()
+        } else {
+            dot.into_any_element()
+        };
         h_flex()
             .size_full()
-            .px_3()
-            .gap_2()
+            .pl_4()
+            .pr_2()
+            .gap_2p5()
+            .items_center()
             .rounded_full()
-            .bg(color)
-            .text_color(white())
+            .map(|d| {
+                if sequence {
+                    d.bg(l.gradient())
+                } else {
+                    d.bg(color)
+                }
+            })
+            .text_color(ink)
             .text_sm()
-            .child(div().size(px(10.)).rounded_full().bg(white()))
-            .child(div().flex_1().truncate().child(text))
+            .font_weight(FontWeight::MEDIUM)
+            .child(dot)
+            .child(div().flex_1().min_w_0().truncate().child(text))
             .child(
                 Button::new("pill-stop")
                     .compact()
@@ -81,7 +108,7 @@ pub fn sync(cx: &mut App) {
         cx.refresh_windows();
         return;
     }
-    let size = size(px(340.), px(40.));
+    let size = size(px(360.), px(42.));
     let mut bounds = Bounds::centered(None, size, cx);
     if let Some(d) = cx.primary_display() {
         bounds.origin.y = d.bounds().origin.y + px(12.);

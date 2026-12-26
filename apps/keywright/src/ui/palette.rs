@@ -5,8 +5,9 @@
 
 use std::time::Duration;
 
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, h_flex, v_flex};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use keywright_core::actions::{ACTIONS, Group};
@@ -15,8 +16,9 @@ use keywright_core::net::Fault;
 use keywright_core::tools::{self, Tool};
 use keywright_core::{actions, calc, fuzzy};
 
+use super::pictures;
 use super::settings::Page;
-use super::{Nav, Navigable, Popup, widgets};
+use super::{Nav, Navigable, Popup, theme, widgets};
 use crate::ui::assets::Lucide;
 use crate::win::app::{self, Keywright};
 use crate::win::{diag, net, probe, tasks};
@@ -193,7 +195,12 @@ fn build(cx: &App) -> Vec<Entry> {
                 if pt { "Tocar macro" } else { "Play macro" },
                 m.name
             ),
-            detail: format!("{} steps", m.steps.len()),
+            detail: format!(
+                "{} {} · {:.1} s",
+                m.steps.len(),
+                if pt { "passos" } else { "steps" },
+                keywright_core::macros::duration_ms(m) as f32 / 1000.
+            ),
             icon: Lucide::Play.into(),
             action: id,
             rank: 2,
@@ -485,106 +492,221 @@ impl Navigable for Palette {
     }
 }
 
+/// The part of the app an action belongs to, for its colour.
+fn hue(action: &str) -> theme::Hue {
+    use theme::Hue;
+    match actions::split(action).0 {
+        "launch" => Hue::Home,
+        "macro.play" => Hue::Macros,
+        "snippet.insert" => Hue::Text,
+        "settings.page" | "profile.load" => Hue::Settings,
+        "desk.save" | "desk.restore" => Hue::Windows,
+        "dns.set" => Hue::Network,
+        "app.open" => Hue::Files,
+        a => match actions::find(a).map(|i| i.group) {
+            Some(Group::Clipboard | Group::Text) => Hue::Text,
+            Some(Group::Windows) => Hue::Windows,
+            Some(Group::Audio) => Hue::Sound,
+            Some(Group::Macros) => Hue::Macros,
+            Some(Group::Tools) => Hue::Files,
+            Some(Group::Network) => Hue::Network,
+            Some(Group::System) => Hue::Pc,
+            _ => Hue::Keyboard,
+        },
+    }
+}
+
+impl Palette {
+    /// The right side: what the chosen command does.
+    fn detail(&self, e: &Entry, cx: &mut Context<Self>) -> Div {
+        let st = cx.global::<Keywright>();
+        let (pt, lang) = (st.pt(), st.lang);
+        let tr = |en: &'static str, p: &'static str| if pt { p } else { en };
+        let t = cx.theme().clone();
+        let (id, arg) = actions::split(&e.action);
+        let known = actions::find(id);
+        let about = match known {
+            Some(a) => a.help(lang).to_string(),
+            None => e.detail.clone(),
+        };
+        // What a snippet types is worth seeing before it is typed.
+        let text = (id == "snippet.insert")
+            .then(|| {
+                let s = st
+                    .snippets
+                    .iter()
+                    .find(|s| Some(s.trigger.as_str()) == arg)?;
+                Some(s.replace.chars().take(400).collect::<String>())
+            })
+            .flatten();
+        let picture = text
+            .is_none()
+            .then(|| pictures::draw_one(pictures::of_action(&e.action), cx));
+        let action = e.action.clone();
+        let can_bind = !matches!(id, "app.open" | "settings.page");
+        let keys = e.keys.as_ref().map(|k| widgets::keys(k, cx));
+        let none = keys.is_none() && can_bind;
+        v_flex()
+            .size_full()
+            .p_5()
+            .gap_4()
+            .items_center()
+            .justify_center()
+            .children(picture)
+            .when(text.is_some(), |d| {
+                d.child(widgets::chip(Lucide::WandSparkles, hue(&e.action), 44.))
+            })
+            .child(
+                v_flex()
+                    .w_full()
+                    .gap_1p5()
+                    .items_center()
+                    .child(
+                        div()
+                            .w_full()
+                            .text_center()
+                            .whitespace_normal()
+                            .font_family(theme::look(cx).title_font())
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(e.label.clone()),
+                    )
+                    .when(!about.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .w_full()
+                                .text_center()
+                                .text_sm()
+                                .whitespace_normal()
+                                .line_clamp(5)
+                                .text_color(t.muted_foreground)
+                                .child(about),
+                        )
+                    }),
+            )
+            .children(text.map(|x| {
+                div()
+                    .w_full()
+                    .max_h(px(140.))
+                    .overflow_hidden()
+                    .p_3()
+                    .rounded(theme::look(cx).small_radius())
+                    .bg(t.secondary)
+                    .text_xs()
+                    .font_family("Cascadia Mono")
+                    .whitespace_normal()
+                    .child(x)
+            }))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .children(keys)
+                    .when(none, |d| {
+                        d.child(widgets::muted(
+                            tr("No shortcut yet", "Ainda sem atalho"),
+                            cx,
+                        ))
+                    })
+                    .when(can_bind, |d| {
+                        d.child(
+                            Button::new("palette-keys")
+                                .ghost()
+                                .xsmall()
+                                .icon(Lucide::Keyboard)
+                                .label(tr("Change", "Mudar"))
+                                .tooltip(tr(
+                                    "Choose the keys in the settings",
+                                    "Escolher as teclas nas configurações",
+                                ))
+                                .on_click(move |_, _, cx| {
+                                    let action = action.clone();
+                                    cx.defer(move |cx| {
+                                        super::close(Popup::Palette, cx);
+                                        super::settings::open_shortcut(&action, cx);
+                                    })
+                                }),
+                        )
+                    }),
+            )
+    }
+
+    /// A row that is not a command: the sum or the tool.
+    fn special(
+        &self,
+        icon: Lucide,
+        text: AnyElement,
+        hint: &'static str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let active = self.selected == 0;
+        h_flex()
+            .id("special")
+            .items_start()
+            .gap_3()
+            .px_3()
+            .py_2()
+            .map(|d| {
+                if active {
+                    widgets::chosen(d, cx)
+                } else {
+                    widgets::not_chosen(d, cx)
+                }
+            })
+            .child(widgets::chip(icon, theme::Hue::Network, 26.))
+            .child(div().flex_1().min_w_0().child(text))
+            .child(
+                div()
+                    .flex_none()
+                    .text_xs()
+                    .text_color(widgets::chosen_muted(cx))
+                    .child(hint),
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.run(0, cx)))
+            .into_any_element()
+    }
+}
+
 impl Render for Palette {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let pt = cx.global::<Keywright>().pt();
+        let tr = |en: &'static str, p: &'static str| if pt { p } else { en };
         let mut rows: Vec<AnyElement> = Vec::new();
         if let Some(result) = &self.calc {
-            let active = self.selected == 0;
-            rows.push(
-                h_flex()
-                    .id("calc")
-                    .gap_3()
-                    .px_3()
-                    .py_2()
-                    .rounded(px(6.))
-                    .when(active, |d| d.bg(theme.list_active))
-                    .child(Icon::new(Lucide::Calculator).text_color(theme.primary))
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_lg()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(format!("= {result}")),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(if pt { "Enter copia" } else { "Enter copies" }),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| this.run(0, cx)))
-                    .into_any_element(),
-            );
+            let text = div()
+                .text_lg()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(format!("= {result}"))
+                .into_any_element();
+            let hint = tr("Enter copies", "Enter copia");
+            rows.push(self.special(Lucide::Calculator, text, hint, cx));
         }
         if let Some((tool, answer)) = &self.tool {
-            let active = self.selected == 0;
             let hint = match answer {
-                Answer::Ready => {
-                    if pt {
-                        "Enter roda"
-                    } else {
-                        "Enter runs"
-                    }
-                }
-                Answer::Running => {
-                    if pt {
-                        "Medindo…"
-                    } else {
-                        "Measuring…"
-                    }
-                }
-                Answer::Lines(_) => {
-                    if pt {
-                        "Enter copia"
-                    } else {
-                        "Enter copies"
-                    }
-                }
+                Answer::Ready => tr("Enter runs", "Enter roda"),
+                Answer::Running => tr("Measuring…", "Medindo…"),
+                Answer::Lines(_) => tr("Enter copies", "Enter copia"),
             };
             let lines = match answer {
                 Answer::Lines(l) => l.clone(),
                 _ => Vec::new(),
             };
-            rows.push(
-                h_flex()
-                    .id("tool")
-                    .items_start()
-                    .gap_3()
-                    .px_3()
-                    .py_2()
-                    .rounded(px(6.))
-                    .when(active, |d| d.bg(theme.list_active))
-                    .child(Icon::new(Lucide::Network).text_color(theme.primary))
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_0p5()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(tool.title(pt)),
-                            )
-                            .children(
-                                lines
-                                    .into_iter()
-                                    .take(12)
-                                    .map(|l| div().text_sm().font_family("Cascadia Mono").child(l)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(hint),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| this.run(0, cx)))
-                    .into_any_element(),
-            );
+            let text = v_flex()
+                .gap_0p5()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(tool.title(pt)),
+                )
+                .children(
+                    lines
+                        .into_iter()
+                        .take(12)
+                        .map(|l| div().text_sm().font_family("Cascadia Mono").child(l)),
+                )
+                .into_any_element();
+            rows.push(self.special(Lucide::Network, text, hint, cx));
         }
         let offset = self.offset();
         for (i, ix) in self.shown.iter().enumerate() {
@@ -592,16 +714,29 @@ impl Render for Palette {
             let e = &self.entries[*ix];
             let active = row == self.selected;
             let keys = e.keys.as_ref().map(|k| widgets::keys(k, cx));
+            let ink = if active {
+                None
+            } else {
+                Some(hue(&e.action).icon(cx))
+            };
             rows.push(
                 h_flex()
                     .id(("p", row))
                     .gap_3()
                     .px_3()
                     .py_1p5()
-                    .rounded(px(6.))
-                    .when(active, |d| d.bg(theme.list_active))
-                    .hover(|d| d.bg(theme.list_hover))
-                    .child(e.icon.clone().text_color(theme.muted_foreground))
+                    .items_center()
+                    .map(|d| {
+                        if active {
+                            widgets::chosen(d, cx).font_weight(FontWeight::MEDIUM)
+                        } else {
+                            widgets::not_chosen(d, cx)
+                        }
+                    })
+                    .child(match ink {
+                        Some(c) => e.icon.clone().text_color(c),
+                        None => e.icon.clone(),
+                    })
                     .child(
                         div()
                             .flex_1()
@@ -610,20 +745,27 @@ impl Render for Palette {
                             .text_sm()
                             .child(e.label.clone()),
                     )
-                    .child(
-                        div()
-                            .max_w(px(180.))
-                            .truncate()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(e.detail.clone()),
-                    )
                     .children(keys)
+                    // Moving the mouse chooses; a list that scrolls under a
+                    // still mouse does not.
+                    .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                        if this.selected != row {
+                            this.selected = row;
+                            cx.notify();
+                        }
+                    }))
                     .on_click(cx.listener(move |this, _, _, cx| this.run(row, cx)))
                     .into_any_element(),
             );
         }
         let empty = rows.is_empty();
+        let chosen = self
+            .selected
+            .checked_sub(offset)
+            .and_then(|i| self.shown.get(i))
+            .map(|i| self.entries[*i].clone());
+        let wide = window.viewport_size().width > px(640.);
+        let detail = chosen.filter(|_| wide).map(|e| self.detail(&e, cx));
         super::frame(cx)
             // A click anywhere in the popup gives the keys back to the search
             // field, so Esc, arrows and typing keep working.
@@ -634,48 +776,65 @@ impl Render for Palette {
                 }),
             )
             .child(
-                div().p_2().border_b_1().border_color(theme.border).child(
-                    Input::new(&self.input)
-                        .appearance(false)
-                        .prefix(Icon::new(IconName::Search)),
-                ),
+                super::search_bar(Lucide::Command, theme::Hue::Home, &self.input, cx)
+                    .child(widgets::keys("Esc", cx)),
             )
             .child(
-                v_flex()
-                    .id("palette-list")
+                h_flex()
                     .flex_1()
                     .min_h_0()
-                    .p_1()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .children(rows)
-                    .when(empty, |d| {
-                        d.child(
-                            div()
-                                .p_4()
-                                .text_sm()
-                                .text_color(theme.muted_foreground)
-                                .child(if pt {
-                                    "Nada encontrado."
-                                } else {
-                                    "Nothing found."
-                                }),
-                        )
-                    }),
+                    .items_start()
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .child(
+                                v_flex()
+                                    .id("palette-list")
+                                    .size_full()
+                                    .pl_2()
+                                    .pr_4()
+                                    .py_2()
+                                    .gap_0p5()
+                                    .overflow_y_scroll()
+                                    .track_scroll(&self.scroll)
+                                    .children(rows)
+                                    .when(empty, |d| {
+                                        d.child(
+                                            div()
+                                                .p_4()
+                                                .text_sm()
+                                                .text_color(theme.muted_foreground)
+                                                .child(tr("Nothing found.", "Nada encontrado.")),
+                                        )
+                                    }),
+                            )
+                            .child(widgets::bar("palette-bar", &self.scroll)),
+                    )
+                    .children(detail.map(|d| {
+                        div()
+                            .flex_none()
+                            .w(px(300.))
+                            .h_full()
+                            .border_l_1()
+                            .border_color(theme.border)
+                            .child(d)
+                    })),
             )
             .child(super::hint(
-                if pt {
-                    "↑↓ escolher · Enter rodar · também: 12*7 · ping site.com · rota site.com · porta 443 · 10.0.0.5/24"
-                } else {
-                    "↑↓ choose · Enter run · also: 12*7 · ping site.com · route site.com · port 443 · 10.0.0.5/24"
-                },
+                tr(
+                    "↑↓ choose · Enter run · also: 12*7 · ping site.com · route site.com · port 443 · 10.0.0.5/24",
+                    "↑↓ escolher · Enter rodar · também: 12*7 · ping site.com · rota site.com · porta 443 · 10.0.0.5/24",
+                ),
                 cx,
             ))
     }
 }
 
 pub fn toggle(cx: &mut App) {
-    let options = super::popup_options(620., 420., cx);
+    let options = super::popup_options(800., 460., cx);
     super::toggle(Popup::Palette, options, cx, |window, cx| {
         cx.new(|cx| Palette::new(window, cx))
     });

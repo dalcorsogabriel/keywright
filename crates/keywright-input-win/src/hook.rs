@@ -27,6 +27,7 @@ use windows::core::PCWSTR;
 
 use crate::drag::{Decision, Drag};
 use crate::expand::{Expander, LastExpansion, Mods, Pending};
+use crate::glow::Glow;
 use crate::record::{Player, Recorder};
 use crate::ring::Ring;
 use crate::timer::Timer;
@@ -192,6 +193,8 @@ struct State {
     accents: Vec<AccentKey>,
     accent: Cycle,
     ring: Ring,
+    /// The light on the edges of the screen, when the user wants it.
+    glow: Option<Glow>,
 }
 
 /// Hyper held alone shows the shortcut sheet.
@@ -265,6 +268,7 @@ fn run(
             accents: Vec::new(),
             accent: Cycle::default(),
             ring: Ring::new(),
+            glow: None,
         })
     });
     if let Err(e) = install_hooks() {
@@ -537,6 +541,13 @@ fn on_request(req: Request) -> bool {
         Request::SetRing(o) => {
             with_state(|s| s.ring.set_options(o, &s.notices));
         }
+        Request::SetGlow(colours) => {
+            with_state(|s| match (colours, &s.glow) {
+                (Some((a, b)), Some(g)) => g.colours(a, b),
+                (Some((a, b)), None) => s.glow = Glow::start(a, b),
+                (None, _) => s.glow = None,
+            });
+        }
         Request::EscTargets { popups, shelf } => {
             with_state(|s| {
                 s.esc_popups = popups;
@@ -644,6 +655,9 @@ fn capture_key(s: &mut State, sc: u16) {
 }
 
 fn update_sheet(s: &mut State) {
+    if let Some(g) = &mut s.glow {
+        g.set(!s.capture && s.engine.layer_active("hyper"));
+    }
     let active = s.cheat_sheet && !s.capture && s.engine.layer_active("hyper");
     if !active {
         hide_sheet(s);

@@ -3,18 +3,24 @@
 //! follows the pointer and says which slice it is in); the `ring.open`
 //! command shows the same ring as a popup for clicks, arrows and numbers.
 
-use gpui_kit::component::{ActiveTheme as _, v_flex};
+use std::time::Duration;
+
+use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use keywright_core::ring::position;
 
+use super::backdrop::glow;
+use super::theme::{self, hex};
 use super::{Anchor, Nav, Navigable, Popup};
 use crate::win::app::{self, Keywright};
 
-const SIZE: f32 = 392.;
-/// Distance from the middle to the centre of an action.
-const RADIUS: f32 = 142.;
-const ITEM: (f32, f32) = (98., 72.);
+const SIZE: f32 = 372.;
+/// Distance from the middle to the centre of a bubble.
+const RADIUS: f32 = 132.;
+const BUBBLE: f32 = 60.;
+/// The bubble under the pointer.
+const CHOSEN: f32 = 72.;
 
 pub struct Ring {
     /// Shown while the button is held: the input thread picks.
@@ -85,6 +91,118 @@ impl Render for Ring {
             .and_then(|i| list.get(i))
             .map_or_else(|| idle.to_string(), |(_, l)| l.clone());
         let c = SIZE / 2.;
+        let l = theme::look(cx);
+        let surface = hex(l.c.card);
+        let edge = l.edge();
+        let motion = l.cfg.motion.clone();
+        let bubble = |i: usize, id: &str, label: &str| {
+            let (dx, dy) = position(i, n, RADIUS);
+            let on = active == Some(i);
+            let size = if on { CHOSEN } else { BUBBLE };
+            let ink = if on {
+                hex(l.c.on_accent)
+            } else {
+                l.accent_text()
+            };
+            // Apps, macros and snippets of the user would all look alike.
+            let own = matches!(
+                keywright_core::actions::split(id).0,
+                "launch" | "macro.play" | "snippet.insert"
+            );
+            let inside = if own {
+                div()
+                    .text_size(px(18.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(ink)
+                    .child(initials(id, label))
+                    .into_any_element()
+            } else {
+                super::palette::action_icon(id)
+                    .with_size(px(if on { 28. } else { 24. }))
+                    .text_color(ink)
+                    .into_any_element()
+            };
+            let shape = div()
+                .id(("ring", i))
+                .role(Role::Button)
+                .aria_label(label.to_string())
+                .absolute()
+                .size(px(size))
+                .rounded_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .border_1()
+                .cursor_pointer()
+                .map(|d| {
+                    if on {
+                        d.bg(l.gradient())
+                            .border_color(transparent_black())
+                            .child(glow(px(size / 2.), px(1.), 14., l.accent().opacity(0.40)))
+                    } else {
+                        d.bg(surface).border_color(edge).child(glow(
+                            px(size / 2.),
+                            px(1.),
+                            8.,
+                            black().opacity(0.20),
+                        ))
+                    }
+                })
+                .child(inside)
+                .when(!held, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .top(px(-2.))
+                            .left(px(-2.))
+                            .size(px(20.))
+                            .rounded_full()
+                            .bg(surface)
+                            .border_1()
+                            .border_color(edge)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_xs()
+                            .text_color(t.muted_foreground)
+                            .child((i + 1).to_string()),
+                    )
+                    .on_hover(cx.listener(move |this: &mut Ring, over: &bool, _, cx| {
+                        if *over {
+                            this.selected = Some(i);
+                        } else if this.selected == Some(i) {
+                            this.selected = None;
+                        }
+                        cx.notify();
+                    }))
+                    .on_click(move |_, _, cx| run(i, cx))
+                });
+            let at = move |d: Stateful<Div>, share: f32| {
+                d.left(px(c + dx * share - size / 2.))
+                    .top(px(c + dy * share - size / 2.))
+            };
+            // They come out of the pointer.
+            let time = match motion.as_str() {
+                "fluid" => 190,
+                "subtle" => 90,
+                _ => return at(shape, 1.).into_any_element(),
+            };
+            shape
+                .with_animation(
+                    ("ring-in", i),
+                    Animation::new(Duration::from_millis(time)),
+                    move |d, t| {
+                        let t = 1. - (1. - t).powi(3);
+                        at(d, 0.55 + 0.45 * t).opacity(t)
+                    },
+                )
+                .into_any_element()
+        };
+        let bubbles: Vec<AnyElement> = list
+            .iter()
+            .enumerate()
+            .map(|(i, (id, label))| bubble(i, id, label))
+            .collect();
         div()
             .relative()
             .size_full()
@@ -92,87 +210,56 @@ impl Render for Ring {
                 // The middle: what will run.
                 div()
                     .absolute()
-                    .left(px(c - 64.))
-                    .top(px(c - 40.))
-                    .w(px(128.))
-                    .h(px(80.))
-                    .p_2()
+                    .left(px(c - 68.))
+                    .top(px(c - 34.))
+                    .w(px(136.))
+                    .h(px(68.))
+                    .px_3()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(16.))
-                    .bg(t.popover.opacity(0.96))
+                    .rounded(l.radius())
+                    .bg(surface)
                     .border_1()
-                    .border_color(t.border)
-                    .text_xs()
+                    .border_color(edge)
+                    .child(glow(l.radius(), px(1.), 8., black().opacity(0.20)))
                     .text_center()
-                    .when(active.is_none(), |d| d.text_color(t.muted_foreground))
-                    .when(active.is_some(), |d| {
-                        d.text_color(t.foreground).font_weight(FontWeight::SEMIBOLD)
+                    .line_height(relative(1.25))
+                    .map(|d| {
+                        if active.is_some() {
+                            d.text_sm()
+                                .text_color(t.foreground)
+                                .font_weight(FontWeight::SEMIBOLD)
+                        } else {
+                            d.text_xs().text_color(t.muted_foreground)
+                        }
                     })
-                    .child(middle),
+                    .child(div().w_full().line_clamp(3).child(middle)),
             )
-            .children(list.into_iter().enumerate().map(|(i, (id, label))| {
-                let (dx, dy) = position(i, n, RADIUS);
-                let on = active == Some(i);
-                let text = if held {
-                    label.clone()
-                } else {
-                    format!("{} {label}", i + 1)
-                };
-                v_flex()
-                    .id(("ring", i))
-                    .role(Role::Button)
-                    .aria_label(label)
-                    .absolute()
-                    .left(px(c + dx - ITEM.0 / 2.))
-                    .top(px(c + dy - ITEM.1 / 2.))
-                    .w(px(ITEM.0))
-                    .h(px(ITEM.1))
-                    .px_1()
-                    .gap_1()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(10.))
-                    .border_1()
-                    .cursor_pointer()
-                    .when(on, |d| {
-                        d.bg(t.primary)
-                            .border_color(t.primary)
-                            .text_color(t.primary_foreground)
-                    })
-                    .when(!on, |d| {
-                        d.bg(t.popover.opacity(0.96))
-                            .border_color(t.border)
-                            .text_color(t.foreground)
-                    })
-                    .child(super::palette::action_icon(&id).text_color(if on {
-                        t.primary_foreground
-                    } else {
-                        t.primary
-                    }))
-                    .child(
-                        div()
-                            .w_full()
-                            .whitespace_normal()
-                            .line_clamp(2)
-                            .text_center()
-                            .text_xs()
-                            .line_height(relative(1.2))
-                            .child(text),
-                    )
-                    .when(!held, |d| {
-                        d.on_hover(cx.listener(move |this: &mut Ring, over: &bool, _, cx| {
-                            if *over {
-                                this.selected = Some(i);
-                            } else if this.selected == Some(i) {
-                                this.selected = None;
-                            }
-                            cx.notify();
-                        }))
-                        .on_click(move |_, _, cx| run(i, cx))
-                    })
-            }))
+            .children(bubbles)
+    }
+}
+
+/// Two letters for something the user named: "Open Brave" → "Br", "Visual
+/// Studio" → "VS", ":date" → "da".
+fn initials(id: &str, label: &str) -> String {
+    let name = match keywright_core::actions::split(id) {
+        ("launch", _) => label.split_once(' ').map_or(label, |(_, name)| name),
+        (_, Some(name)) => name,
+        _ => label,
+    };
+    let mut words = name
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty());
+    let first = words.next().unwrap_or("?");
+    match words.next() {
+        Some(second) => first
+            .chars()
+            .take(1)
+            .chain(second.chars().take(1))
+            .collect::<String>()
+            .to_uppercase(),
+        None => first.chars().take(2).collect(),
     }
 }
 
@@ -226,4 +313,20 @@ pub fn toggle(cx: &mut App) {
             }
         })
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::initials;
+
+    #[test]
+    fn a_bubble_shows_the_name_not_the_verb() {
+        assert_eq!(initials("launch:brave", "Abrir Brave"), "Br");
+        assert_eq!(initials("launch:vs", "Open Visual Studio"), "VS");
+        assert_eq!(initials("macro.play:login", "Tocar macro “login”"), "lo");
+        assert_eq!(
+            initials("snippet.insert::date", "Insert snippet :date"),
+            "da"
+        );
+    }
 }

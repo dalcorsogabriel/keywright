@@ -1,5 +1,5 @@
-# The look: light and dark, accents, Portuguese (longer words) and the search
-# for text inside images. The network data is made up (see network.ps1).
+# The look: the default, a file from before 0.6, ready-made styles, light and
+# dark, Portuguese (longer words) and the search for text inside images. The network data is made up (see network.ps1).
 . (Join-Path $PSScriptRoot 'common.ps1')
 
 Laptop
@@ -28,15 +28,26 @@ if (-not (Up)) { throw 'the app did not start' }
 
 # Each look is applied without a restart.
 Set-Clipboard 'The quick brown fox jumps over the lazy dog'; Start-Sleep 1
-foreach ($look in @(@{n='dark-blue'; t="theme = `"dark`"`nlanguage = `"pt`""}, @{n='dark-teal'; t="theme = `"dark`"`naccent = `"teal`""}, @{n='light-copper'; t="theme = `"light`"`naccent = `"copper`"`nexplain = true"})) {
+$looks = @(
+  @{ n = 'aurora'; t = "language = `"pt`"" },
+  @{ n = 'old-file'; t = "theme = `"dark`"`naccent = `"copper`"" },
+  @{ n = 'control'; t = "theme = `"dark`"`n[look]`nbackground = `"graphite`"`naccent = `"#e6b400`"`nsecond = `"none`"`nmaterial = `"solid`"`npattern = `"grid`"`ncorners = 4`nfont = `"Segoe UI`"`ntitle_font = `"`"`nicons = `"line`"`nselected = `"full`"`ncharts = `"bars`"`nmenu = `"icons`"`nnotices = `"bottom`"`nmotion = `"none`"" },
+  @{ n = 'light'; t = "theme = `"light`"`nexplain = true`n[look]`nbackground = `"paper`"`naccent = `"#f0562b`"`nsecond = `"near`"`npattern = `"horizon`"`nmenu = `"right`"`ncharts = `"line`"`nicons = `"solid`"" }
+)
+foreach ($look in $looks) {
   Set-Content $settings $base.Replace('THEME', $look.t); Start-Sleep 3
-  Soft (T 'run','settings.page:home') 0 "home, $($look.n)"; Start-Sleep 1; Shot "09-$($look.n)-home"
-  Soft (T 'run','settings.page:network') 0 'network page'; Start-Sleep 1; Shot "09-$($look.n)-network"
-  Soft (T 'run','settings.page:general') 0 'general page'; Start-Sleep 1; Shot "09-$($look.n)-general"
+  Soft (T 'run','settings.page:home') 0 "home, $($look.n)"; Start-Sleep 3; Shot "09-$($look.n)-home"
+  Soft (T 'run','settings.page:look') 0 'appearance page'; Start-Sleep 1; Shot "09-$($look.n)-look"
+  Soft (T 'run','settings.page:keyboard') 0 'keyboard page'; Start-Sleep 1; Shot "09-$($look.n)-keyboard"
   Soft (T 'run','clipboard.open') 0 'clipboard'; Start-Sleep 1; Shot "09-$($look.n)-clipboard"
+  Soft (T 'run','palette.open') 0 'palette'; Start-Sleep 1; Shot "09-$($look.n)-palette"
   [void](T 'run','popup.close'); Start-Sleep 1
 }
-Soft (T 'run','network.route:www.example.com') 0 'route'; Start-Sleep 13; Shot '09-route-light-copper'
+# One command turns the whole app light or dark, and keeps the choice.
+Soft (T 'run','look.toggle_mode') 0 'to dark'; Start-Sleep 2
+if ((Get-Content $settings -Raw) -notmatch 'theme = "dark"') { $fails.Add('the mode was not kept') }
+Soft (T 'run','look.toggle_mode') 0 'back to light'; Start-Sleep 2
+Soft (T 'run','network.route:www.example.com') 0 'route'; Start-Sleep 13; Shot '09-route-light'
 Set-Content $settings $base.Replace('THEME', 'theme = "dark"'); Start-Sleep 3; Shot '09-route-dark'
 Soft (T 'run','help.cheatsheet') 0 'sheet'; Start-Sleep 1; Shot '09-sheet-dark'
 [void](T 'run','popup.close')
@@ -57,7 +68,7 @@ foreach ($a in 'palette.open', 'clipboard.open', 'audio.mixer', 'help.cheatsheet
 }
 [void](T 'run','popup.close')
 foreach ($tab in 'route:www.example.com', 'ping:www.example.com', 'dns:example.com', 'ports', 'watch', 'subnet') { Soft (T 'run',"network.$tab") 0 "pt $tab"; Start-Sleep 3; Shot "12-pt-$($tab -replace ':.*')" }
-foreach ($page in 'home', 'shortcuts', 'keyboard', 'apps', 'clipboard', 'snippets', 'windows', 'macros', 'audio', 'search', 'network', 'system', 'general', 'about') { Soft (T 'run',"settings.page:$page") 0 "pt $page"; Start-Sleep 1; Shot "13-pt-$page" }
+foreach ($page in 'home', 'shortcuts', 'keyboard', 'apps', 'clipboard', 'snippets', 'windows', 'macros', 'audio', 'search', 'network', 'system', 'general', 'look', 'about') { Soft (T 'run',"settings.page:$page") 0 "pt $page"; Start-Sleep 1; Shot "13-pt-$page" }
 
 # --- the text inside a copied image is found by the search ---
 $img = New-Object System.Drawing.Bitmap 640, 220

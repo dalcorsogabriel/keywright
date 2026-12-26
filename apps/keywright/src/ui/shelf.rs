@@ -10,13 +10,15 @@ use std::rc::Rc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::ContextMenuExt as _;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, h_flex, v_flex,
+};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use keywright_core::clip::Content;
 
 use super::menus::{self, FileMenuFrom};
-use super::{Nav, Navigable, Popup};
+use super::{Nav, Navigable, Popup, widgets};
 use crate::ui::assets::Lucide;
 use crate::win::app::{self, Keywright};
 use crate::win::shell;
@@ -257,9 +259,13 @@ impl Render for ShelfView {
                     .gap_2()
                     .px_2()
                     .py_1()
-                    .rounded(px(6.))
-                    .when(selected, |d| d.bg(theme.list_active))
-                    .when(!selected, |d| d.hover(|d| d.bg(theme.list_hover)))
+                    .map(|d| {
+                        if selected {
+                            widgets::chosen(d, cx)
+                        } else {
+                            widgets::not_chosen(d, cx).hover(|d| d.bg(theme.list_hover))
+                        }
+                    })
                     // Records where the row is, for the selection rectangle.
                     .child(
                         canvas(
@@ -386,7 +392,6 @@ impl Render for ShelfView {
             .relative()
             .size_full()
             .track_focus(&self.focus)
-            .bg(theme.background)
             .text_color(theme.foreground)
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_mouse_up(
@@ -399,41 +404,33 @@ impl Render for ShelfView {
                 }),
             )
             .child(
-                h_flex()
-                    .px_3()
-                    .py_2()
-                    .gap_2()
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .child(Icon::new(IconName::Inbox))
-                    .child(
-                        div()
-                            .flex_1()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(t.shelf_title),
-                    )
-                    .child(
-                        Button::new("copy-all")
-                            .ghost()
-                            .compact()
-                            .icon(IconName::Copy)
-                            .accessibility_label(t.shelf_copy_all)
-                            .tooltip(t.shelf_copy_all)
-                            .disabled(files.is_empty())
-                            .on_click(move |_, _, cx| {
-                                app::copy_content(Content::Files(all.clone()), cx);
-                            }),
-                    )
-                    .child(
-                        Button::new("clear")
-                            .ghost()
-                            .compact()
-                            .icon(Lucide::Trash)
-                            .accessibility_label(t.shelf_clear)
-                            .tooltip(t.shelf_clear)
-                            .disabled(files.is_empty())
-                            .on_click(|_, _, cx| app::shelf_clear(cx)),
-                    ),
+                super::title_bar(t.shelf_title, cx).child(
+                    // The title bar moves the window; its buttons do not.
+                    h_flex()
+                        .occlude()
+                        .child(
+                            Button::new("copy-all")
+                                .ghost()
+                                .small()
+                                .icon(IconName::Copy)
+                                .accessibility_label(t.shelf_copy_all)
+                                .tooltip(t.shelf_copy_all)
+                                .disabled(files.is_empty())
+                                .on_click(move |_, _, cx| {
+                                    app::copy_content(Content::Files(all.clone()), cx);
+                                }),
+                        )
+                        .child(
+                            Button::new("clear")
+                                .ghost()
+                                .small()
+                                .icon(Lucide::Trash)
+                                .accessibility_label(t.shelf_clear)
+                                .tooltip(t.shelf_clear)
+                                .disabled(files.is_empty())
+                                .on_click(|_, _, cx| app::shelf_clear(cx)),
+                        ),
+                ),
             )
             .child(
                 v_flex()
@@ -516,10 +513,7 @@ pub fn toggle(cx: &mut App) {
     }
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
-        titlebar: Some(TitlebarOptions {
-            title: Some(title.into()),
-            ..Default::default()
-        }),
+        titlebar: Some(super::own_title_bar(title)),
         kind: if on_top {
             WindowKind::PopUp
         } else {
@@ -527,7 +521,7 @@ pub fn toggle(cx: &mut App) {
         },
         is_minimizable: false,
         window_min_size: Some(size(px(240.), px(200.))),
-        window_background: WindowBackgroundAppearance::MicaBackdrop,
+        window_background: super::theme::behind(cx),
         ..WindowOptions::default()
     };
     super::toggle(Popup::Shelf, options, cx, |window, cx| {

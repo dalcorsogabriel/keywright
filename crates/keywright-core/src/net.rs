@@ -319,6 +319,41 @@ pub fn matches(l: &Listener, query: &str) -> bool {
     })
 }
 
+/// A speed as people buy it: "12.4" and "Mb/s".
+pub fn speed(bytes_per_second: f32) -> (String, &'static str) {
+    let bits = bytes_per_second.max(0.0) * 8.0;
+    let (v, unit) = match bits {
+        b if b < 1e6 => (b / 1e3, "kb/s"),
+        b if b < 1e9 => (b / 1e6, "Mb/s"),
+        b => (b / 1e9, "Gb/s"),
+    };
+    let text = if unit == "kb/s" || v >= 100.0 {
+        format!("{v:.0}")
+    } else {
+        format!("{v:.1}")
+    };
+    (text, unit)
+}
+
+/// Turns the byte counters of an adapter into a speed.
+#[derive(Debug, Clone, Default)]
+pub struct Meter {
+    last: Option<(u32, u64, u64)>,
+}
+
+impl Meter {
+    /// Bytes a second (in, out) since the last look. The first look, another
+    /// adapter and a counter that started again say nothing.
+    pub fn add(&mut self, adapter: u32, got: u64, sent: u64, secs: f32) -> Option<(f32, f32)> {
+        let last = self.last.replace((adapter, got, sent));
+        let (a, g, s) = last?;
+        if a != adapter || got < g || sent < s || secs <= 0.0 {
+            return None;
+        }
+        Some(((got - g) as f32 / secs, (sent - s) as f32 / secs))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -435,5 +470,28 @@ mod tests {
         assert!(matches(&list[2], "tcp node"));
         assert!(!matches(&list[2], "udp"));
         assert!(matches(&list[0], ""));
+    }
+
+    #[test]
+    fn speeds_read_like_a_contract() {
+        let t = |b| {
+            let (v, u) = speed(b);
+            format!("{v} {u}")
+        };
+        assert_eq!(t(0.0), "0 kb/s");
+        assert_eq!(t(1_500.0), "12 kb/s");
+        assert_eq!(t(1_550_000.0), "12.4 Mb/s");
+        assert_eq!(t(37_500_000.0), "300 Mb/s");
+        assert_eq!(t(150_000_000.0), "1.2 Gb/s");
+    }
+
+    #[test]
+    fn a_meter_needs_two_looks_at_the_same_adapter() {
+        let mut m = Meter::default();
+        assert_eq!(m.add(3, 1000, 10, 1.0), None);
+        assert_eq!(m.add(3, 3000, 30, 2.0), Some((1000.0, 10.0)));
+        assert_eq!(m.add(7, 9000, 90, 1.0), None);
+        assert_eq!(m.add(7, 100, 90, 1.0), None); // the counter started again
+        assert_eq!(m.add(7, 200, 90, 1.0), Some((100.0, 0.0)));
     }
 }

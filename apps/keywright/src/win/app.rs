@@ -183,6 +183,8 @@ pub struct Keywright {
     stopped: bool,
     /// Settings page to show when the window opens.
     pub settings_page: Option<String>,
+    /// What to look for on its Shortcuts page.
+    pub settings_filter: Option<String>,
     pub update: UpdateState,
     pub public_ip: PublicIp,
     /// Windows made see-through and click-through, with how to undo it.
@@ -635,7 +637,8 @@ fn start(
     let last_macro = macros.macros.last().map(|m| m.name.clone());
     let clip_worker = clip::Worker::start(hwnd, tx.clone());
 
-    ui::theme::apply(&settings.general, cx);
+    ui::theme::load_fonts(cx);
+    ui::theme::apply(&settings, cx);
     cx.set_global(Keywright {
         dirs,
         log,
@@ -681,6 +684,7 @@ fn start(
         crashed_before,
         stopped: false,
         settings_page: None,
+        settings_filter: None,
         update: UpdateState::Idle,
         public_ip: PublicIp::Unknown,
         ghosts: Vec::new(),
@@ -1069,8 +1073,15 @@ fn watch(
 
 use notify::{RecursiveMode, Watcher};
 
+/// The colours of the light on the edges of the screen, if it is on.
+fn glow(cx: &App) -> Option<(u32, u32)> {
+    let l = ui::theme::look(cx);
+    l.cfg.edge_light.then_some((l.c.accent, l.c.second))
+}
+
 /// Compiles the keyboard settings and hands them to the engine and Windows.
 pub fn apply_keyboard(cx: &mut App) {
+    let glow = glow(cx);
     let st = cx.global_mut::<Keywright>();
     let (keymap, global, mut problems) = keyboard_profile(st);
     if let Some(keymap) = keymap {
@@ -1078,6 +1089,7 @@ pub fn apply_keyboard(cx: &mut App) {
     }
     st.send(Request::SetCheatSheet(st.settings.keyboard.cheat_sheet));
     st.send(Request::SetAccents(st.settings.keyboard.accent_map.clone()));
+    st.send(Request::SetGlow(glow));
     let hwnd = st.hwnd;
     problems.extend(st.hotkeys.set(hwnd, &global));
     if !problems.is_empty() {
@@ -1372,10 +1384,12 @@ fn look_changed(cx: &mut App) {
             if st.current("look") != g {
                 return;
             }
-            let general = st.settings.general.clone();
-            ui::theme::apply(&general, cx);
+            let settings = st.settings.clone();
+            ui::theme::apply(&settings, cx);
+            let glow = glow(cx);
             let st = cx.global::<Keywright>();
             st.send(Request::SetWindows(window_options(&st.settings)));
+            st.send(Request::SetGlow(glow));
         });
     })
     .detach();
@@ -1732,6 +1746,13 @@ pub fn run_action(name: &str, cx: &mut App) -> Result<String, ActionError> {
         return Ok(format!("text {t}"));
     }
     match name {
+        "look.toggle_mode" => {
+            let dark = gpui_kit::component::ActiveTheme::theme(cx).is_dark();
+            update_settings(cx, |s| {
+                s.general.theme = if dark { "light" } else { "dark" }.into();
+            });
+            Ok("switched".into())
+        }
         "core.toggle_pause" => {
             let st = cx.global::<Keywright>();
             let p = !st.paused;
@@ -2572,8 +2593,8 @@ fn reload(which: Cfg, announce: bool, cx: &mut App) -> Result<(), String> {
 /// Pushes the current settings to every part of the app.
 fn apply_settings(cx: &mut App) {
     // First: the accent is part of what the input thread draws with.
-    let general = cx.global::<Keywright>().settings.general.clone();
-    ui::theme::apply(&general, cx);
+    let settings = cx.global::<Keywright>().settings.clone();
+    ui::theme::apply(&settings, cx);
     let st = cx.global_mut::<Keywright>();
     st.send(Request::SetWindows(window_options(&st.settings)));
     st.send(Request::SetExpansion(expansion_options(
@@ -2656,6 +2677,16 @@ pub fn set_default_output(id: String, name: String, cx: &mut App) {
 pub fn update_settings(cx: &mut App, f: impl FnOnce(&mut Settings)) {
     f(&mut cx.global_mut::<Keywright>().settings);
     save_settings(cx);
+}
+
+/// Shows a look while a slider moves; [`save_settings`] keeps it.
+pub fn preview_look(cx: &mut App, f: impl FnOnce(&mut keywright_core::look::LookCfg)) {
+    let s = &mut cx.global_mut::<Keywright>().settings;
+    f(&mut s.look);
+    s.look.normalize();
+    let settings = s.clone();
+    ui::theme::apply(&settings, cx);
+    cx.refresh_windows();
 }
 
 /// Writes snippets.toml from the in-app list and applies it.

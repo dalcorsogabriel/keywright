@@ -20,7 +20,7 @@ const TIMEOUT_MS: u32 = 1500;
 /// Hops asked at the same time while looking for the way.
 const BATCH: u8 = 8;
 
-struct Shared<T> {
+pub(super) struct Shared<T> {
     state: Mutex<T>,
     stop: Mutex<bool>,
     wake: Condvar,
@@ -29,14 +29,14 @@ struct Shared<T> {
 
 impl<T> Shared<T> {
     /// Changes the state and tells the window.
-    fn with<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
+    pub(super) fn with<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
         let r = f(&mut lock(&self.state));
         let _ = self.changed.unbounded_send(());
         r
     }
 
     /// Waits; false when it is time to stop.
-    fn sleep_until(&self, when: Instant) -> bool {
+    pub(super) fn sleep_until(&self, when: Instant) -> bool {
         let mut stop = lock(&self.stop);
         loop {
             let left = when.saturating_duration_since(Instant::now());
@@ -64,7 +64,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct Live<T>(Arc<Shared<T>>);
 
 impl<T: Send + 'static> Live<T> {
-    fn start(
+    pub(super) fn start(
         state: T,
         changed: UnboundedSender<()>,
         work: impl FnOnce(&Arc<Shared<T>>) + Send + 'static,
@@ -82,6 +82,11 @@ impl<T: Send + 'static> Live<T> {
 
     pub fn read<R>(&self, f: impl FnOnce(&T) -> R) -> R {
         f(&lock(&self.0.state))
+    }
+
+    /// Changes what is shown right away, before the next look.
+    pub fn edit(&self, f: impl FnOnce(&mut T)) {
+        f(&mut lock(&self.0.state));
     }
 
     pub fn stop(&self) {

@@ -3,12 +3,16 @@
 //! idle app holds no UI memory.
 
 pub mod assets;
+pub mod backdrop;
+pub mod chart;
 pub mod clipboard;
+pub mod hints;
 pub mod menus;
 pub mod mixer;
 pub mod network;
 pub mod osd;
 pub mod palette;
+pub mod pictures;
 pub mod pill;
 pub mod ring;
 pub mod search;
@@ -163,12 +167,12 @@ pub fn hwnd_of(window: &Window) -> Option<isize> {
     }
 }
 
-/// Title bars drawn by Windows follow the theme chosen here.
+/// The frame Windows draws, and Mica, follow the mode chosen here.
 pub fn paint_frames(cx: &mut App) {
     // Later: the window that caused the change is busy right now.
     cx.defer(|cx| {
         let dark = gpui_kit::component::ActiveTheme::theme(cx).is_dark();
-        for p in [Popup::Network, Popup::Shelf] {
+        for p in [Popup::Settings, Popup::Network, Popup::Shelf] {
             let window = cx.global::<Keywright>().windows.get(&p).copied();
             if let Some(w) = window {
                 let _ = w.update(cx, |_, window, _| {
@@ -238,7 +242,7 @@ pub fn show<V: Render>(
         }
     }
     cx.default_global::<Opening>().0.insert(p, false);
-    let task = open_root(options, cx, build);
+    let task = open_root(p, options, cx, build);
     cx.spawn(async move |cx| {
         let result = task.await;
         let cancelled = cx.update(|cx| cx.default_global::<Opening>().0.remove(&p) == Some(true));
@@ -250,7 +254,7 @@ pub fn show<V: Render>(
                     return;
                 }
                 cx.global_mut::<Keywright>().windows.insert(p, handle);
-                if matches!(p, Popup::Network | Popup::Shelf) {
+                if backdrop::Kind::of(p) == backdrop::Kind::Window {
                     paint_frames(cx);
                 }
                 if wants_focus {
@@ -275,29 +279,72 @@ pub fn show<V: Render>(
     .detach();
 }
 
-/// Like the kit's `open_window`, but a transparent window really is: the
-/// root normally paints the theme's background over the whole window, which
-/// showed as white corners behind rounded shapes.
+/// Opens a window on its [`backdrop`], which paints the background the root
+/// normally paints (also behind rounded shapes, as white corners).
 fn open_root<V: Render>(
+    p: Popup,
     options: WindowOptions,
     cx: &mut App,
     build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
 ) -> Task<Result<WindowHandle<base::Root>>> {
-    let clear = matches!(
-        options.window_background,
-        WindowBackgroundAppearance::Transparent
-    );
     cx.open_window(options, move |window, cx| {
-        let view = build(window, cx);
-        cx.new(|cx| {
-            let root = base::Root::new(view, window, cx);
-            if clear {
-                root.bg(transparent_black())
-            } else {
-                root
-            }
-        })
+        let view = build(window, cx).into();
+        let kind = backdrop::Kind::of(p);
+        let view = cx.new(|cx| backdrop::Backdrop::new(kind, view, cx));
+        cx.new(|cx| base::Root::new(view, window, cx).bg(transparent_black()))
     })
+}
+
+/// The material changed: what Windows shows behind every open window follows.
+pub fn change_material(cx: &mut App) {
+    cx.defer(|cx| {
+        let new = theme::behind(cx);
+        let windows: Vec<(Popup, AnyWindowHandle)> = cx
+            .global::<Keywright>()
+            .windows
+            .iter()
+            .filter(|(p, _)| backdrop::Kind::of(**p) != backdrop::Kind::Bare)
+            .map(|(p, w)| (*p, *w))
+            .collect();
+        for (_, w) in windows {
+            let _ = w.update(cx, |_, window, _| {
+                if let Some(h) = hwnd_of(window) {
+                    winutil::no_backdrop(winutil::from_raw(h));
+                }
+                // Glass and Mica are set in two different ways, and one does
+                // not undo the other.
+                window.set_background_appearance(WindowBackgroundAppearance::Opaque);
+                window.set_background_appearance(new);
+            });
+        }
+    });
+}
+
+/// Options of a window that draws its own [`title_bar`].
+pub fn own_title_bar(title: impl Into<SharedString>) -> TitlebarOptions {
+    TitlebarOptions {
+        title: Some(title.into()),
+        ..gpui_kit::component::TitleBar::title_bar_options()
+    }
+}
+
+/// The logo and a name on the glass, with the buttons of the window.
+pub fn title_bar(name: impl Into<SharedString>, _: &App) -> gpui_kit::component::TitleBar {
+    gpui_kit::component::TitleBar::new()
+        .bg(transparent_black())
+        .border_color(transparent_black())
+        .child(
+            h_flex()
+                .gap_2()
+                .items_center()
+                .child(widgets::logo(18.))
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(name.into()),
+                ),
+        )
 }
 
 /// Where a popup should open.
@@ -403,7 +450,10 @@ pub fn popup_options(w: f32, h: f32, cx: &App) -> WindowOptions {
         is_movable: false,
         is_resizable: false,
         is_minimizable: false,
-        window_background: WindowBackgroundAppearance::Blurred,
+        window_background: match theme::behind(cx) {
+            WindowBackgroundAppearance::Opaque => WindowBackgroundAppearance::Opaque,
+            _ => WindowBackgroundAppearance::Blurred,
+        },
         ..WindowOptions::default()
     }
 }
@@ -489,18 +539,43 @@ pub fn step(sel: usize, len: usize, down: bool) -> usize {
     }
 }
 
-/// Common popup frame: rounded surface, header row, body, footer hint.
+/// Common popup frame: a thin light edge around header, body and footer. The
+/// surface itself is painted by the [`backdrop`].
 pub fn frame(cx: &App) -> Div {
     use gpui_kit::component::ActiveTheme as _;
-    let t = cx.theme();
+    let l = theme::look(cx);
     v_flex()
         .size_full()
-        .bg(t.popover.opacity(0.96))
-        .text_color(t.foreground)
+        .text_color(cx.theme().foreground)
         .border_1()
-        .border_color(t.border)
+        .border_color(l.edge())
         .rounded(px(8.)) // as Windows rounds the window
+        .shadow(vec![l.shine()])
         .overflow_hidden()
+}
+
+/// The top of a popup you type in: its icon and the field.
+pub fn search_bar(
+    icon: assets::Lucide,
+    hue: theme::Hue,
+    input: &Entity<gpui_kit::component::input::InputState>,
+    cx: &App,
+) -> Div {
+    use gpui_kit::component::ActiveTheme as _;
+    h_flex()
+        .px_3()
+        .py_2p5()
+        .gap_2()
+        .items_center()
+        .border_b_1()
+        .border_color(cx.theme().border)
+        .child(widgets::chip(icon, hue, 28.))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(gpui_kit::component::input::Input::new(input).appearance(false)),
+        )
 }
 
 pub fn hint(text: &str, cx: &App) -> Div {

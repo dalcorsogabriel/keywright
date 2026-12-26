@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::accents::{self, AccentKey};
 use crate::dns;
+use crate::look::LookCfg;
 
 pub const FILE: &str = "settings.toml";
 pub const SCHEMA_VERSION: u32 = 2;
@@ -23,6 +24,8 @@ pub struct Settings {
     #[serde(default = "no_defaults")]
     pub defaults_version: u32,
     pub general: General,
+    /// Colours, letters, material and motion.
+    pub look: LookCfg,
     pub keyboard: KeyboardCfg,
     /// Every shortcut, for built-in actions, launchers, macros and text
     /// tools. Hyper shortcuts go through the keyboard engine; the others are
@@ -51,6 +54,7 @@ impl Default for Settings {
             schema_version: SCHEMA_VERSION,
             defaults_version: DEFAULTS_VERSION,
             general: General::default(),
+            look: LookCfg::default(),
             keyboard: KeyboardCfg::default(),
             shortcuts: default_shortcuts(),
             launchers: Vec::new(),
@@ -75,7 +79,9 @@ pub struct General {
     pub language: String,
     /// "system", "light" or "dark".
     pub theme: String,
-    /// One of [`crate::color::ACCENTS`], or "windows" for Windows' own.
+    /// Read from files of 0.5 and older, where the accent was here; see
+    /// [`Settings::look`].
+    #[serde(skip_serializing)]
     pub accent: String,
     /// Show what each setting does under its name, not only on its ⓘ.
     pub explain: bool,
@@ -97,14 +103,16 @@ pub struct General {
     pub usage_stats: bool,
     /// Offer to install a loose exe on the Home page.
     pub offer_install: bool,
+    /// The Home page shows the latest copies.
+    pub home_copies: bool,
 }
 
 impl Default for General {
     fn default() -> Self {
         General {
             language: "auto".into(),
-            theme: "system".into(),
-            accent: "blue".into(),
+            theme: "dark".into(),
+            accent: String::new(),
             explain: false,
             notify_reload: true,
             welcome_done: false,
@@ -114,6 +122,7 @@ impl Default for General {
             update_notice_shown: false,
             usage_stats: true,
             offer_install: true,
+            home_copies: true,
         }
     }
 }
@@ -587,6 +596,11 @@ pub struct NetworkCfg {
     pub dns: Vec<dns::Custom>,
     /// Show whose network each hop of a route is (asks Team Cymru over DNS).
     pub owners: bool,
+    /// Measure the delay to the internet while the Home page is open. Off
+    /// until the user presses the button (D-035).
+    pub home_delay: bool,
+    /// Show routes as a table instead of a path.
+    pub route_table: bool,
     pub watch: WatchCfg,
 }
 
@@ -615,12 +629,18 @@ pub const MAX_WATCHED: usize = 30;
 
 impl Settings {
     pub fn from_toml(text: &str) -> Result<Settings, String> {
-        let s: Settings = toml::from_str(text).map_err(|e| e.to_string())?;
+        let mut s: Settings = toml::from_str(text).map_err(|e| e.to_string())?;
         if s.schema_version > SCHEMA_VERSION {
             return Err(format!(
                 "settings.toml is schema {} but this Keywright knows up to {SCHEMA_VERSION}",
                 s.schema_version
             ));
+        }
+        let has_look = text
+            .parse::<toml::Table>()
+            .is_ok_and(|t| t.contains_key("look"));
+        if !has_look {
+            s.adopt_look();
         }
         Ok(s.normalized())
     }
@@ -633,9 +653,34 @@ impl Settings {
         )
     }
 
+    /// A file from before 0.6 gets the new look, with its own accent when it
+    /// had chosen one. A light or dark mode picked by hand stays; "as in
+    /// Windows" was the default then, and the new default is dark.
+    fn adopt_look(&mut self) {
+        let g = &mut self.general;
+        if g.theme == "system" {
+            g.theme = General::default().theme;
+        }
+        let old = match g.accent.as_str() {
+            "windows" => "windows",
+            "teal" => "#5cd6cc",
+            "copper" => "#f0a868",
+            "rose" => "#ff9dbf",
+            "graphite" => "#c3ccda",
+            _ => return,
+        };
+        self.look.accent = old.into();
+        self.look.second = "near".into();
+    }
+
     /// Clamps values to sane ranges and lower-cases exe names.
     pub fn normalized(mut self) -> Settings {
         self.schema_version = SCHEMA_VERSION;
+        if !matches!(self.general.theme.as_str(), "system" | "light" | "dark") {
+            self.general.theme = General::default().theme;
+        }
+        self.general.accent.clear();
+        self.look.normalize();
         let k = &mut self.keyboard;
         if !HYPER_KEYS.contains(&k.hyper_key.as_str()) {
             k.hyper_key = "caps".into();
@@ -795,6 +840,23 @@ mod tests {
         assert!(s.clipboard.enabled);
         assert_eq!(s.general, General::default());
         assert_eq!(s.shortcuts, default_shortcuts());
+    }
+
+    #[test]
+    fn an_older_file_gets_the_new_look_and_keeps_its_accent() {
+        let s = Settings::from_toml("[general]\ntheme = 'system'\naccent = 'blue'").unwrap();
+        assert_eq!(s.general.theme, "dark");
+        assert_eq!(s.look, LookCfg::default());
+        let s = Settings::from_toml("[general]\ntheme = 'light'\naccent = 'rose'").unwrap();
+        assert_eq!(s.general.theme, "light");
+        assert_eq!(s.look.accent, "#ff9dbf");
+        assert_eq!(s.look.second, "near");
+        // Once the look is in the file, "as in Windows" is a choice.
+        let mut s = s;
+        s.general.theme = "system".into();
+        let again = Settings::from_toml(&s.to_toml()).unwrap();
+        assert_eq!(again, s);
+        assert!(!s.to_toml().contains("accent = \"\""));
     }
 
     #[test]
