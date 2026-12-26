@@ -142,6 +142,42 @@ pub fn action_icon(id: &str) -> Icon {
         "shelf.toggle" => Lucide::Layers.into(),
         "everything.search" => Lucide::FolderSearch.into(),
         "queue.toggle" | "queue.paste_next" => Lucide::ListPlus.into(),
+        "help.cheatsheet" => Lucide::Keyboard.into(),
+        "look.toggle_mode" => Lucide::Sun.into(),
+        "core.toggle_pause" => Lucide::Pause.into(),
+        "core.reload" | "app.check_updates" => Lucide::RefreshCw.into(),
+        "core.quit" => Lucide::Power.into(),
+        "clipboard.paste_plain" => Lucide::ClipboardPaste.into(),
+        "clipboard.clear" => Lucide::Eraser.into(),
+        "clipboard.toggle_capture" => Lucide::EyeOff.into(),
+        "window.toggle_topmost" => Lucide::Pin.into(),
+        "window.ghost" | "window.unghost_all" => Lucide::Eye.into(),
+        "window.maximize_in_zone" | "window.almost_maximize" => Lucide::Maximize.into(),
+        "window.zone_left" => Lucide::ArrowLeft.into(),
+        "window.zone_right" => Lucide::ArrowRight.into(),
+        "window.zone_up" => Lucide::ArrowUp.into(),
+        "window.zone_down" => Lucide::ArrowDown.into(),
+        "window.monitor_next" | "window.monitor_prev" => Lucide::Monitor.into(),
+        "audio.mixer" => Lucide::SlidersHorizontal.into(),
+        "audio.mute" | "audio.app_mute" => Lucide::VolumeX.into(),
+        "audio.mic_mute" => Lucide::MicOff.into(),
+        "audio.next_input" => Lucide::Mic.into(),
+        "audio.next_output" | "audio.solo" => Lucide::Headphones.into(),
+        "media.play_pause" | "macro.play_last" => Lucide::Play.into(),
+        "macro.stop" => Lucide::Square.into(),
+        "awake.toggle" => Lucide::Coffee.into(),
+        "network.check" => Lucide::Stethoscope.into(),
+        "network.route" => Lucide::Route.into(),
+        "network.ping" => Lucide::Activity.into(),
+        "network.dns" | "system.public_ip" => Lucide::Globe.into(),
+        "network.watch" => Lucide::Radar.into(),
+        "network.subnet" => Lucide::Calculator.into(),
+        "power.next_plan" | "power.battery" => Lucide::Zap.into(),
+        "system.clean_temp" => Lucide::BrushCleaning.into(),
+        "system.empty_recycle_bin" => Lucide::Recycle.into(),
+        "system.screen_off" => Lucide::MonitorOff.into(),
+        "system.lock" => Lucide::Shield.into(),
+        "log.open" => Lucide::FileText.into(),
         a => actions::find(a).map_or(Lucide::Command.into(), |i| group_icon(i.group)),
     }
 }
@@ -652,7 +688,7 @@ impl Palette {
                     widgets::not_chosen(d, cx)
                 }
             })
-            .child(widgets::chip(icon, theme::Hue::Network, 26.))
+            .child(widgets::chip(icon, theme::Hue::Network, 26.).on(active))
             .child(div().flex_1().min_w_0().child(text))
             .child(
                 div()

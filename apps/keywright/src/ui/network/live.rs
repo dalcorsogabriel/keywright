@@ -214,7 +214,13 @@ impl NetworkView {
         let t = cx.theme().clone();
         let room =
             f32::from(window.viewport_size().width) - if self.host.is_some() { 250. } else { 60. };
-        let per_row = ((room / 104.) as usize).clamp(3, 11);
+        // In one row while the names still have room.
+        let all = route.hops.len() + 1;
+        let per_row = if room / all as f32 >= 86. {
+            all.max(((room / 124.) as usize).max(3))
+        } else {
+            ((room / 104.) as usize).clamp(3, 11)
+        };
         let bad = hex(l.c.bad);
         let line = l.accent().opacity(0.55);
         let total = route.hops.len();

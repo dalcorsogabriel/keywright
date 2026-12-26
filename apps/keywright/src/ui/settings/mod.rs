@@ -681,7 +681,7 @@ impl SettingsView {
                         widgets::not_chosen(d, cx).hover(|d| d.bg(t.list_hover))
                     }
                 })
-                .child(widgets::chip(section.icon(), section.hue(), 25.))
+                .child(widgets::chip(section.icon(), section.hue(), 25.).on(active))
                 .when(compact, |d| {
                     d.justify_center().tooltip(move |window, cx| {
                         gpui_kit::component::tooltip::Tooltip::new(title).build(window, cx)

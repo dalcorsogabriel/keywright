@@ -22,7 +22,12 @@ use super::theme::{self, Hue};
 
 /// The icon of a part of the app, in the colour of that part.
 pub fn chip(icon: Lucide, hue: Hue, size: f32) -> Chip {
-    Chip { icon, hue, size }
+    Chip {
+        icon,
+        hue,
+        size,
+        on: false,
+    }
 }
 
 #[derive(IntoElement)]
@@ -30,6 +35,16 @@ pub struct Chip {
     icon: Lucide,
     hue: Hue,
     size: f32,
+    on: bool,
+}
+
+impl Chip {
+    /// It lies on something [`chosen`], which may have the colour of the
+    /// icon.
+    pub fn on(mut self, on: bool) -> Self {
+        self.on = on;
+        self
+    }
 }
 
 impl RenderOnce for Chip {
@@ -38,7 +53,9 @@ impl RenderOnce for Chip {
         let style = l.cfg.icons.as_str();
         // Rounder looks have rounder icons.
         let round = (f32::from(l.radius()) / 18.).min(1.2) * 0.32;
+        let full = self.on && l.cfg.selected == "full";
         let color = match style {
+            _ if full => theme::hex(l.c.on_accent),
             "solid" => self.hue.on_fill(cx),
             _ => self.hue.icon(cx),
         };
@@ -50,8 +67,8 @@ impl RenderOnce for Chip {
             .items_center()
             .justify_center()
             .rounded(px(self.size * round))
-            .when(style == "solid", |d| d.bg(self.hue.fill(cx)))
-            .when(style == "soft", |d| {
+            .when(style == "solid" && !full, |d| d.bg(self.hue.fill(cx)))
+            .when(style == "soft" && !full, |d| {
                 d.bg(self
                     .hue
                     .fill(cx)

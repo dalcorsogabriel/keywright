@@ -45,6 +45,13 @@ $n = Names; "elements with a name: $($n.Count)"; $n -join ' | '
 $p.Refresh(); $c0 = $p.TotalProcessorTime; $w0 = Get-Date; Start-Sleep 10; $p.Refresh()
 $cpu = ($p.TotalProcessorTime - $c0).TotalMilliseconds / ((Get-Date) - $w0).TotalMilliseconds * 100 / [Environment]::ProcessorCount
 Note ("### Live route on screen: {0:N2} % CPU, {1:N1} MB" -f $cpu, (Mem $p))
+# What each part of the look costs there.
+foreach ($look in @(@{ n = 'no drawing'; t = 'pattern = "none"' }, @{ n = 'no drawing, solid'; t = "pattern = `"none`"`nmaterial = `"solid`"`nselected = `"soft`"" }, @{ n = 'bars'; t = 'charts = "bars"' })) {
+  Set-Content $settings ($base + "`n[look]`n" + $look.t + "`n"); Start-Sleep 3
+  $p.Refresh(); $c0 = $p.TotalProcessorTime; $w0 = Get-Date; Start-Sleep 8; $p.Refresh()
+  "live route, $($look.n): {0:N2} % CPU" -f (($p.TotalProcessorTime - $c0).TotalMilliseconds / ((Get-Date) - $w0).TotalMilliseconds * 100 / [Environment]::ProcessorCount)
+}
+Set-Content $settings $base; Start-Sleep 2
 
 # The watched servers: one refuses, so it is down after the second test.
 $log = Get-Content $logFile -Raw

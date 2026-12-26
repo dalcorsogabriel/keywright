@@ -287,10 +287,10 @@ fn columns_in(width: Pixels) -> usize {
 }
 
 const WIDTH: f32 = 1200.;
-/// One shortcut with its keycap.
-const LINE: f32 = 28.;
+/// One shortcut with its keycap; a group takes two more lines.
+const LINE: f32 = 23.5;
 /// Title, accents and margins.
-const REST: f32 = 150.;
+const REST: f32 = 160.;
 
 fn options(focus: bool, cx: &App) -> WindowOptions {
     let room = cx
@@ -299,7 +299,8 @@ fn options(focus: bool, cx: &App) -> WindowOptions {
     let w = (room.width - px(40.)).min(px(WIDTH));
     let columns = arrange(&entries(cx.global::<Keywright>()), columns_in(w));
     let lines = columns.iter().map(|c| c.0).max().unwrap_or(0);
-    let h = px(lines as f32 * LINE + REST).min(room.height - px(80.));
+    let text = f32::from(theme::look(cx).cfg.text_size) / 100.;
+    let h = px((lines as f32 * LINE + REST) * text).min(room.height - px(80.));
     let mut o = super::popup_options(WIDTH, REST, cx);
     o.focus = focus;
     o.window_bounds = Some(WindowBounds::Windowed(Bounds::centered(

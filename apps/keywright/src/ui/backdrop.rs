@@ -2,13 +2,15 @@
 //! (aurora, horizon, grid) and the light that follows the mouse. The content
 //! is a cached view, so moving the light repaints the light and nothing else.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use keywright_core::glow;
 
 use super::Popup;
-use super::theme::{self, Look, hex};
+use super::theme::{self, hex};
 
 /// How the backdrop of a window is painted.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -62,7 +64,7 @@ impl Render for Backdrop {
             Kind::Popup => l.popup(),
             _ => l.window(),
         };
-        let drawing = (self.kind == Kind::Window && l.cfg.pattern != "none").then(|| drawing(l));
+        let drawing = (self.kind == Kind::Window && l.cfg.pattern != "none").then(|| drawing(cx));
         let follows = l.cfg.pointer_light;
         base.bg(bg)
             .overflow_hidden()
@@ -95,14 +97,15 @@ struct Light(Option<Point<Pixels>>);
 
 impl Render for Light {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let l = theme::look(cx);
-        let color = l.accent().opacity(if l.c.dark { 0.42 } else { 0.30 });
+        const REACH: Pixels = px(260.);
+        let light = cx.global::<Lights>().pointer.clone();
         let at = self.0;
         canvas(
             |_, _, _| (),
             move |_, (), window, _| {
                 if let Some(at) = at {
-                    blob(at, px(75.), color, window);
+                    let area = Bounds::centered_at(at, size(REACH * 2., REACH * 2.));
+                    show(light, area, window);
                 }
             },
         )
@@ -111,36 +114,90 @@ impl Render for Light {
     }
 }
 
-/// A round glow: a small square, blurred as far as it is wide.
-fn blob(center: Point<Pixels>, radius: Pixels, color: Hsla, window: &mut Window) {
-    let half = radius * 0.75;
-    let bounds = Bounds::new(
-        point(center.x - half, center.y - half),
-        size(half * 2., half * 2.),
-    );
-    let glow = BoxShadow::new(px(0.), px(0.), color).blur_radius(radius);
-    window.paint_drop_shadows(bounds, Corners::all(half), &[glow]);
+/// The soft lights of the look as small pictures, stretched when painted.
+struct Lights {
+    /// What they were made from.
+    key: (u32, u32, u32, u8, bool),
+    aurora: Arc<RenderImage>,
+    pointer: Arc<RenderImage>,
 }
 
-fn drawing(l: &Look) -> impl IntoElement + use<> {
+impl Global for Lights {}
+
+/// Draws the lights again in the colours of the look.
+pub fn relight(cx: &mut App) {
+    let l = theme::look(cx);
+    let dark = l.c.dark;
+    let key = (l.c.accent, l.c.second, l.c.third, l.cfg.strength, dark);
+    if cx.try_global::<Lights>().is_some_and(|l| l.key == key) {
+        return;
+    }
+    let strength = f32::from(l.cfg.strength) / 100. * if dark { 1. } else { 0.8 };
+    let light = |at, reach, colour, strength| glow::Light {
+        at,
+        reach,
+        colour,
+        strength,
+    };
+    let aurora = picture(
+        (120, 80),
+        &[
+            light((0.04, 0.), (0.55, 0.60), l.c.accent, 0.60 * strength),
+            light((1., 1.), (0.60, 0.65), l.c.second, 0.62 * strength),
+            light((0.72, 0.06), (0.40, 0.45), l.c.third, 0.34 * strength),
+        ],
+    );
+    let pointer = picture(
+        (64, 64),
+        &[light(
+            (0.5, 0.5),
+            (0.5, 0.5),
+            l.c.accent,
+            if dark { 0.26 } else { 0.18 },
+        )],
+    );
+    let old = cx
+        .try_global::<Lights>()
+        .map(|l| (l.aurora.clone(), l.pointer.clone()));
+    cx.set_global(Lights {
+        key,
+        aurora,
+        pointer,
+    });
+    // The graphics memory of the ones before.
+    if let Some((a, p)) = old {
+        cx.drop_image(a, None);
+        cx.drop_image(p, None);
+    }
+}
+
+fn picture((w, h): (u32, u32), lights: &[glow::Light]) -> Arc<RenderImage> {
+    let pixels = image::RgbaImage::from_raw(w, h, glow::picture(w, h, lights)).unwrap_or_default();
+    Arc::new(RenderImage::new(vec![image::Frame::new(pixels)]))
+}
+
+fn show(light: Arc<RenderImage>, area: Bounds<Pixels>, window: &mut Window) {
+    let _ = window.paint_image(area, area, Corners::default(), light, 0, false);
+}
+
+fn drawing(cx: &App) -> impl IntoElement + use<> {
+    let l = theme::look(cx);
     let strength = f32::from(l.cfg.strength) / 100. * if l.c.dark { 1. } else { 0.7 };
-    let (a, b, c) = (hex(l.c.accent), hex(l.c.second), hex(l.c.third));
+    let a = hex(l.c.accent);
     let line = hex(l.c.text).opacity(0.16 * strength);
     let pattern = l.cfg.pattern.clone();
+    let aurora = cx.global::<Lights>().aurora.clone();
     canvas(
         |_, _, _| (),
         move |area, (), window, _| {
             let (w, h) = (area.size.width, area.size.height);
-            let at = |x: f32, y: f32| point(area.left() + w * x, area.top() + h * y);
-            let r = w.min(h * 1.6);
             match pattern.as_str() {
-                "aurora" => {
-                    blob(at(0.04, 0.04), r * 0.24, a.opacity(0.62 * strength), window);
-                    blob(at(1.0, 0.98), r * 0.28, b.opacity(0.62 * strength), window);
-                    blob(at(0.72, 0.02), r * 0.17, c.opacity(0.40 * strength), window);
-                }
+                // Its outermost pixels end up just outside the window: at
+                // the rim of a picture its neighbours in memory shine in.
+                "aurora" => show(aurora, area.dilate(w / 100.), window),
                 "horizon" => {
-                    let low = Bounds::new(at(0., 0.45), size(w, h * 0.55));
+                    let low =
+                        Bounds::new(point(area.left(), area.top() + h * 0.45), size(w, h * 0.55));
                     window.paint_quad(fill(
                         low,
                         linear_gradient(

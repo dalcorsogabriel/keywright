@@ -308,6 +308,7 @@ pub fn apply(s: &Settings, cx: &mut App) {
     // The solid side of each gradient, for borders and outlined buttons.
     let now = (clear, l.cfg.material.clone());
     cx.set_global(l);
+    super::backdrop::relight(cx);
     cx.set_reduce_motion(still);
     if cx.has_global::<crate::win::app::Keywright>() {
         super::paint_frames(cx);
