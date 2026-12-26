@@ -3120,7 +3120,12 @@ pub fn wear(look: LookCfg, mode: String, cx: &mut App) {
     if now.0 == look && now.1 == mode {
         return;
     }
-    if st.look_before.is_none() || !look::known(&now.0, &now.1, &s.styles) {
+    // Back at the one kept, or leaving one without a name: this one counts.
+    let kept = match &st.look_before {
+        Some(b) => (&b.0, &b.1) != (&look, &mode) && look::known(&now.0, &now.1, &s.styles),
+        None => false,
+    };
+    if !kept {
         st.look_before = Some(now);
     }
     update_settings(cx, |s| {

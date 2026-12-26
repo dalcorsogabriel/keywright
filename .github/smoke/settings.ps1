@@ -88,6 +88,10 @@ Shot '07-back'
 [void][W]::MoveWindow((Win $setTitle), 90, 70, 600, 560, $true); Start-Sleep 1
 Press $setTitle 'Search (Ctrl+F)'; Keys 'fonte'; Shot '08-narrow-find'
 
+# --- every setting is in the palette too ---
+Soft (T 'run','palette.open') 0 'palette'; Start-Sleep 1
+Keys 'tema'; Shot '08-palette-setting'; Keys '{ESC}'
+
 # --- the ping stopped by itself ---
 $left = 72 - ((Get-Date) - $away).TotalSeconds; if ($left -gt 0) { Start-Sleep ([int]$left + 1) }
 if ((Get-Content $logFile -Raw) -notmatch 'network: stopped measuring, 1 min out of sight') { $fails.Add('the minimized ping did not stop') }

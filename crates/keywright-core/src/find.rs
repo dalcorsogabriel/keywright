@@ -981,7 +981,8 @@ fn slip(asked: &str, word: &str) -> bool {
         .any(|n| edits(&a, &w[..n]) <= room)
 }
 
-/// How well one asked word fits a list of words, from 0 to 4.
+/// How well one asked word fits a list of words, from 0 to 4; 1 is a word
+/// that only resembles it.
 fn fit(asked: &str, list: &[String]) -> u32 {
     let one = |w: &String| {
         if w == asked {
@@ -999,14 +1000,22 @@ fn fit(asked: &str, list: &[String]) -> u32 {
     list.iter().map(one).max().unwrap_or(0)
 }
 
+/// A word asked for, and the least [`fit`] that counts: words that merely
+/// resemble it are noise once it is found as it was typed.
+struct Asked {
+    word: String,
+    least: u32,
+}
+
 /// How many of the asked words are found, and how well: names count more
 /// than the other words.
-fn rate(asked: &[String], name: &str, rest: &str) -> (usize, u32) {
-    let (name, rest) = (words(name), words(rest));
+fn rate(asked: &[Asked], name: &[String], rest: &[String]) -> (usize, u32) {
     let mut found = 0;
     let mut score = 0;
     for a in asked {
-        let s = (fit(a, &name) * 10).max(fit(a, &rest) * 4);
+        let fit = |list| Some(fit(&a.word, list)).filter(|f| *f >= a.least);
+        let (name, rest) = (fit(name).unwrap_or(0), fit(rest).unwrap_or(0));
+        let s = (name * 10).max(rest * 4);
         found += usize::from(s > 0);
         score += s;
     }
@@ -1047,13 +1056,14 @@ pub fn find(text: &str) -> Found {
             .find(|e| e.whole && e.page == id)
             .map_or("", |e| e.pt)
     };
+    // Everything that can be found: its names, and its other words.
     let settings: Vec<_> = ENTRIES
         .iter()
         .map(|e| {
             let name = format!("{} {}", e.en, e.pt);
             // The page a setting is on helps to tell it from its namesakes.
             let rest = format!("{} {} {}", e.words, e.page, page(e.page));
-            (rate(&asked, &name, &rest), e)
+            (words(&name), words(&rest), e)
         })
         .collect();
     let commands: Vec<_> = ACTIONS
@@ -1061,8 +1071,31 @@ pub fn find(text: &str) -> Found {
         .map(|a| {
             let name = format!("{} {}", a.en, a.pt);
             let rest = format!("{} {}", a.help_en, a.help_pt);
-            (rate(&asked, &name, &rest), a)
+            (words(&name), words(&rest), a)
         })
+        .collect();
+    let lists = || {
+        let settings = settings.iter().flat_map(|(n, r, _)| [n, r]);
+        settings.chain(commands.iter().flat_map(|(n, r, _)| [n, r]))
+    };
+    let asked: Vec<Asked> = asked
+        .into_iter()
+        .map(|word| {
+            let least = if lists().any(|l| fit(&word, l) >= 3) {
+                2
+            } else {
+                1
+            };
+            Asked { word, least }
+        })
+        .collect();
+    let settings: Vec<_> = settings
+        .iter()
+        .map(|(name, rest, e)| (rate(&asked, name, rest), *e))
+        .collect();
+    let commands: Vec<_> = commands
+        .iter()
+        .map(|(name, rest, a)| (rate(&asked, name, rest), *a))
         .collect();
     let most = settings
         .iter()
@@ -1111,6 +1144,14 @@ mod tests {
         assert_eq!(first("APARENCIA"), "Appearance");
         assert_eq!(first("aparência"), "Appearance");
         assert_eq!(first("icones"), "Icons");
+    }
+
+    #[test]
+    fn a_word_that_exists_brings_nothing_that_only_resembles_it() {
+        assert!(!names("mute").contains(&"Material"));
+        assert!(!names("fonte").contains(&"Output devices"));
+        // A slip still finds it.
+        assert_eq!(first("matreial"), "Material");
     }
 
     #[test]

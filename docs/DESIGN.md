@@ -94,6 +94,7 @@ Nothing waits for an animation to accept input, and closing is always immediate.
 
 ## 9. Interaction patterns
 
+- **Search in the settings:** one field over the menu (an icon when the menu is narrow), `Ctrl+F` from anywhere. Results replace the page; on/off options switch right there, the rest opens with its row a third down the page, highlighted for four seconds. `Esc` goes back to where one was.
 - **Command palette:** the universal entry point. Fuzzy search across every module verb, setting and recent item. Each row shows its shortcut and the right side explains the chosen one. `Enter` runs, `Esc` closes.
 - **Shortcut recorder:** to set a shortcut, press it. Keywright shows it as key caps and immediately shows conflicts (Windows, PowerToys, AHK, the user's reserved list) inline, with a "Use anyway" option.
 - **Settings pages:** what a section is for, one or more cards with a name and a control per row, and the shortcuts of that section at the end. The drawing on the right follows the mouse.
