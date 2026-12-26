@@ -189,14 +189,20 @@ impl SettingsView {
             Slot::Main => parse_hex(&l.accent).unwrap_or(c.accent),
             Slot::Second => parse_hex(&l.second).unwrap_or(c.second),
         };
-        let (h, s, v) = color::hsl(now);
+        // A grey has no hue and black no strength: what the sliders said last
+        // is kept, so that going there and back returns the same colour.
+        let (h, s, v) = match self.look_hsl {
+            Some((h, s, v)) if color::from_hsl(h, s, v) == now => (h, s, v),
+            _ => color::hsl(now),
+        };
         let me = cx.weak_entity();
-        // Black and white have no hue: one appears as soon as it is asked.
-        let set = move |h: f32, s: f32, v: f32, done: bool, window: Option<()>, cx: &mut App| {
-            let _ = window;
+        let set = move |h: f32, s: f32, v: f32, done: bool, cx: &mut App| {
             let c = color::from_hsl(h, s, v);
             slide(done, cx, |l| put(l, slot, c));
-            let _ = me.update(cx, |_, cx| cx.notify());
+            let _ = me.update(cx, |this, cx| {
+                this.look_hsl = Some((h, s, v));
+                cx.notify();
+            });
         };
         let set = std::rc::Rc::new(set);
         let (a, b, d) = (set.clone(), set.clone(), set);
@@ -254,9 +260,7 @@ impl SettingsView {
                             h,
                             (0., 359.),
                             "°",
-                            move |x, done, cx| {
-                                a(x, s.max(0.35), v.clamp(0.25, 0.85), done, None, cx)
-                            },
+                            move |x, done, cx| a(x, s.max(0.35), v.clamp(0.25, 0.85), done, cx),
                             window,
                             cx,
                         )),
@@ -268,7 +272,7 @@ impl SettingsView {
                             s * 100.,
                             (0., 100.),
                             "%",
-                            move |x, done, cx| b(h, x / 100., v, done, None, cx),
+                            move |x, done, cx| b(h, x / 100., v, done, cx),
                             window,
                             cx,
                         ),
@@ -280,7 +284,7 @@ impl SettingsView {
                             v * 100.,
                             (0., 100.),
                             "%",
-                            move |x, done, cx| d(h, s, x / 100., done, None, cx),
+                            move |x, done, cx| d(h, s, x / 100., done, cx),
                             window,
                             cx,
                         ),

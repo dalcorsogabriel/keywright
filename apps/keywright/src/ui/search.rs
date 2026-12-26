@@ -151,8 +151,11 @@ impl Render for SearchView {
         let st = cx.global::<Keywright>();
         let t = st.t;
         let pt = st.pt();
-        let body: AnyElement = if !st.everything_running {
+        let running = st.everything_running;
+        let body: AnyElement = if !running {
             v_flex()
+                .flex_1()
+                .items_start()
                 .p_4()
                 .gap_2()
                 .child(
@@ -305,7 +308,7 @@ impl Render for SearchView {
                     .child(widgets::keys("Esc", cx)),
             )
             .child(body)
-            .child(super::hint(t.search_hint, cx))
+            .when(running, |d| d.child(super::hint(t.search_hint, cx)))
     }
 }
 

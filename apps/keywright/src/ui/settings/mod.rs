@@ -302,6 +302,8 @@ pub struct SettingsView {
     room: f32,
     /// Appearance page: which colour is open for editing, and its code.
     look_edit: Option<look::Slot>,
+    /// Where the sliders of the colour editor stand.
+    look_hsl: Option<(f32, f32, f32)>,
     look_hex: Entity<InputState>,
 
     // Shortcuts page.
@@ -426,6 +428,7 @@ impl SettingsView {
             turns: 0,
             room: 0.,
             look_edit: None,
+            look_hsl: None,
             look_hex: field("#2dd4bf", window, cx),
             filter,
             remap_from: field(tr(p, "Key, e.g. f1", "Tecla, ex.: f1"), window, cx),

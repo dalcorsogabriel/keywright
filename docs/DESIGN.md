@@ -30,7 +30,7 @@
 | Notices, ring, recording pill | Solid on a transparent window, glow around | same |
 | Edges while Hyper is held | Layered click-through windows (D-052) | same |
 
-See-through stops at 60 % (default 20 %), and what is behind is always blurred by Windows, so text stays readable on most wallpapers. On a very busy one, less see-through helps.
+See-through stops at 60 % (default 20 %), light windows use 40 % of it (a dark window behind would turn them grey), and what is behind is always blurred by Windows, so text stays readable on most wallpapers. On a very busy one, less see-through helps.
 
 ## 3. Colour
 
