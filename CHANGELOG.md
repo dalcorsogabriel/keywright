@@ -2,7 +2,7 @@
 
 All notable changes to Keywright. Versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.7.0 — 2026-12-26 (preview)
 
 ### Added
 - **Search in the settings** (the box over the menu, or Ctrl+F): finds
@@ -14,7 +14,8 @@ All notable changes to Keywright. Versions follow [Semantic Versioning](https://
 - **Your own styles**: "Save as my style" keeps the current look under a name
   next to the ready-made ones. Own styles can be applied, updated, renamed,
   copied as text and deleted, are kept when a profile is loaded or the
-  settings start over, and are commands too, so a shortcut can apply one.
+  settings start over, and can be picked in the palette like the ready-made
+  ones.
 - "Undo the change of style" after picking another style or pasting one.
 - The drawing beside the settings can be hidden (the X on it, or Appearance).
 - Ping, route and the delay on Home stop when their window has been minimized

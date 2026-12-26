@@ -138,8 +138,12 @@ and clipboard. Espanso match files can be imported.
 ### Make it yours
 Eight ready-made styles, or your own: background, main and second colour,
 letter, text size, glass, corners, movement, icons and charts, all changed on
-one page and seen at once. Share a style as one line of text.
-<sub>New in 0.6.0</sub>
+one page and seen at once. Save your mixes next to the ready-made ones, or
+share one as a line of text.
+
+Not sure where an option is? `Ctrl+F` searches all of them by name or by what
+they do, in English and Portuguese, and forgives typing mistakes.
+<sub>New in 0.7.0</sub>
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/look-dark.png"><img src="docs/images/look-light.png" alt="Appearance page: ready-made styles and colours"></picture></p>
 
