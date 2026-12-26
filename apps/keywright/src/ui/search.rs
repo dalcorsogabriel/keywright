@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -11,15 +11,20 @@ use gpui_kit::*;
 use keywright_core::clip::Content;
 
 use super::menus::{self, FileMenuFrom};
-use super::{Nav, Navigable, Popup};
+use super::theme::Hue;
+use super::{Nav, Navigable, Popup, widgets};
 use crate::ui::assets::Lucide;
 use crate::win::app::{self, Keywright};
-use crate::win::shell;
+use crate::win::{dragout, shell};
 
 pub struct SearchView {
     input: Entity<InputState>,
     selected: usize,
     generation: u64,
+    scroll: ScrollHandle,
+    /// Path and point where the left button went down, until it moves far
+    /// enough to drag the file out to another app.
+    drag_from: Option<(String, Point<Pixels>)>,
     _subs: Vec<Subscription>,
 }
 
@@ -47,6 +52,8 @@ impl SearchView {
             input,
             selected: 0,
             generation: 0,
+            scroll: ScrollHandle::new(),
+            drag_from: None,
             _subs: subs,
         }
     }
@@ -56,6 +63,7 @@ impl SearchView {
         self.generation += 1;
         let g = self.generation;
         self.selected = 0;
+        self.scroll.set_offset(point(px(0.), px(0.)));
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(120))
@@ -77,6 +85,31 @@ impl SearchView {
             .get(self.selected)
             .map(|h| h.path.clone())
     }
+
+    /// Drags the file out once the pointer moved a few pixels with the
+    /// button held.
+    fn maybe_drag(&mut self, ev: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if ev.pressed_button != Some(MouseButton::Left) {
+            self.drag_from = None;
+            return;
+        }
+        let Some((path, from)) = self.drag_from.clone() else {
+            return;
+        };
+        let d = ev.position - from;
+        if d.x.abs() < px(6.) && d.y.abs() < px(6.) {
+            return;
+        }
+        self.drag_from = None;
+        let hwnd = super::hwnd_of(window);
+        // The drag runs its own message loop: outside this event handler.
+        cx.spawn(async move |_, cx| {
+            if dragout::run(hwnd, dragout::Payload::Files(vec![path])) {
+                cx.update(|cx| super::close(Popup::Search, cx));
+            }
+        })
+        .detach();
+    }
 }
 
 impl Navigable for SearchView {
@@ -85,6 +118,7 @@ impl Navigable for SearchView {
         match nav {
             Nav::Up | Nav::Down => {
                 self.selected = super::step(self.selected, n, nav == Nav::Down);
+                self.scroll.scroll_to_item(self.selected);
                 cx.notify();
             }
             Nav::Enter { ctrl, .. } => {
@@ -157,28 +191,55 @@ impl Render for SearchView {
                     };
                     let path = h.path.clone();
                     let for_menu = h.path.clone();
+                    let for_drag = h.path.clone();
                     h_flex()
                         .id(("s", row))
-                        .gap_2()
+                        .gap_3()
                         .px_3()
                         .py_1()
-                        .rounded(px(6.))
-                        .when(active, |d| d.bg(theme.list_active))
-                        .hover(|d| d.bg(theme.list_hover))
-                        .child(icon.text_color(theme.muted_foreground))
+                        .items_center()
+                        .map(|d| {
+                            if active {
+                                widgets::chosen(d, cx)
+                            } else {
+                                widgets::not_chosen(d, cx).hover(|d| d.bg(theme.list_hover))
+                            }
+                        })
+                        .child(if active {
+                            icon
+                        } else {
+                            icon.text_color(Hue::Files.icon(cx))
+                        })
                         .child(
                             v_flex()
                                 .flex_1()
                                 .min_w_0()
-                                .child(div().truncate().child(name))
+                                .child(div().text_sm().truncate().child(name))
                                 .child(
                                     div()
                                         .text_xs()
                                         .truncate()
-                                        .text_color(theme.muted_foreground)
+                                        .text_color(if active {
+                                            widgets::chosen_muted(cx)
+                                        } else {
+                                            theme.muted_foreground
+                                        })
                                         .child(dir),
                                 ),
                         )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, ev: &MouseDownEvent, _, _| {
+                                this.drag_from = Some((for_drag.clone(), ev.position));
+                            }),
+                        )
+                        .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, window, cx| {
+                            this.maybe_drag(ev, window, cx);
+                            if this.selected != row {
+                                this.selected = row;
+                                cx.notify();
+                            }
+                        }))
                         .on_click(move |_, _, cx| {
                             shell::open_str(&path);
                             cx.defer(|cx| super::close(Popup::Search, cx));
@@ -195,12 +256,39 @@ impl Render for SearchView {
                         .into_any_element()
                 })
                 .collect();
-            v_flex()
-                .id("search-list")
+            let empty = rows.is_empty();
+            let typed = !self.input.read(cx).value().trim().is_empty();
+            div()
+                .relative()
                 .flex_1()
-                .p_1()
-                .overflow_y_scroll()
-                .children(rows)
+                .min_h_0()
+                .child(
+                    v_flex()
+                        .id("search-list")
+                        .size_full()
+                        .pl_2()
+                        .pr_4()
+                        .py_2()
+                        .gap_0p5()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.scroll)
+                        .children(rows)
+                        .when(empty, |d| {
+                            d.child(
+                                div()
+                                    .p_4()
+                                    .text_sm()
+                                    .text_color(theme.muted_foreground)
+                                    .child(match (typed, pt) {
+                                        (true, false) => "Nothing found.",
+                                        (true, true) => "Nada encontrado.",
+                                        (false, false) => "Type part of a name.",
+                                        (false, true) => "Digite uma parte do nome.",
+                                    }),
+                            )
+                        }),
+                )
+                .child(widgets::bar("search-bar", &self.scroll))
                 .into_any_element()
         };
         super::frame(cx)
@@ -213,11 +301,8 @@ impl Render for SearchView {
                 }),
             )
             .child(
-                div().p_2().border_b_1().border_color(theme.border).child(
-                    Input::new(&self.input)
-                        .appearance(false)
-                        .prefix(Icon::new(Lucide::FolderSearch)),
-                ),
+                super::search_bar(Lucide::FolderSearch, Hue::Files, &self.input, cx)
+                    .child(widgets::keys("Esc", cx)),
             )
             .child(body)
             .child(super::hint(t.search_hint, cx))
@@ -225,7 +310,7 @@ impl Render for SearchView {
 }
 
 pub fn toggle(cx: &mut App) {
-    let options = super::popup_options(640., 420., cx);
+    let options = super::popup_options(700., 440., cx);
     super::toggle(Popup::Search, options, cx, |window, cx| {
         cx.new(|cx| SearchView::new(window, cx))
     });

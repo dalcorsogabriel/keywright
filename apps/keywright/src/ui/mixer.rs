@@ -7,7 +7,8 @@ use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::{Nav, Navigable, Popup};
+use super::theme::{self, Hue};
+use super::{Nav, Navigable, Popup, widgets};
 use crate::ui::assets::Lucide;
 use crate::win::app::Keywright;
 use crate::win::audio::{self, Mixer};
@@ -26,6 +27,7 @@ pub struct MixerView {
     outputs: Vec<audio::Output>,
     inputs: Vec<audio::Output>,
     mic_muted: Option<bool>,
+    scroll: ScrollHandle,
     _subs: Vec<Subscription>,
 }
 
@@ -86,6 +88,7 @@ impl MixerView {
             outputs: audio::outputs(),
             inputs: audio::inputs(),
             mic_muted: audio::mic_muted(),
+            scroll: ScrollHandle::new(),
             _subs: subs,
         }
     }
@@ -102,10 +105,9 @@ impl Navigable for MixerView {
 }
 
 impl Render for MixerView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme().clone();
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colours = cx.theme().clone();
         let t = cx.global::<Keywright>().t;
-        let _ = window;
         let (device, master_muted) = match &self.mixer {
             Ok(m) => (m.device.clone(), m.muted),
             Err(_) => (t.mixer_error.to_string(), false),
@@ -117,53 +119,109 @@ impl Render for MixerView {
                 Lucide::Volume2.into()
             }
         };
-        let mut body = v_flex()
-            .id("mixer")
-            .flex_1()
+        let look = theme::look(cx);
+        let percent = |v: f32| {
+            div()
+                .w(px(34.))
+                .flex_none()
+                .text_right()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .font_features(theme::tabular())
+                .child(format!("{v:.0}"))
+        };
+        // The wheel over a slider moves it; elsewhere it scrolls the list.
+        let wheel = |state: &Entity<SliderState>| {
+            let state = state.clone();
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(Slider::new(&state))
+                .on_scroll(cx.listener(move |this, ev: &ScrollEvent, window, cx| {
+                    let up = match ev.delta {
+                        ScrollDelta::Lines(l) => l.y,
+                        ScrollDelta::Pixels(p) => f32::from(p.y) / 20.,
+                    };
+                    if up == 0. {
+                        return;
+                    }
+                    cx.stop_propagation();
+                    let now = value(&state.read(cx).value());
+                    let v = (now + if up > 0. { 2. } else { -2. }).clamp(0., 100.);
+                    state.update(cx, |s, cx| s.set_value(v, window, cx));
+                    if state == this.master {
+                        audio::set_master(v / 100.);
+                    } else if let Some(r) = this.rows.iter().find(|r| r.slider == state) {
+                        let system = cx.global::<Keywright>().t.mixer_system;
+                        audio::set_session(&r.name, system, Some(v / 100.), None);
+                    }
+                    cx.notify();
+                }))
+        };
+        let master = v_flex()
             .p_3()
-            .gap_3()
-            .overflow_y_scroll();
-        body = body.child(
-            v_flex()
-                .gap_1()
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child(t.mixer_master),
-                )
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .child(
-                            Button::new("mute-master")
-                                .ghost()
-                                .icon(mute_icon(master_muted))
-                                .accessibility_label(if master_muted { t.unmute } else { t.mute })
-                                .tooltip(if master_muted { t.unmute } else { t.mute })
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    audio::set_master_mute(!master_muted);
-                                    if let Ok(m) = &mut this.mixer {
-                                        m.muted = !master_muted;
-                                    }
-                                    cx.notify();
-                                })),
-                        )
-                        .child(div().flex_1().child(Slider::new(&self.master)))
-                        .child(
-                            div()
-                                .w(px(36.))
-                                .text_sm()
-                                .child(format!("{:.0}", value(&self.master.read(cx).value()))),
-                        ),
-                )
-                .child(div().text_sm().truncate().child(device)),
-        );
+            .gap_1p5()
+            .rounded(look.radius())
+            .border_1()
+            .border_color(look.edge())
+            .bg(look.card())
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(device),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_xs()
+                            .text_color(colours.muted_foreground)
+                            .child(t.mixer_master),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        Button::new("mute-master")
+                            .ghost()
+                            .small()
+                            .icon(mute_icon(master_muted))
+                            .accessibility_label(if master_muted { t.unmute } else { t.mute })
+                            .tooltip(if master_muted { t.unmute } else { t.mute })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                audio::set_master_mute(!master_muted);
+                                if let Ok(m) = &mut this.mixer {
+                                    m.muted = !master_muted;
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(wheel(&self.master).when(master_muted, |d| d.opacity(0.45)))
+                    .child(percent(value(&self.master.read(cx).value()))),
+            );
+        let mut list = v_flex()
+            .id("mixer")
+            .size_full()
+            .p_3()
+            .pr_4()
+            .gap_1()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .child(master);
         if self.rows.is_empty() {
-            body = body.child(
+            list = list.child(
                 div()
+                    .p_2()
                     .text_sm()
-                    .text_color(theme.muted_foreground)
+                    .text_color(colours.muted_foreground)
                     .child(t.mixer_no_apps),
             );
         }
@@ -172,44 +230,68 @@ impl Render for MixerView {
             let muted = r.muted;
             let name = r.name.clone();
             let view = cx.entity().downgrade();
-            body = body.child(
-                v_flex()
+            let first: String = r.name.chars().take(1).collect::<String>().to_uppercase();
+            list = list.child(
+                h_flex()
                     .id(("app", i))
-                    .gap_1()
+                    .px_2()
+                    .py_1p5()
+                    .gap_2p5()
+                    .items_center()
+                    .rounded(look.small_radius())
+                    .hover(|d| d.bg(colours.list_hover))
                     .context_menu(move |menu, _, _| session_menu(menu, view.clone(), i, muted, pt))
-                    .child(div().text_sm().truncate().child(r.name.clone()))
                     .child(
-                        h_flex()
-                            .gap_2()
+                        div()
+                            .size(px(30.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(look.small_radius())
+                            .bg(Hue::Sound
+                                .fill(cx)
+                                .opacity(if look.c.dark { 0.20 } else { 0.15 }))
+                            .text_color(Hue::Sound.icon(cx))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(first),
+                    )
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().text_sm().truncate().child(r.name.clone()))
                             .child(
-                                Button::new(("mute", i))
-                                    .ghost()
-                                    .icon(mute_icon(muted))
-                                    .accessibility_label(if muted { t.unmute } else { t.mute })
-                                    .tooltip(if muted { t.unmute } else { t.mute })
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        audio::set_session(
-                                            &name,
-                                            t.mixer_system,
-                                            None,
-                                            Some(!muted),
-                                        );
-                                        if let Some(r) = this.rows.get_mut(i) {
-                                            r.muted = !muted;
-                                        }
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(div().flex_1().child(Slider::new(&r.slider)))
-                            .child(
-                                div()
-                                    .w(px(36.))
-                                    .text_sm()
-                                    .child(format!("{:.0}", value(&r.slider.read(cx).value()))),
+                                h_flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .child(wheel(&r.slider).when(muted, |d| d.opacity(0.45)))
+                                    .child(percent(value(&r.slider.read(cx).value()))),
                             ),
+                    )
+                    .child(
+                        Button::new(("mute", i))
+                            .ghost()
+                            .small()
+                            .icon(mute_icon(muted))
+                            .accessibility_label(if muted { t.unmute } else { t.mute })
+                            .tooltip(if muted { t.unmute } else { t.mute })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                audio::set_session(&name, t.mixer_system, None, Some(!muted));
+                                if let Some(r) = this.rows.get_mut(i) {
+                                    r.muted = !muted;
+                                }
+                                cx.notify();
+                            })),
                     ),
             );
         }
+        let body = div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .child(list)
+            .child(widgets::bar("mixer-bar", &self.scroll));
         let st = cx.global::<Keywright>();
         let devices = |list: &[audio::Output]| -> Vec<(String, String)> {
             list.iter()
@@ -238,17 +320,17 @@ impl Render for MixerView {
                 .py_2()
                 .gap_1p5()
                 .border_t_1()
-                .border_color(theme.border)
+                .border_color(colours.border)
                 .when(self.outputs.len() > 1, |d| {
                     d.child(
                         h_flex()
                             .gap_2()
                             .items_center()
                             .child(div().flex_none().w(px(24.)).flex().justify_center().child(
-                                Icon::new(Lucide::Volume2).text_color(theme.muted_foreground),
+                                Icon::new(Lucide::Volume2).text_color(colours.muted_foreground),
                             ))
                             .child(label(st.tr("Output", "Saída")))
-                            .child(super::widgets::choice_fill(
+                            .child(widgets::choice_fill(
                                 "mx-out",
                                 devices(&self.outputs),
                                 &current(&self.outputs),
@@ -294,7 +376,7 @@ impl Render for MixerView {
                                     })),
                             )
                             .child(label(st.tr("Microphone", "Microfone")))
-                            .child(super::widgets::choice_fill(
+                            .child(widgets::choice_fill(
                                 "mx-in",
                                 devices(&self.inputs),
                                 &current(&self.inputs),
@@ -311,12 +393,20 @@ impl Render for MixerView {
             .child(
                 h_flex()
                     .px_3()
-                    .py_2()
+                    .py_2p5()
                     .gap_2()
+                    .items_center()
                     .border_b_1()
-                    .border_color(theme.border)
-                    .child(Icon::new(Lucide::Volume2))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(t.mixer_title)),
+                    .border_color(colours.border)
+                    .child(widgets::chip(Lucide::Volume2, Hue::Sound, 28.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .font_family(look.title_font())
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(t.mixer_title),
+                    )
+                    .child(widgets::keys("Esc", cx)),
             )
             .child(body)
             .child(footer)
@@ -324,7 +414,7 @@ impl Render for MixerView {
 }
 
 pub fn toggle(cx: &mut App) {
-    let options = super::popup_options(380., 500., cx);
+    let options = super::popup_options(400., 520., cx);
     super::toggle(Popup::Mixer, options, cx, |window, cx| {
         cx.new(|cx| MixerView::new(window, cx))
     });

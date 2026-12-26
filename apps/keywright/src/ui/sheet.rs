@@ -10,8 +10,10 @@ use gpui_kit::*;
 use keywright_core::actions::{self, Group};
 use keywright_core::keyboard::Chord;
 
+use super::assets::Lucide;
+use super::theme::{self, Hue};
 use super::{Popup, widgets};
-use crate::win::app::Keywright;
+use crate::win::app::{self, Keywright};
 
 /// The sheet on screen was opened by holding Hyper.
 static HELD: AtomicBool = AtomicBool::new(false);
@@ -19,6 +21,7 @@ static HELD: AtomicBool = AtomicBool::new(false);
 pub struct Sheet {
     /// Opened by holding Hyper (closes on release) rather than on demand.
     auto: bool,
+    scroll: ScrollHandle,
     _sub: Option<Subscription>,
 }
 
@@ -38,30 +41,55 @@ impl Render for Sheet {
         let st = cx.global::<Keywright>();
         let entries = entries(st);
         let columns = arrange(&entries, columns_in(window.viewport_size().width));
+        let auto = self.auto;
         let block = |g: Group| {
             v_flex()
                 .gap_0p5()
                 .child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(t.primary)
-                        .child(g.label(st.lang)),
-                )
-                .children(entries.iter().filter(|e| e.0 == g).map(|(_, name, keys)| {
                     h_flex()
-                        .gap_2()
-                        .justify_between()
+                        .gap_1p5()
+                        .px_1p5()
+                        .pb_0p5()
+                        .items_center()
+                        .child(widgets::chip(icon_of(g), hue_of(g), 20.))
                         .child(
                             div()
-                                .flex_1()
-                                .min_w_0()
                                 .text_xs()
-                                .truncate()
-                                .child(name.clone()),
-                        )
-                        .child(widgets::keys(&keys.replacen("Hyper + ", "", 1), cx))
-                }))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(g.label(st.lang)),
+                        ),
+                )
+                .children(entries.iter().enumerate().filter(|(_, e)| e.0 == g).map(
+                    |(i, (_, name, keys, action))| {
+                        let action = action.clone();
+                        h_flex()
+                            .id(("key", i))
+                            .gap_2()
+                            .px_1p5()
+                            .rounded(theme::look(cx).small_radius())
+                            .justify_between()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_xs()
+                                    .truncate()
+                                    .child(name.clone()),
+                            )
+                            .child(widgets::keys(&keys.replacen("Hyper + ", "", 1), cx))
+                            // Opened on demand, a click runs the command.
+                            .when(!auto, |d| {
+                                d.cursor_pointer().hover(|d| d.bg(t.list_hover)).on_click(
+                                    move |_, _, cx| {
+                                        let action = action.clone();
+                                        cx.defer(move |cx| {
+                                            app::run_from_popup(Popup::Sheet, action, cx)
+                                        });
+                                    },
+                                )
+                            })
+                    },
+                ))
         };
         let columns: Vec<Div> = columns
             .into_iter()
@@ -93,32 +121,49 @@ impl Render for Sheet {
         let hint = if self.auto {
             st.tr("Release Hyper to close", "Solte o Hyper para fechar")
         } else {
-            st.tr("Esc to close", "Esc para fechar")
+            st.tr("Click runs · Esc closes", "Clique roda · Esc fecha")
         };
         super::frame(cx)
-            .p_4()
+            .px_4()
+            .py_3()
             .gap_3()
             .child(
                 h_flex()
                     .justify_between()
+                    .items_center()
                     .child(
-                        div()
-                            .text_lg()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(title),
+                        h_flex()
+                            .gap_2p5()
+                            .items_center()
+                            .child(widgets::logo(26.))
+                            .child(
+                                div()
+                                    .text_lg()
+                                    .font_family(theme::look(cx).title_font())
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(title),
+                            ),
                     )
                     .child(div().text_xs().text_color(t.muted_foreground).child(hint)),
             )
             .child(
                 div()
-                    .id("sheet-cols")
-                    .flex()
-                    .items_start()
-                    .gap_8()
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .children(columns),
+                    .child(
+                        div()
+                            .id("sheet-cols")
+                            .size_full()
+                            .flex()
+                            .items_start()
+                            .gap_6()
+                            .pr_3()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .children(columns),
+                    )
+                    .child(widgets::bar("sheet-bar", &self.scroll)),
             )
             .when_some(accents, |d, a| {
                 d.child(
@@ -131,7 +176,7 @@ impl Render for Sheet {
                             div()
                                 .text_xs()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(t.primary)
+                                .text_color(theme::look(cx).accent_text())
                                 .child(accents_title),
                         )
                         .child(div().text_sm().whitespace_normal().child(a)),
@@ -140,7 +185,8 @@ impl Render for Sheet {
     }
 }
 
-type Entry = (Group, String, String);
+/// Group, name, keys and the command itself.
+type Entry = (Group, String, String, String);
 
 const GROUPS: [Group; 9] = [
     Group::General,
@@ -154,7 +200,34 @@ const GROUPS: [Group; 9] = [
     Group::System,
 ];
 
-/// The shortcuts that work now, as (group, command, keys).
+fn icon_of(g: Group) -> Lucide {
+    match g {
+        Group::Clipboard => Lucide::Clipboard,
+        Group::Windows => Lucide::AppWindow,
+        Group::Text => Lucide::Type,
+        Group::Audio => Lucide::Volume2,
+        Group::Macros => Lucide::Play,
+        Group::Tools => Lucide::Wrench,
+        Group::Network => Lucide::Network,
+        Group::System => Lucide::Monitor,
+        _ => Lucide::Command,
+    }
+}
+
+fn hue_of(g: Group) -> Hue {
+    match g {
+        Group::Clipboard | Group::Text => Hue::Text,
+        Group::Windows => Hue::Windows,
+        Group::Audio => Hue::Sound,
+        Group::Macros => Hue::Macros,
+        Group::Tools => Hue::Files,
+        Group::Network => Hue::Network,
+        Group::System => Hue::Pc,
+        _ => Hue::Home,
+    }
+}
+
+/// The shortcuts that work now.
 fn entries(st: &Keywright) -> Vec<Entry> {
     // Shortcuts limited to another app don't apply here; one limited to
     // this app hides the everywhere one on the same keys.
@@ -177,7 +250,12 @@ fn entries(st: &Keywright) -> Vec<Entry> {
         .filter_map(|s| {
             let c = Chord::parse(&s.keys).ok()?;
             let group = actions::find(&s.action).map_or(Group::Tools, |a| a.group);
-            Some((group, st.action_label(&s.action), c.label()))
+            Some((
+                group,
+                st.action_label(&s.action),
+                c.label(),
+                s.action.clone(),
+            ))
         })
         .collect();
     entries.sort_by_key(|e| (e.0 as u8, e.1.to_lowercase()));
@@ -246,6 +324,7 @@ pub fn show(manual: bool, cx: &mut App) {
             });
             Sheet {
                 auto: !manual,
+                scroll: ScrollHandle::new(),
                 _sub: sub,
             }
         })

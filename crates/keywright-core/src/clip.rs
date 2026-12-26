@@ -125,6 +125,36 @@ pub struct Item {
     pub seen: Option<String>,
 }
 
+/// A copied text that is more than words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Special<'a> {
+    /// A web address on its own.
+    Link(&'a str),
+    /// A colour as in CSS (`#2dd4bf`), as 0xRRGGBB.
+    Colour(u32),
+}
+
+/// Reads a text that is only a web address or only a colour.
+pub fn special(text: &str) -> Option<Special<'_>> {
+    if text.len() > 2100 {
+        return None;
+    }
+    let t = text.trim();
+    if t.starts_with('#') {
+        return crate::look::parse_hex(t).map(Special::Colour);
+    }
+    let rest = ["https://", "http://"].iter().find_map(|s| {
+        t.get(..s.len())
+            .filter(|h| h.eq_ignore_ascii_case(s))
+            .map(|_| &t[s.len()..])
+    })?;
+    let plain = !rest.is_empty()
+        && !rest
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || c == '"');
+    plain.then_some(Special::Link(t))
+}
+
 impl Item {
     /// The text of the item: its own, or the one read from the image.
     pub fn any_text(&self) -> Option<&str> {
@@ -591,5 +621,31 @@ mod tests {
         assert_eq!(sensitive("call me at 3 pm"), None);
         assert_eq!(sensitive("1234567890123"), None);
         assert_eq!(sensitive("https://example.com/sk-not-a-key"), None);
+    }
+
+    #[test]
+    fn links_and_colours_are_told_apart_from_words() {
+        assert_eq!(
+            special(" https://example.com/a?b=1 \n"),
+            Some(Special::Link("https://example.com/a?b=1"))
+        );
+        assert_eq!(
+            special("HTTP://example.com"),
+            Some(Special::Link("HTTP://example.com"))
+        );
+        assert_eq!(special("#2F66EE"), Some(Special::Colour(0x2F66EE)));
+        for t in [
+            "",
+            "https://",
+            "see https://example.com",
+            "https://a.com\nhttps://b.com",
+            "file:///c:/windows",
+            "#notacolour",
+            "# title",
+            "2F66EE",
+            "água",
+        ] {
+            assert_eq!(special(t), None, "{t:?}");
+        }
     }
 }

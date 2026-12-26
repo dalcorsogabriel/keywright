@@ -7,13 +7,13 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use keywright_core::actions;
-use keywright_core::clip::Content;
+use keywright_core::clip::{Content, Special, special};
 use keywright_core::text::{TRANSFORMS, count};
 
 use super::theme::Hue;
@@ -348,30 +348,58 @@ impl ClipboardView {
                 let st = cx.global::<Keywright>();
                 let pt = st.pt();
                 let item = st.history.get(id)?;
-                let icon: Icon = match &item.content {
-                    Content::Text(_) | Content::Rich { .. } => Lucide::Type.into(),
-                    Content::Files(_) => IconName::Folder.into(),
-                    Content::Image { .. } => Lucide::Image.into(),
+                let special = item.content.text().and_then(special);
+                let icon: Icon = match (&item.content, special) {
+                    (_, Some(Special::Link(_))) => Lucide::Globe.into(),
+                    (Content::Text(_) | Content::Rich { .. }, _) => Lucide::Type.into(),
+                    (Content::Files(_), _) => IconName::Folder.into(),
+                    (Content::Image { .. }, _) => Lucide::Image.into(),
                 };
                 let active = row == self.selected;
+                let muted = if active {
+                    widgets::chosen_muted(cx)
+                } else {
+                    theme.muted_foreground
+                };
+                // A copied colour shows itself.
+                let mark = match special {
+                    Some(Special::Colour(c)) => div()
+                        .size(px(16.))
+                        .flex_shrink_0()
+                        .rounded(px(5.))
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(super::theme::hex(c))
+                        .into_any_element(),
+                    _ if active => icon.small().into_any_element(),
+                    _ => icon
+                        .small()
+                        .text_color(Hue::Text.icon(cx))
+                        .into_any_element(),
+                };
                 let el = h_flex()
                     .id(("c", row))
                     .w_full()
                     .gap_2()
                     .px_2()
                     .py_1p5()
-                    .rounded(px(8.))
-                    .when(active, |d| d.bg(theme.list_active))
-                    .hover(|d| d.bg(theme.list_hover))
+                    .items_center()
+                    .map(|d| {
+                        if active {
+                            widgets::chosen(d, cx)
+                        } else {
+                            widgets::not_chosen(d, cx).hover(|d| d.bg(theme.list_hover))
+                        }
+                    })
                     .child(
                         div()
                             .w(px(12.))
                             .flex_shrink_0()
                             .text_xs()
-                            .text_color(theme.muted_foreground)
+                            .text_color(muted)
                             .when(row < 9, |d| d.child(format!("{}", row + 1))),
                     )
-                    .child(icon.small().text_color(theme.muted_foreground))
+                    .child(mark)
                     .child(
                         div()
                             .flex_1()
@@ -381,13 +409,15 @@ impl ClipboardView {
                             .child(item.title()),
                     )
                     .when(item.pinned, |d| {
-                        d.child(Icon::new(Lucide::Pin).xsmall().text_color(theme.primary))
+                        d.child(Icon::new(Lucide::Pin).xsmall().when(!active, |i| {
+                            i.text_color(super::theme::look(cx).accent_text())
+                        }))
                     })
                     .child(
                         div()
                             .flex_shrink_0()
                             .text_xs()
-                            .text_color(theme.muted_foreground)
+                            .text_color(muted)
                             .child(ago(item.time, now, pt)),
                     )
                     .on_mouse_down(
@@ -466,6 +496,11 @@ impl ClipboardView {
             _ => Vec::new(),
         };
         let text = item.any_text().map(str::to_string);
+        let (link, colour) = match item.content.text().and_then(special) {
+            Some(Special::Link(l)) => (Some(l.to_string()), None),
+            Some(Special::Colour(c)) => (None, Some(c)),
+            None => (None, None),
+        };
         let mut meta = vec![ago(item.time, app::now_secs(), pt)];
         meta.extend(item.source.clone());
 
@@ -478,7 +513,7 @@ impl ClipboardView {
                     img(ImageSource::Image(image))
                         .max_w_full()
                         .max_h(px(250.))
-                        .rounded(px(6.))
+                        .rounded(super::theme::look(cx).small_radius())
                         .object_fit(ObjectFit::Contain),
                 ),
                 None => content.child(div().text_sm().text_color(theme.danger).child(tr(
@@ -527,6 +562,37 @@ impl ClipboardView {
                     count(s.lines, "line", "lines")
                 )
             });
+            if let Some(c) = colour {
+                let (r, g, b) = ((c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF);
+                let rgb = format!("rgb({r}, {g}, {b})");
+                let copy = rgb.clone();
+                content = content
+                    .child(
+                        div()
+                            .w_full()
+                            .h(px(120.))
+                            .rounded(super::theme::look(cx).small_radius())
+                            .border_1()
+                            .border_color(theme.border)
+                            .bg(super::theme::hex(c)),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(div().flex_1().text_sm().child(rgb))
+                            .child(
+                                Button::new("p-rgb")
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(Lucide::Copy)
+                                    .label(tr("Copy as RGB", "Copiar em RGB"))
+                                    .on_click(move |_, _, cx| {
+                                        super::menus::copy_text(copy.clone(), cx)
+                                    }),
+                            ),
+                    );
+            }
             content = content.child(self.selectable(id, text, cx));
             if s.chars > PREVIEW_CHARS {
                 content = content.child(widgets::muted(
@@ -596,6 +662,18 @@ impl ClipboardView {
                         .tooltip("Ctrl+C")
                         .on_click(move |_, _, cx| app::copy_clip(id, cx)),
                 )
+                .when_some(link, |d, l| {
+                    d.child(
+                        Button::new("p-open")
+                            .xsmall()
+                            .icon(IconName::ExternalLink)
+                            .label(tr("Open", "Abrir"))
+                            .on_click(move |_, _, cx| {
+                                shell::open_str(&l);
+                                cx.defer(|cx| super::close(Popup::Clipboard, cx));
+                            }),
+                    )
+                })
                 .when(rich, |d| {
                     d.child(
                         Button::new("p-plain")
@@ -747,7 +825,7 @@ impl Render for ClipboardView {
             .size_full()
             .pl_2()
             .pr_4()
-            .py_1();
+            .py_2();
             h_flex()
                 .flex_1()
                 .min_h_0()
@@ -785,19 +863,7 @@ impl Render for ClipboardView {
                 }),
             )
             .child(
-                h_flex()
-                    .p_2()
-                    .gap_2()
-                    .items_center()
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .child(widgets::chip(Lucide::Clipboard, Hue::Text, 26.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(Input::new(&self.input).appearance(false)),
-                    )
+                super::search_bar(Lucide::Clipboard, Hue::Text, &self.input, cx)
                     .when(paused, |d| {
                         d.child(
                             div()
