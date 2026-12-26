@@ -263,25 +263,6 @@ fn reg_string(key: &str, value: &str) -> String {
         .to_string()
 }
 
-/// Gives memory that was freed but kept for later back to Windows. The other
-/// programs can use it, and nothing in use is moved out to the disk.
-pub fn give_back_memory() {
-    use windows::Win32::System::Memory::{HeapOptimizeResources, HeapSetInformation};
-    // HEAP_OPTIMIZE_RESOURCES_INFORMATION: version 1, no flags.
-    let info = [1u32, 0];
-    // SAFETY: the information is the eight bytes announced; without a heap
-    // it applies to all of this process.
-    let r = unsafe {
-        HeapSetInformation(
-            None,
-            HeapOptimizeResources,
-            Some(info.as_ptr().cast()),
-            size_of_val(&info),
-        )
-    };
-    debug_assert!(r.is_ok());
-}
-
 /// "Transparency effects" is on in Windows' own settings.
 pub fn transparency() -> bool {
     use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};

@@ -715,23 +715,6 @@ fn start(
         st.send(Request::SetRing(ring_options(&st.settings)));
     }
     refresh_menu(cx);
-    // The last window took most of the memory with it; what the heap still
-    // holds goes back a moment later, unless another window opened.
-    cx.on_window_closed(|cx, _| {
-        if !cx.windows().is_empty() {
-            return;
-        }
-        cx.spawn(async move |cx| {
-            cx.background_executor().timer(Duration::from_secs(2)).await;
-            if cx.update(|cx| cx.windows().is_empty()) {
-                cx.background_executor()
-                    .spawn(async { system::give_back_memory() })
-                    .await;
-            }
-        })
-        .detach();
-    })
-    .detach();
     cx.on_app_quit(|cx| {
         shut_down(cx);
         async {}
