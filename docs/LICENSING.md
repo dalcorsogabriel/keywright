@@ -31,6 +31,7 @@
 | Velopack | MIT | ✅ |
 | Fluent UI System Icons | MIT | ✅ |
 | Lucide icons (via gpui-kit-assets) | ISC | ✅ |
+| Figtree, Sora (fonts, bundled) | OFL-1.1 (fonts are separate works embedded in the binary; the FSF lists it as free) | ✅ |
 
 - Enforcement: `cargo-deny` (`deny.toml`) fails CI on any license outside the allowlist. `cargo-about` generates `THIRD_PARTY_NOTICES.md` per release.
 - Apache-2.0 deps: we must keep their `NOTICE` contents in our notices file. `cargo-about` handles this.
@@ -69,7 +70,8 @@
 ## 5. Icons, fonts, trademarks
 - **Icons:** Fluent UI System Icons (MIT) and/or Lucide (ISC) are bundled.
   - **Segoe Fluent Icons** and **Segoe UI Variable** are Windows system fonts. We reference them by name at runtime and **never bundle** them (no clear redistribution license).
-  - The fallback font, if one is ever bundled, must be OFL (e.g., Inter).
+  - **Bundled letters (D-050):** Figtree (© 2022 The Figtree Project Authors) and Sora (© 2019 The Sora Project Authors), both SIL Open Font License 1.1, unmodified and under their own names. The OFL allows bundling with software of any licence as long as the copyright notice and licence go along: they are in `apps/keywright/assets/fonts/`, in `THIRD_PARTY_NOTICES.md` and linked from About. They are not sold on their own.
+  - The OFL lists no Reserved Font Name for either, and Keywright does not modify them anyway.
 - **Microsoft trademarks** (Windows, Fluent, Mica, PowerToys): descriptive use only ("for Windows 11", "Fluent-style"). No Microsoft logos.
 - **Other projects' names** (AltSnap, Espanso, EarTrumpet, Ditto, Everything): nominative use only ("imports Espanso configs", "inspired by AltSnap") in docs and the importer UI, never in our product name or branding.
 - **"Keywright":** open web and GitHub searches found no conflicting software (2026-12-13). ⚖️ **To do before public launch:** search EUIPO eSearch / TMview (classes 9 and 42), INPI Brasil and UIBM Italia.

@@ -371,6 +371,30 @@ Research inputs: [Phase A](docs/research/01-phase-a-modules-1-3.md), [Phase B](d
 - **Decision.** `SHCreateDataObject` + `SetData` (HGLOBAL) + `SHDoDragDrop` with the shell's default drop source; images also go out as a PNG file in a temp folder we clean. The drag runs from a spawned task, never inside a GPUI event handler, because the OLE drag loop pumps window messages (D-023).
 - **Why.** No custom `IDropSource` / `IDataObject` COM classes to maintain; the shell's objects already handle formats and cursors.
 
+## D-049 · The look is a setting, and every mix stays readable — `Accepted` (2026-12-26)
+
+- **Decision.** The look is data (`[look]` in `settings.toml`): background, two colours, letters, material, light, corners, movement and a few shapes, with eight ready-made styles. The user picked the default, "Aurora", from a page with every combination. All colours that carry text are computed in `keywright-core/src/look.rs` from those few choices and nudged until they reach the contrast of DESIGN.md §3; a unit test tries every background with every offered accent in light and dark. A high-contrast theme of Windows wins over all of it, and Windows' "Transparency effects" and "Animation effects" switches are followed.
+- **Dark by default.** New installations start dark. Files from before 0.6 that said "as in Windows" become dark once, because the look was designed there; files that chose light or dark keep their choice.
+- **Why.** Utilities are on screen all day and tastes differ. A few choices with checked results give more freedom than a list of themes and cannot end in grey on grey.
+- **Cost.** The background is drawn once and only the light under the mouse moves; nothing animates while nobody touches the app. A closed window costs nothing, as before.
+- **Revises.** D-046's brand colour and list of accents; DESIGN.md's Mica windows (still available as the style "Like Windows").
+
+## D-050 · Two letters come with the app — `Accepted` (2026-12-26)
+
+- **Decision.** Figtree (four weights) and Sora (two weights) are compiled into the exe, unmodified, under the SIL Open Font License 1.1; the licences are in the repository, in the notices of each release and linked from About. Any installed letter can be chosen instead.
+- **Why.** The chosen look depends on them and they are not part of Windows. 0.25 MB. They are registered for this process only; nothing is installed.
+- **Revises.** DESIGN.md §4 ("none are bundled").
+
+## D-051 · Home measures only while it is on screen — `Accepted` (2026-12-26)
+
+- **Decision.** The live blocks read counters Windows already keeps (bytes per adapter, volume, battery, memory) once a second while the Home page is visible, and stop when it is minimized, closed or another page is open. The delay to the internet needs a ping to a server outside, so it is a separate switch, off by default.
+- **Why.** A dashboard that keeps working behind closed doors is what makes utilities slow, and "nothing leaves the PC unless you ask" stays true.
+
+## D-052 · The light at the edges is four click-through windows — `Accepted` (2026-12-26)
+
+- **Decision.** While Hyper is held, a thread of its own draws four layered windows along the edges of the screen in use, about 130 ms after the key went down, and removes them after it is released. The mouse goes through them, they never take the focus, and they stay away from full-screen apps. A switch turns them off, and then the thread does not exist.
+- **Why.** Hyper is a mode, and a mode should be visible. The keyboard thread only posts a message, so typing is never delayed by drawing. One full-screen window would cost several times the memory.
+
 ## D-048 · Network tools are part of the app, and run only while you look — `Accepted` (2026-12-24)
 
 - **Decision.** Route, ping, DNS, ports, watch and subnet live in one window with one tab each, next to the addresses and the connection test (D-038). They use Windows' own ICMP calls, which need no administrator rights, and plain sockets. A measurement starts with a click or a command and ends with Stop or when the window closes; another tab does not interrupt it. Port tests take at most 64 ports of one host per run. Watching servers is the only thing that runs by itself: off by default, only for targets the user typed, at most 30, every 15 s or slower, and silent while the PC is offline.

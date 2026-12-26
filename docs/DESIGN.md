@@ -1,140 +1,104 @@
-# Keywright design language (Phase D)
+# Keywright design language
 
-> Status: v1 · 2026-12-13. Tokens below are the source of truth. `keywright-ui` maps them onto the gpui-component theme. Contrast pairs were computed (WCAG 2.1); see §3.
+> Status: v2 · 2026-12-26 (v1 was the native Windows look of 0.1–0.5; it lives on as the style "Like Windows"). The source of truth for colours is `crates/keywright-core/src/look.rs`; `apps/keywright/src/ui/theme.rs` maps it onto the component library and `ui/widgets.rs` holds the shared pieces.
 
 ## Summary
 
-- **Look:** calm, native, fast. Windows 11 (Fluent 2, Mica), with more care for density, typography and motion than typical utilities.
-- **Identity:** brand colour **Key blue** and a keycap icon (since 0.5, D-046; before that a copper called Teak). The user can choose Windows' own accent or one of five.
-- **Built for 1366×768:** 880×600 settings window, automatic compact mode, small popups anchored to the cursor.
+- **Look:** "Aurora": glass surfaces over soft light, dark first, one gradient of two colours for what matters.
+- **The user's choice:** eight ready-made styles, or any mix of background, colours, letter, material, light, corners, movement and shapes. Every mix is checked for contrast by a unit test (D-049).
+- **Identity:** the keycap icon, drawn in the two colours of the look.
+- **Built for 1366×768:** the settings window is 1080×700; the menu shrinks to icons and rows stack when there is less room.
 - **Keyboard first:** everything is in the command palette (Hyper+Space), focus is always visible and Esc closes everything.
-- **Accessible:** AA contrast checked, Windows high contrast, Narrator and reduced motion.
+- **Accessible:** AA contrast checked, Windows high contrast wins over the look, Narrator names, Windows' animation and transparency switches are followed.
 
 ## 1. Principles
 
-1. **Quiet chrome, loud content.** Neutral surfaces; color only for state (accent, recording, danger).
-2. **Native first.** Mica/Acrylic, Segoe UI Variable, Windows accent and the light/dark setting, Win11 corner radii. A Keywright window should look like it shipped with Windows, only sharper.
-3. **Keyboard first, mouse friendly.** Every action is a verb in the palette. Every list has type-to-filter. Every popup closes with Esc and returns focus to where it came from.
-4. **Glanceable in under 100 ms.** Popups open in place (near the caret or cursor) with content ready. No spinners for local data.
-5. **Small-screen respectful.** Designed at 1366×768 at 100% scale (720 px of usable height above the taskbar) and scales up, not down.
-6. **Honest feedback.** Recording, pausing, conflicts and elevated-window limits are always visible and explained in plain words.
+1. **Colour means something.** The gradient marks what is chosen, on or running. Red is only for trouble and recording. Each part of the app has its own tone between the two colours.
+2. **Show, then tell.** Live numbers, drawings and icons first; one short line; the full explanation behind an ⓘ or in the panel beside the page (D-046).
+3. **Keyboard first, mouse friendly.** Every action is a verb in the palette. Lists filter while typing. Popups close with Esc and return the focus.
+4. **Glanceable in under 100 ms.** Popups open with their content ready. No spinners for local data.
+5. **Still when nobody touches it.** Movement answers the user; nothing loops, except the beating dot of a recording.
+6. **Honest feedback.** Recording, pausing, conflicts and limits are always visible and explained in plain words.
 
 ## 2. Materials
 
-| Surface | Material | Fallback (transparency off, battery saver, Win10) |
+| Surface | Material | When Windows' transparency is off |
 |---|---|---|
-| Settings window | **Mica** (`WindowBackgroundAppearance::MicaBackdrop`) | `bg.base` solid |
-| Popups: palette, clipboard, mixer, shelf | **Acrylic** (DWM transient backdrop) with `layer` tint | `layer` solid |
-| Overlays: snap preview, zones, recording pill | Layered window, no backdrop; own fill | same |
-| Cards / groups inside windows | `layer` (semi-opaque over Mica) | solid |
+| Settings, Network, shelf | Blurred backdrop, the look's background at 100 − see-through %, the drawing (aurora, horizon, grid) on it | Solid |
+| Popups | The same, with a little less see-through | Solid |
+| Cards | Glass: a lighter layer with a bright line at the top and a soft glow outside | Solid card |
+| Notices, ring, recording pill | Solid on a transparent window, glow around | same |
+| Edges while Hyper is held | Layered click-through windows (D-052) | same |
 
-Text never sits on a raw backdrop. It always has a `layer` fill under it, so contrast is guaranteed whatever the wallpaper.
+See-through stops at 60 % (default 20 %), and what is behind is always blurred by Windows, so text stays readable on most wallpapers. On a very busy one, less see-through helps.
 
-## 3. Color tokens
+## 3. Colour
 
-The **accent** follows the Windows accent color by default (read from the system; updates live). The Keywright brand accent **Key blue** is used for the app icon, for marketing, and as the accent when the user picks "Keywright" in Appearance.
+A look gives three colours (window, card, text) per mode, a main colour and a second one. The rest is computed:
 
-| Token | Light | Dark | Use |
+- **Accent as text** is moved towards the text colour until it reaches 4.5:1 on the card.
+- **Text on the gradient** is black or white, whichever has more contrast over both ends.
+- **Muted text** is a mix of text and card that keeps 4.5:1.
+- **Trouble, warning, good** keep their hue away from the accent, so a red accent does not look like an error.
+- **Parts of the app** take steps between the two colours, a hue each, or only the accent.
+
+`every_choice_reads_well` tries all backgrounds with all offered accents in both modes. Colours the user types go through the same rules.
+
+High-contrast themes of Windows replace all of it with the system colours.
+
+## 4. Letters
+
+**Figtree** for text and **Sora** for titles, bundled under the OFL (D-050); any installed letter can be chosen. Monospace: **Cascadia Mono**. Numbers that change use tabular figures. Sizes follow the text-size setting (90–125 %).
+
+| Style | Size | Weight | Use |
 |---|---|---|---|
-| `bg.base` | `#F3F3F3` | `#202020` | Window background when Mica is off |
-| `layer` | `#FFFFFF` (≈80% over Mica) | `#2B2B2B` (≈80%) | Cards, popups, lists |
-| `layer.alt` | `#F9F9F9` | `#323232` | Hover rows, secondary panels |
-| `stroke.subtle` | `#E5E5E5` | `#3A3A3A` | Card borders, dividers |
-| `stroke.control` | `#8A8A8A` | `#9A9A9A` | Input borders, toggles (≥3:1 vs layer) |
-| `text.primary` | `#1B1B1B` | `#FFFFFF` | Body text |
-| `text.secondary` | `#5C5C5C` | `#C8C8C8` | Descriptions, hints, shortcuts |
-| `text.disabled` | `#A0A0A0` | `#787878` | Disabled (exempt from contrast) |
-| `accent` (Key blue) | `#2B5FE3` | `#8CAEFF` | Links, selection, focus fills, primary buttons |
-| `on.accent` | `#FFFFFF` | `#10141C` | Text on accent fills |
-| `success` | `#0F7B0F` | `#6CCB5F` | Saved, connected |
-| `warning` | `#8A5300` | `#FCE100` | Conflicts, degraded (Everything missing) |
-| `danger` | `#B3261E` | `#FF99A4` | Errors, destructive actions |
-| `recording` | `#C42B1C` fill + `#FFFFFF` text | same | Macro recording pill and tray dot |
-| `focus.ring` | `#1B1B1B` outer / `#FFFFFF` inner | inverse | 2 px focus ring |
+| Caption | 12 | 400 | Hints, metadata |
+| Body | 14 | 400 | Rows, lists |
+| Strong | 14 | 600 | Names, chosen items |
+| Number | 27 | 600 | Live numbers |
+| Title | 26 (setting) | 600 | Page titles |
 
-**Verified contrast (WCAG 2.1):**
-- Light theme:
-  - `text.primary`: 17.2:1 on `layer`, 15.5:1 on `bg.base`
-  - `text.secondary`: 6.7:1 / 6.0:1
-  - `accent` text: 5.5:1 / 4.9:1
-  - `on.accent` on accent: 5.5:1
-  - `stroke.control`: 3.45:1
-  - `danger` 6.5:1, `success` 5.4:1, `warning` 6.3:1
-  - recording pill: 5.7:1
-- Dark theme:
-  - `text.primary`: 14.2:1 / 16.3:1
-  - `text.secondary`: 8.5:1 / 9.7:1
-  - `accent` text: 6.5:1 / 7.5:1
-  - `on.accent` on accent: 8.4:1
-  - `stroke.control`: 5.0:1
-  - `danger` 7.0:1, `success` 7.0:1, `warning` 10.7:1
-- When the **system accent** is used, Keywright picks the light/dark variant of it that reaches ≥4.5:1 against `layer`. Windows itself provides such variants (AccentLight1–3, AccentDark1–3).
-- **High contrast themes**: all tokens map to system colors (`COLOR_WINDOW`, `COLOR_WINDOWTEXT`, `COLOR_HIGHLIGHT`, `COLOR_HOTLIGHT`…). Backdrops, shadows and decorative fills are disabled.
+## 5. Icons
 
-## 4. Typography
+- **Lucide** (ISC), as an SVG subset, in a soft tile, a full tile or as plain lines.
+- **App icon / logo:** a **keycap** with a K. Drawn in code at every size (`keywright-core/src/icon.rs`, `widgets::logo`). Tray icon: the same drawing, grey when paused.
 
-Fonts: **Segoe UI Variable** (Text optical size below 20 px, Display above), falling back to Segoe UI. Monospace: **Cascadia Mono** falling back to Consolas. All are system fonts and none are bundled (see LICENSING §5). Windows "Text size" accessibility scaling is honored.
+## 6. Shape and room
 
-| Style | Size / line | Weight | Use |
-|---|---|---|---|
-| Caption | 12 / 16 | 400 | Shortcut hints, metadata, timestamps |
-| Body | 14 / 20 | 400 | Default text, list rows |
-| Body strong | 14 / 20 | 600 | Labels, selected items |
-| Body large | 18 / 24 | 400 | Palette input text |
-| Subtitle | 20 / 28 | 600 | Section headers in settings |
-| Title | 28 / 36 | 600 | Page titles (settings only) |
-
-Key caps (shortcut hints) use Caption in a 1 px `stroke.subtle` box with 4 px radius, e.g. `⇪ Hyper` `Space`.
-
-## 5. Iconography
-
-- **Fluent UI System Icons** (MIT), *Regular* at 16/20 px, *Filled* for the selected or active state. Bundled as an SVG subset.
-- Module icons: Keyboard (keys), Record (macros), Window (windows), Clipboard (clipboard), TextExpand (expansion), Speaker (audio), Tray (shelf), Search (Everything).
-- **App icon / logo:** a blue **keycap** seen slightly from above, with a white K. Drawn in code (`keywright-core/src/icon.rs`) at every size.
-  - Tray icon: the same drawing, grey when paused.
-
-## 6. Spacing, shape, elevation
-
-- **4 px grid.** Common steps 4, 8, 12, 16, 24, 32.
-- **Radii:** 4 px controls; 8 px cards, popups and overlays (Win11 window radius).
-- **Control heights:** 32 px standard; 24 px in **compact density**. Compact turns on automatically when the work area is under 800 px tall, or by user choice.
-- **Elevation:** popups use Windows' shadow (DWM) plus a 1 px `stroke.subtle` border. No custom drop shadows inside windows.
-- **Targets:** at least 32×32 px for mouse (24 in compact) and always reachable by keyboard.
+- 4 px grid. Corners follow one setting: cards use it whole, controls about half, key caps a third.
+- Popups keep 8 px at the window edge, as Windows rounds them.
+- Targets: at least 28×28 px for the mouse, all reachable by keyboard.
 
 ## 7. Layout at 1366×768
 
-| Surface | Size | Placement |
+| Surface | Size | Place |
 |---|---|---|
-| Settings window | 880×600 default, min 640×480 | Centered; remembers position |
-| Settings navigation | 220 px rail with icon + label; collapses to a 48 px icon rail below 760 px width | Left |
-| Command palette (Hyper+Space) | 560 px wide, max 8 rows visible (≈ 420 px) | Upper third of the active monitor |
-| Clipboard (Hyper+V) | 420×480 | Next to the text caret, else near the cursor; kept on-screen |
-| Mixer (Hyper+M) | 360 px wide, auto height | Above the tray area |
-| Shelf | 96 px wide strip, expands to 280 px on hover/drag | Screen edge chosen by the user |
-| Recording pill | auto width, 32 px high | Top center of the monitor with the cursor |
-| Snap preview | Target rectangle, inset 4 px | Over the destination zone |
+| Settings | 1080×700, down to 440×380 | Centred. Menu floats on the left; drawing on the right from 690 px of page |
+| Command palette | 800×460 | Upper third; list left, explanation right |
+| Clipboard | 860×500 | Centre or next to the pointer (setting) |
+| File search | 700×440 | Upper third |
+| Mixer | 400×520 | Upper third |
+| Shortcut sheet | up to 1200 wide, as tall as needed | Centre |
+| Mouse ring | 372 px, bubbles of 60 | Around the pointer |
+| Notices | island 48 px high | Top centre, under the recording pill; or bottom |
 
-## 8. Motion
+## 8. Movement
 
-| Token | Duration | Easing | Use |
+| Setting | Opening | Hover | Pages |
 |---|---|---|---|
-| `motion.fast` | 83 ms | decelerate `cubic-bezier(0.1, 0.9, 0.2, 1)` | Hover, press, toggle thumb |
-| `motion.normal` | 167 ms | decelerate | Popup enter (fade + 8 px slide from the anchor) |
-| `motion.exit` | 83 ms | accelerate `cubic-bezier(0.7, 0, 1, 0.5)` | Popup exit (fade only) |
-| `motion.gentle` | 250 ms | decelerate | Snap preview moving between zones, page transitions |
+| Fluid | blocks slide in one after the other, 220 ms | light follows the mouse | slide |
+| Subtle | fade, 120 ms | — | fade |
+| None (also when Windows says so) | at once | — | at once |
 
-- Animations run at the display refresh rate (GPUI).
-- When **Windows "Animation effects" is off** (GPUI `App::reduce_motion`), everything is instant and the recording pill stops pulsing.
-- Exits are always faster than entrances. Nothing waits on an animation to accept input.
+Nothing waits for an animation to accept input, and closing is always immediate.
 
 ## 9. Interaction patterns
 
-- **Command palette:** the universal entry point. Fuzzy search across every module verb, setting and recent item. Each row shows its shortcut. `Enter` runs, `→` opens details, `Esc` closes.
+- **Command palette:** the universal entry point. Fuzzy search across every module verb, setting and recent item. Each row shows its shortcut and the right side explains the chosen one. `Enter` runs, `Esc` closes.
 - **Shortcut recorder:** to set a shortcut, press it. Keywright shows it as key caps and immediately shows conflicts (Windows, PowerToys, AHK, the user's reserved list) inline, with a "Use anyway" option.
-- **Layer editor:** an on-screen keyboard in the user's layout (ABNT2 first, US, IT). Shows each key's binding on the selected layer; click or arrow to a key and press the new binding.
-- **Settings pages:** one module per page. Top: on/off switch, one-line description, primary shortcut. Then grouped cards. "Open TOML" in each page header for power users.
+- **Settings pages:** what a section is for, one or more cards with a name and a control per row, and the shortcuts of that section at the end. The drawing on the right follows the mouse.
 - **Empty states:** one sentence plus one primary action (e.g., "Everything is not running. [How to install]").
-- **Toasts:** bottom-right, max one at a time, 4 s, never for routine actions.
+- **Notices:** one island at a time, 1.5 s (longer for longer texts), clicks go through it. Windows notifications only for things that happen on their own (a server down, an update).
 
 ## 10. Accessibility checklist (per component)
 

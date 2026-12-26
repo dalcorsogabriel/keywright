@@ -83,6 +83,11 @@ jobs:
           cargo about generate --workspace -c about.toml -o THIRD_PARTY_NOTICES.md .github/release/notices.hbs
           if ($LASTEXITCODE -ne 0) { throw 'cargo about generate failed' }
           if ((Get-Item THIRD_PARTY_NOTICES.md).Length -lt 2000) { throw 'notices look empty' }
+          # The bundled letters are not crates: their licence goes along (D-050).
+          foreach ($f in 'FIGTREE', 'SORA') {
+            $text = Get-Content "apps/keywright/assets/fonts/LICENSE-$f" -Raw
+            Add-Content THIRD_PARTY_NOTICES.md "`n## Font: $f`n`n``````text`n$text`n``````"
+          }
       - name: Pack
         if: steps.v.outputs.skip != 'true'
         shell: pwsh

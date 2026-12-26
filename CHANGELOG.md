@@ -2,6 +2,44 @@
 
 All notable changes to Keywright. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+- A new look: glass surfaces over soft light, a gradient of two colours,
+  larger titles and new letters.
+- **Appearance** page (Settings → Settings → Appearance): eight ready-made
+  styles, or your own mix of background, main and second colour (any colour),
+  letter (any installed one), text size, material, see-through, corners,
+  movement, icons and charts. The light that follows the mouse and the light
+  along the edges of the screen while Hyper is held can be turned off. A style
+  can be copied as one line of text and pasted on another PC.
+- Home shows what is happening now: connection and speed, the latest copies,
+  volume of the apps that play, macros, window zones, the shelf and this PC.
+- Settings: a drawing next to each page shows what the option under the mouse
+  does.
+- Palette: the right side explains the chosen command, shows its keys and
+  leads to where they are changed.
+- Route: the way drawn as circles; click one for its numbers, its history and
+  what you can do with it (ping, name, watch, copy). The table is still there.
+- "Switch between light and dark" as a command, so it can have a shortcut.
+- Clipboard: a copied colour shows itself and can be copied as RGB; a copied
+  link has an Open button.
+- Mixer: the mouse wheel over a slider moves it.
+- File search: scrollbar, the list follows the arrows, and a result can be
+  dragged out to another app.
+- Shortcut sheet: opened on demand, a click runs the command.
+
+### Changed
+- Notices are a small island at the top of the screen (or at the bottom) that
+  lets clicks through.
+- The mouse ring is made of round buttons with the name in the middle.
+- Settings files from before 0.6 that followed Windows' light or dark mode
+  start in dark, the colours the new look was made for. One click on the sun
+  or moon in the settings changes it.
+
+### Fixed
+- The preview of a window zone kept its first colour after the accent changed.
+
 ## 0.5.0 — 2026-12-24 (preview)
 
 ### Added

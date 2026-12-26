@@ -1254,10 +1254,36 @@ impl SettingsView {
                             "O Keywright é código aberto e funciona com outras ferramentas sem incluí-las: Everything (voidtools) para busca de arquivos, e arquivos do Espanso podem ser importados. Esses nomes pertencem aos donos; o Keywright não tem ligação com eles. Trocar a saída de áudio padrão usa uma interface não documentada do Windows que uma atualização pode mudar.",
                         ),
                         cx,
-                    )),
+                    ))
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .child(
+                                div().flex_1().child(widgets::muted(
+                                    tr(
+                                        p,
+                                        "Letters: Figtree and Sora, under the SIL Open Font License.",
+                                        "Letras: Figtree e Sora, sob a SIL Open Font License.",
+                                    ),
+                                    cx,
+                                )),
+                            )
+                            .child(
+                                Button::new("ab-licences")
+                                    .ghost()
+                                    .small()
+                                    .icon(Lucide::ExternalLink)
+                                    .label(tr(p, "Licences", "Licenças"))
+                                    .on_click(|_, _, _| shell::open_str(LICENCES)),
+                            ),
+                    ),
             )
     }
 }
+
+const LICENCES: &str =
+    "https://github.com/dalcorsogabriel/keywright/tree/main/apps/keywright/assets/fonts";
 
 fn layout_name(l: &str, p: bool) -> String {
     match l {

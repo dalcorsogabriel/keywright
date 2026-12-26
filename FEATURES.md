@@ -22,13 +22,15 @@ To request a feature, add a line under "Requests".
 - ✅ Crash safety: a panic or crash writes `crash-report.txt` and exits cleanly; the next start offers to open it
 - ✅ Encrypted local storage (XChaCha20-Poly1305, key wrapped by DPAPI); CI checks a secret is not readable in the vault
 - ✅ Window icon and tray icon from one embedded resource
-- 🔧 Settings window: ten sections (Home, Keyboard, Text, Windows, Macros, Audio, Files, Network, This PC, Settings) with tabs, Mica, light/dark/system, accent colour, English/Portuguese; explanations behind an ⓘ or always shown (D-046). CI opens every page
+- 🔧 Settings window: ten sections (Home, Keyboard, Text, Windows, Macros, Audio, Files, Network, This PC, Settings) with tabs, in a menu that floats on the left or right or shows only icons; English/Portuguese; a drawing beside the page shows what the option under the mouse does, or an ⓘ explains it when there is no room (D-046). CI opens every page
+- 🔧 Appearance page: eight ready-made styles, 12 backgrounds, any main and second colour, letters, text size, glass, corners, movement, icons, charts, notices; a style travels as one line of text (D-049). *Contrast of every offered mix unit-tested; CI shows four of them*
+- 🔧 Light that follows the mouse over cards, light along the screen edges while Hyper is held (D-052); both can be turned off. *CI counts the four windows of the light*
 - 🔧 Responsive layout: icon-only sidebar under 760 px, rows stack instead of cutting text; works at 1366×768 and down to 440×380
-- 🔧 Home: status alerts (engine not running, crash report, config error, keyboard problems, paused, servers down), tiles that open the main tools, module switches
+- 🔧 Home: status alerts (engine not running, crash report, config error, keyboard problems, paused, servers down) and live blocks: connection and speed, latest copies (click to copy, can be hidden), sound of the playing apps, macros, window zones, shelf (drop files on it), battery, processor and memory; switches of all modules. Measures only while visible (D-051)
 - 🔧 Coexistence hints: warns when AltSnap, Espanso, PowerToys Keyboard Manager, Kanata or KMonad run alongside the module that overlaps them; informs about AutoHotkey, Ditto, CopyQ, FancyZones (process names only, read locally)
-- 🔧 Command palette (Hyper+Space): launchers, actions with their keys, macros, snippets, settings pages, Start-menu apps; inline calculator (Enter copies the result)
+- 🔧 Command palette (Hyper+Space): launchers, actions with their keys, macros, snippets, settings pages, Start-menu apps; inline calculator (Enter copies the result); the right side explains the chosen command and leads to its shortcut
 - 🔧 Backup export/import (one file, not encrypted so another PC can read it; the page says so), reset settings, open config folder, copy diagnostic info
-- 🔧 On-screen notices (OSD) for volume, pause, copy and errors; cheat sheet overlay (Hyper+/)
+- 🔧 On-screen notices for volume, pause, copy and errors: an island at the top or bottom that lets clicks through; shortcut sheet (Hyper+/, or hold Hyper), where a click runs the command
 - 📋 First-run tour
 - 🔧 Profiles: save the current settings under a name (Work, Home…) and switch from General, the palette or a shortcut; snippets, macros and history are shared. CI switches to a profile file and checks it applied
 - 📋 Input inspector (live keys, matched rules, latency)
@@ -96,6 +98,7 @@ To request a feature, add a line under "Requests".
 - 🔧 Copy a part: select text in the preview, Ctrl+C copies only that
 - 🔧 Images are found by the text in them, read by Windows' OCR in the background (D-047); can be turned off
 - 🔧 Scrollbars always visible in the list and the preview
+- 🔧 A copied colour (`#2dd4bf`) shows itself and can be copied as RGB; a copied link can be opened. *Recognition unit-tested*
 - ❌ Win+V takeover. Windows reserves Win+V; overriding it needs a keyboard hook trick that breaks when Windows updates. Keywright uses Hyper+V and leaves Win+V to Windows (D-021). Revisit only if a supported way appears.
 - 💡 Ditto/CopyQ importers, sync between PCs (would break "everything local"; not planned)
 
@@ -116,6 +119,7 @@ To request a feature, add a line under "Requests".
 - 🔧 Mixer footer: pick the output device; microphone mute and microphone device
 - 🔧 Media keys as actions (play/pause, next, previous), so they can be bound to Hyper shortcuts
 - 🔧 Microphone mute (Hyper+X), cycle default output or microphone, "Make default" in settings. Switching the default device uses an undocumented Windows interface (D-026); it may stop working after a Windows update, and Keywright then reports an error instead of crashing
+- 🔧 Mouse wheel over a slider of the mixer moves it
 - 🔧 Right-click an app in the mixer: mute, only this app, unmute all, 100 / 75 / 50 / 25 %
 - 🔧 Device labels in the mixer footer no longer wrap; the device menu shrinks instead
 - 🔧 Lower other sounds during calls (on by default): while a program uses the microphone, other programs drop to 30% of their volume (setting) and come back when it stops; sounds started during the call are lowered too; a volume you change meanwhile is left alone. Checks session state every 2 s, never audio. The calling program's own sounds are not lowered (a call in a browser tab leaves that browser's other tabs as they are). *Needs a real microphone; the CI machine has none*
@@ -133,6 +137,7 @@ To request a feature, add a line under "Requests".
 ## 8 · Search (Everything)
 - ✅ Detects whether Everything runs; otherwise shows a link to voidtools.com (never bundled)
 - 🔧 Search popup over Everything's IPC: open, show in folder, copy path. *Reply parser unit-tested; live search needs Everything installed.*
+- 🔧 Drag a result out to another app or folder
 - 🔧 Right-click a result: open, open with, show in folder, terminal here, copy path / name / file, add to the shelf, properties
 
 ## 9 · Network (Hyper+W, "Keywright Network" in the Start menu, or Settings → Network)
@@ -142,7 +147,7 @@ machine itself.
 - 🔧 One window with tabs (Ctrl+1…7): Overview, Route, Ping, DNS, Ports, Watch, Subnet. Nothing runs after it closes (D-048)
 - 🔧 Overview: each adapter with status, IPv4/IPv6 and prefix, gateway, DNS, MAC; click a value to copy it. Public IP on request (D-035)
 - ✅ Connection test (Hyper+Shift+W): adapter and Wi-Fi signal, router, internet, DNS, web; one sentence says where the problem is (D-038). *Verdicts unit-tested*
-- 🔧 Route: every hop with delay, average, jitter, loss and recent probes, live; one sentence says where it gets worse; IPv4 and IPv6; copy as text; owner of each hop as an option. *Statistics and verdicts unit-tested*
+- 🔧 Route as a path of circles (click one for its history, ping, name, watch, copy) or as a table: every hop with delay, average, jitter, loss and recent probes, live; one sentence says where it gets worse; IPv4 and IPv6; copy as text; owner of each hop as an option. *Statistics and verdicts unit-tested*
 - 🔧 Ping by ICMP or to a TCP port, with a live chart
 - 🔧 DNS questions (ten types), over UDP and then TCP when the answer is cut, to this PC's servers, a known one or your own. *Parser tested with hostile input*
 - 🔧 Ports: test up to 64 ports of a host; TCP and UDP listeners of this PC with program and PID, filter, right-click menu

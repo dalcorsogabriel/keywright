@@ -126,7 +126,7 @@ jobs:
             [void](T 'run', 'settings.page:home'); Start-Sleep 3
             $set = [W]::GetForegroundWindow()
             [void][W]::MoveWindow($set, 120, 60, 1120, 760, $true); Start-Sleep 2
-            foreach ($pg in 'home', 'shortcuts', 'keyboard', 'windows', 'clipboard', 'snippets', 'audio') {
+            foreach ($pg in 'home', 'look', 'shortcuts', 'keyboard', 'windows', 'clipboard', 'snippets', 'audio') {
               [void](T 'run', "settings.page:$pg"); Start-Sleep 2
               [W]::SetCursorPos($screen.Width - 5, $screen.Height - 60) | Out-Null
               GrabWin $set "$theme-settings-$pg"
