@@ -410,6 +410,7 @@ Research inputs: [Phase A](docs/research/01-phase-a-modules-1-3.md), [Phase B](d
 
 - **Decision.** Ping, route and the delay on Home stop after their window has been minimized or on another virtual desktop for 5 minutes; the time can be changed or turned off. Results stay on screen with a note and "Start again"; Home goes on by itself when it is seen again. A window merely covered by another one still counts as seen. While nobody can see it, no window is redrawn. Watched servers are not affected: working unattended is their purpose.
 - **Why.** A forgotten ping sends packets to somebody else's server for days and keeps a laptop from resting. Someone who wants a long test can choose "Never".
+- **Open windows rest too.** A window is drawn when something in it changes. Changing the app's state tells every window, so periodic work reads first and writes only what is different; CI measures each page of the settings while nobody touches it.
 - **Revises.** D-048 (a measurement ended only with Stop or by closing the window).
 
 ## D-056 · Windows come back where they were — `Accepted` (2026-12-26)
