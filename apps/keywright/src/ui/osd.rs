@@ -27,7 +27,8 @@ const HEIGHT: f32 = 48.;
 struct OsdState {
     text: String,
     level: Option<f32>,
-    wide: bool,
+    /// Where the window is: the wide one or not, at the top or not.
+    spot: (bool, bool),
     generation: u64,
 }
 
@@ -171,16 +172,16 @@ fn open(text: String, level: Option<f32>, cx: &mut App) {
     }
     let chars = text.chars().count();
     let wide = chars > SHORT || (level.is_some() && chars > 12);
-    let was_wide = cx.try_global::<OsdState>().is_some_and(|o| o.wide);
-    if wide != was_wide {
-        // Another width means another place: a new window.
+    let spot = (wide, theme::look(cx).cfg.notices == "top");
+    if cx.try_global::<OsdState>().is_some_and(|o| o.spot != spot) {
+        // Another place: a new window.
         super::close(Popup::Osd, cx);
     }
     let show_for =
         SHOW_FOR + Duration::from_millis(45 * chars.saturating_sub(SHORT).min(60) as u64);
     let generation = {
         let st = cx.default_global::<OsdState>();
-        st.wide = wide;
+        st.spot = spot;
         st.text = text;
         st.level = level;
         st.generation += 1;
