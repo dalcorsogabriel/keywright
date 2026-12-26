@@ -131,7 +131,9 @@ jobs:
               [W]::SetCursorPos($screen.Width - 5, $screen.Height - 60) | Out-Null
               GrabWin $set "$theme-settings-$pg"
             }
-            [void](T 'run', 'settings.page:home'); Start-Sleep 2
+            # Home again, long enough for its chart to fill.
+            [void](T 'run', 'settings.page:home'); Start-Sleep 45
+            GrabWin $set "$theme-settings-home"
 
             # Palette over the settings window, with a sum.
             $before = [W]::Windows([uint32]$p.Id)
