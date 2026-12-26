@@ -820,7 +820,9 @@ struct InCall {
 /// While a program uses the microphone, keeps the other programs lower;
 /// gives their volume back when the call ends or the option is turned off.
 fn call_tick(cx: &mut App) {
-    let st = cx.global_mut::<Keywright>();
+    // Only looked at: `global_mut` makes every open window draw itself, and
+    // most of the time nothing is different from two seconds ago.
+    let st = cx.global::<Keywright>();
     let on = st.settings.audio.enabled && st.settings.audio.duck_calls && !st.paused;
     let apps = if on {
         audio::capturing_apps()
@@ -828,6 +830,19 @@ fn call_tick(cx: &mut App) {
         Vec::new()
     };
     let level = f32::from(st.settings.audio.duck_level.min(100)) / 100.0;
+    // Sounds that start during a call are lowered too.
+    let more = match &st.in_call {
+        None if apps.is_empty() => return,
+        Some(call) if !apps.is_empty() => {
+            let more = audio::duck(&apps, level, &call.ducked);
+            if more.is_empty() && call.apps == apps {
+                return;
+            }
+            more
+        }
+        _ => Vec::new(),
+    };
+    let st = cx.global_mut::<Keywright>();
     let msg = match (st.in_call.as_mut(), apps.is_empty()) {
         (None, true) => None,
         (None, false) => {
@@ -848,8 +863,6 @@ fn call_tick(cx: &mut App) {
             msg
         }
         (Some(call), false) => {
-            // Sounds that start during the call are lowered too.
-            let more = audio::duck(&apps, level, &call.ducked);
             call.ducked.extend(more);
             call.apps = apps;
             None

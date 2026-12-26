@@ -51,7 +51,8 @@ Note ("### Settings open and left alone: {0:N2} % CPU, the worst of {1} pages" -
 # Home and the network page show what goes on right now.
 foreach ($page in 'home', 'network') { [void](T 'run',"settings.page:$page"); Start-Sleep 2; Idle "settings, $page" 4 }
 [void](T 'run','settings.page:about')
-foreach ($tab in 'subnet', 'dns', 'ports') { [void](T 'run',"network.$tab"); Start-Sleep 2; Idle "network, $tab" 0.7 }
+# The text cursor blinks in their field, drawn here without a graphics card.
+foreach ($tab in 'subnet', 'dns', 'ports') { [void](T 'run',"network.$tab"); Start-Sleep 2; Idle "network, $tab" 5 }
 
 # --- a ping that is left alone, minimized ---
 Soft (T 'run','network.ping:www.example.com') 0 'ping'; Start-Sleep 5
