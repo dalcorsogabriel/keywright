@@ -1027,12 +1027,22 @@ fn rate(asked: &[Asked], name: &[String], rest: &[String]) -> (usize, u32) {
 pub struct Found {
     pub settings: Vec<&'static Entry>,
     pub commands: Vec<&'static ActionInfo>,
+    /// Every word was found as it was typed.
+    pub sure: bool,
 }
 
 impl Found {
     pub fn is_empty(&self) -> bool {
         self.settings.is_empty() && self.commands.is_empty()
     }
+}
+
+/// Every word of `text` is in `name` as it was typed: a whole word, its
+/// start, or three letters or more inside it.
+pub fn typed_in(text: &str, name: &str) -> bool {
+    let name = words(name);
+    let text = words(text);
+    !text.is_empty() && text.iter().all(|w| fit(w, &name) >= 2)
 }
 
 /// Settings and commands for what was typed, the best first. When nothing
@@ -1113,6 +1123,7 @@ pub fn find(text: &str) -> Found {
         list.into_iter().map(|(_, t)| t).collect()
     }
     Found {
+        sure: most == asked.len() && asked.iter().all(|a| a.least > 1),
         settings: best(settings, most),
         commands: best(commands, most),
     }
@@ -1150,6 +1161,9 @@ mod tests {
     fn a_word_that_exists_brings_nothing_that_only_resembles_it() {
         assert!(!names("mute").contains(&"Material"));
         assert!(!names("fonte").contains(&"Output devices"));
+        assert!(find("mute").sure && !find("matreial").sure && !find("tema xyzzy").sure);
+        assert!(typed_in("aparencia", "Configurações: Aparência"));
+        assert!(!typed_in("tema", "Learning Perl (tutorials, examples)"));
         // A slip still finds it.
         assert_eq!(first("matreial"), "Material");
     }

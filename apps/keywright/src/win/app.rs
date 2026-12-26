@@ -1291,6 +1291,7 @@ fn handle(ev: Event, cx: &mut App) {
             );
             let _ = c.reply.send(response);
             if quit {
+                let _ = c.read.recv_timeout(Duration::from_millis(500));
                 quit_app(cx);
             }
         }

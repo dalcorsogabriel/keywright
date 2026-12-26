@@ -441,16 +441,28 @@ impl Palette {
                 .iter()
                 .map(|e| format!("{} {}", e.label, e.detail))
                 .collect();
-            let mut shown = fuzzy::rank(q, &keys, |s| s.as_str());
-            // Settings also answer to words that are not in their names.
-            shown.truncate(110);
-            for e in find::find(q).settings.into_iter().take(8) {
-                let place = format!("settings.page:{}", e.place());
-                let at = self.entries.iter().position(|x| x.action == place);
-                if let Some(i) = at.filter(|i| !shown.contains(i)) {
-                    shown.push(i);
-                }
+            let ranked = fuzzy::rank(q, &keys, |s| s.as_str());
+            let named = |i: &usize| find::typed_in(q, &self.entries[*i].label);
+            // Settings and commands also answer to words that are not in
+            // their names: before the names that merely have the letters,
+            // unless the words had to be guessed.
+            let f = find::find(q);
+            let places = f.settings.iter().take(8);
+            let places = places.map(|e| format!("settings.page:{}", e.place()));
+            let ids = f.commands.iter().take(4).map(|a| a.id.to_string());
+            let known: Vec<usize> = places
+                .chain(ids)
+                .filter_map(|id| self.entries.iter().position(|x| x.action == id))
+                .collect();
+            let mut shown: Vec<usize> = ranked.iter().copied().filter(named).collect();
+            shown.extend((0..self.entries.len()).filter(named));
+            if f.sure {
+                shown.extend(&known);
             }
+            shown.extend(ranked.into_iter().take(100));
+            shown.extend(known);
+            let mut seen = std::collections::HashSet::new();
+            shown.retain(|i| seen.insert(*i));
             shown
         };
         self.shown.truncate(120);

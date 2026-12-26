@@ -14,7 +14,7 @@ use std::os::windows::io::{FromRawHandle, OwnedHandle};
 use std::process::ExitCode;
 use std::time::Duration;
 
-use crossbeam_channel::{Sender, bounded};
+use crossbeam_channel::{Receiver, Sender, bounded};
 use keywright_core::ipc::{MAX_LINE, Request, Response, Status, code, method};
 use serde_json::{Value, json};
 use windows::Win32::Foundation::{
@@ -44,6 +44,9 @@ use windows::core::{HSTRING, PWSTR};
 pub struct Call {
     pub request: Request,
     pub reply: Sender<Response>,
+    /// Tells when the client has read the answer to `quit`, so that the
+    /// process does not end with the answer still in the pipe.
+    pub read: Receiver<()>,
 }
 
 /// String SID of the current user, e.g. `S-1-5-21-…`.
@@ -176,6 +179,7 @@ fn serve_client(h: HANDLE, calls: &Sender<Call>, wake: &impl Fn()) {
     let mut reader = BufReader::new(&file);
     loop {
         let mut line = String::new();
+        let mut last = None;
         match (&mut reader).take(MAX_LINE as u64 + 1).read_line(&mut line) {
             Ok(0) | Err(_) => break,
             Ok(_) => {}
@@ -185,7 +189,14 @@ fn serve_client(h: HANDLE, calls: &Sender<Call>, wake: &impl Fn()) {
             Ok(request) => {
                 let id = request.id.clone();
                 let (tx, rx) = bounded(1);
-                if calls.send(Call { request, reply: tx }).is_err() {
+                let (done, read) = bounded(1);
+                last = (request.method == method::QUIT).then_some(done);
+                let call = Call {
+                    request,
+                    reply: tx,
+                    read,
+                };
+                if calls.send(call).is_err() {
                     break;
                 }
                 wake();
@@ -197,7 +208,11 @@ fn serve_client(h: HANDLE, calls: &Sender<Call>, wake: &impl Fn()) {
         if writer.write_all(response.to_line().as_bytes()).is_err() {
             break;
         }
-        let _ = writer.flush();
+        if let Some(done) = last {
+            // Returns once the client has read everything.
+            let _ = file.sync_data();
+            let _ = done.send(());
+        }
     }
     std::mem::forget(file);
 }

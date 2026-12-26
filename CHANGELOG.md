@@ -9,7 +9,8 @@ All notable changes to Keywright. Versions follow [Semantic Versioning](https://
   options, commands and tools by name or by related words, in English and
   Portuguese, with or without accents and with small typing mistakes. On/off
   options can be switched in the results; the others open with their row
-  highlighted. Every option is also in the palette.
+  highlighted. Every option is also in the palette, which now finds settings
+  and commands by related words too, and ignores accents.
 - **Your own styles**: "Save as my style" keeps the current look under a name
   next to the ready-made ones. Own styles can be applied, updated, renamed,
   copied as text and deleted, are kept when a profile is loaded or the
@@ -28,6 +29,7 @@ All notable changes to Keywright. Versions follow [Semantic Versioning](https://
 
 ### Fixed
 - Picking a ready-made style threw away one's own mix without a way back.
+- `keywright quit` could report an error although the program closed.
 
 ## 0.6.0 — 2026-12-26 (preview)
 
