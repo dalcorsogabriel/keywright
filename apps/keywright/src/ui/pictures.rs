@@ -157,6 +157,11 @@ const ROWS: &[(&str, &str, Pic)] = &[
         Pic::Accent,
     ),
     ("Open by holding", "Abrir segurando", Pic::Ring),
+    (
+        "Time to hold the button",
+        "Tempo segurando o botão",
+        Pic::Ring,
+    ),
     ("Language", "Idioma", Pic::Language),
     ("Show explanations", "Mostrar explicações", Pic::Explain),
     ("Start with Windows", "Iniciar com o Windows", Pic::Tray),
@@ -171,6 +176,16 @@ const ROWS: &[(&str, &str, Pic)] = &[
         "Tell me when settings reload",
         "Avisar quando recarregar",
         Pic::Icon(Lucide::RefreshCw),
+    ),
+    (
+        "Stop ping and route when minimized",
+        "Parar ping e rota ao minimizar",
+        Pic::Path,
+    ),
+    (
+        "Keep awake turns off",
+        "Manter acordado desliga",
+        Pic::Icon(Lucide::Coffee),
     ),
     (
         "Count which commands run",
@@ -705,40 +720,50 @@ fn draw_on(pic: Pic, page: Page, cx: &App) -> Div {
     screen.children(parts)
 }
 
-/// The panel: the drawing, the name and what it does.
-pub fn panel(title: &str, text: &str, pic: &str, page: Page, cx: &App) -> Div {
-    widgets::card(cx).h_full().child(
-        v_flex()
-            .size_full()
-            .p_4()
-            .gap_4()
-            .items_center()
-            .justify_center()
-            .child(draw(pic, page, cx))
-            .child(
-                v_flex()
-                    .w_full()
-                    .gap_1p5()
-                    .items_center()
-                    .text_center()
-                    .child(
-                        div()
-                            .w_full()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .whitespace_normal()
-                            .child(title.to_string()),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .text_sm()
-                            .text_color(hex(theme::look(cx).c.muted))
-                            .whitespace_normal()
-                            .child(text.to_string()),
-                    ),
-            )
-            .child(h_flex()),
-    )
+/// The panel: the drawing, the name and what it does. `hide` closes it.
+pub fn panel(
+    title: &str,
+    text: &str,
+    pic: &str,
+    page: Page,
+    hide: impl IntoElement,
+    cx: &App,
+) -> Div {
+    widgets::card(cx)
+        .h_full()
+        .child(
+            v_flex()
+                .size_full()
+                .p_4()
+                .gap_4()
+                .items_center()
+                .justify_center()
+                .child(draw(pic, page, cx))
+                .child(
+                    v_flex()
+                        .w_full()
+                        .gap_1p5()
+                        .items_center()
+                        .text_center()
+                        .child(
+                            div()
+                                .w_full()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .whitespace_normal()
+                                .child(title.to_string()),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .text_sm()
+                                .text_color(hex(theme::look(cx).c.muted))
+                                .whitespace_normal()
+                                .child(text.to_string()),
+                        ),
+                )
+                .child(h_flex()),
+        )
+        .child(div().absolute().top_2().right_2().child(hide))
 }
 
 #[cfg(test)]
@@ -752,6 +777,7 @@ mod tests {
             include_str!("settings/pages.rs"),
             include_str!("settings/editors.rs"),
             include_str!("settings/extras.rs"),
+            include_str!("settings/system.rs"),
         ]
         .concat();
         for (en, pt, _) in ROWS {

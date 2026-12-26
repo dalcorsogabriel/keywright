@@ -7,11 +7,11 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use keywright_core::sys::{Battery, PowerPlan, SysInfo, uptime_text};
 
-use super::{SettingsView, pt, tr};
+use super::{SettingsView, pt, st, tr};
 use crate::ui::assets::Lucide;
 use crate::ui::menus::copy_text;
-use crate::ui::widgets::{card, fact, group, row};
-use crate::win::{power, shell, system};
+use crate::ui::widgets::{self, card, fact, group, row};
+use crate::win::{app, power, shell, system};
 
 /// What the page shows, read when it opens and on Refresh.
 #[derive(Clone)]
@@ -202,6 +202,35 @@ impl SettingsView {
                 tr(p, "Power plan", "Plano de energia"),
                 plan_desc,
                 plans,
+                narrow,
+                cx,
+            ))
+            .child(row(
+                tr(p, "Keep awake turns off", "Manter acordado desliga"),
+                tr(
+                    p,
+                    "The command that keeps the PC and the screen on can end by itself. Counts from the next time you turn it on.",
+                    "O comando que mantém o PC e a tela ligados pode terminar sozinho. Conta a partir da próxima vez que você ligar.",
+                ),
+                widgets::choice(
+                    "sys-awake",
+                    widgets::options(
+                        p,
+                        &[
+                            ("0", "Only by hand", "Só na mão"),
+                            ("1", "After 1 hour", "Depois de 1 hora"),
+                            ("2", "After 2 hours", "Depois de 2 horas"),
+                            ("4", "After 4 hours", "Depois de 4 horas"),
+                            ("8", "After 8 hours", "Depois de 8 horas"),
+                        ],
+                    ),
+                    &st(cx).general.awake_hours.to_string(),
+                    |v, cx| {
+                        app::update_settings(cx, |s| {
+                            s.general.awake_hours = v.parse().unwrap_or(0)
+                        })
+                    },
+                ),
                 narrow,
                 cx,
             ))

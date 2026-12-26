@@ -5,7 +5,8 @@
 //! Dynamic actions carry an argument after a colon:
 //! `launch:<launcher id>`, `macro.play:<macro name>`,
 //! `snippet.insert:<trigger>`, `settings.page:<page>`, `profile.load:<name>`,
-//! `desk.restore:<name>`, `dns.set:<preset or name>`,
+//! `settings.page:<page>/<setting>`, `settings.find:<words>`,
+//! `look.style:<name>`, `desk.restore:<name>`, `dns.set:<preset or name>`,
 //! `network.route:<host>` (also ping and dns).
 
 use crate::i18n::Lang;
@@ -148,6 +149,14 @@ pub const ACTIONS: &[ActionInfo] = &[
         "Folha de atalhos",
         "Show every Hyper shortcut on screen (also shown when you hold Hyper alone).",
         "Mostra todos os atalhos Hyper na tela (também aparece ao segurar o Hyper sozinho)."
+    ),
+    a!(
+        "settings.find",
+        General,
+        "Search the settings",
+        "Buscar nas configurações",
+        "Finds any setting or command by its name or by what it does, and takes you there.",
+        "Acha qualquer opção ou comando pelo nome ou pelo que faz, e leva até lá."
     ),
     a!(
         "look.toggle_mode",
@@ -882,6 +891,13 @@ pub fn label(id: &str, lang: Lang, launcher_name: impl Fn(&str) -> Option<String
             format!("{tool}: {host}")
         }
         ("dns.set", Some(d)) => format!("DNS: {}", crate::dns::label(d, pt)),
+        ("look.style", Some(s)) => {
+            let name = crate::look::PRESETS
+                .iter()
+                .find(|p| p.id == s)
+                .map_or(s, |p| if pt { p.pt } else { p.en });
+            format!("{}: {name}", if pt { "Estilo" } else { "Style" })
+        }
         ("settings.page", Some(p)) => {
             if pt {
                 format!("Configurações: {p}")
@@ -936,6 +952,11 @@ mod tests {
         assert_eq!(label("launch:zz", Lang::Pt, |_| None), "Abrir zz");
         assert!(label("macro.play:Test", Lang::En, |_| None).contains("Test"));
         assert_eq!(label("dns.set:auto", Lang::Pt, |_| None), "DNS: Automático");
+        assert_eq!(
+            label("look.style:paper", Lang::Pt, |_| None),
+            "Estilo: Papel"
+        );
+        assert_eq!(label("look.style:Mine", Lang::En, |_| None), "Style: Mine");
         assert_eq!(
             label("clipboard.open", Lang::Pt, |_| None),
             "Histórico da área de transferência"

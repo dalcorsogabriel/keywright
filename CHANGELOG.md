@@ -2,6 +2,33 @@
 
 All notable changes to Keywright. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+- **Search in the settings** (the box over the menu, or Ctrl+F): finds
+  options, commands and tools by name or by related words, in English and
+  Portuguese, with or without accents and with small typing mistakes. On/off
+  options can be switched in the results; the others open with their row
+  highlighted. Every option is also in the palette.
+- **Your own styles**: "Save as my style" keeps the current look under a name
+  next to the ready-made ones. Own styles can be applied, updated, renamed,
+  copied as text and deleted, are kept when a profile is loaded or the
+  settings start over, and are commands too, so a shortcut can apply one.
+- "Undo the change of style" after picking another style or pasting one.
+- The drawing beside the settings can be hidden (the X on it, or Appearance).
+- Ping, route and the delay on Home stop when their window has been minimized
+  for 5 minutes (1, 5, 15, 60 or never). What was measured stays, and one
+  click starts it again. Watched servers go on, as they are meant to.
+- "Keep awake" can turn itself off after 1, 2, 4 or 8 hours.
+- The settings and network windows open where they were, with the same size.
+
+### Changed
+- Nothing is redrawn or read for a window that is minimized or on another
+  virtual desktop.
+
+### Fixed
+- Picking a ready-made style threw away one's own mix without a way back.
+
 ## 0.6.0 — 2026-12-26 (preview)
 
 ### Added

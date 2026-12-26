@@ -5,6 +5,7 @@
 
 mod editors;
 mod extras;
+mod find;
 mod home;
 mod look;
 mod pages;
@@ -26,6 +27,7 @@ use super::theme::{self, Hue};
 use super::widgets::{self, Tone};
 use super::{backdrop, hints, pictures};
 use crate::win::app::{self, Keywright};
+pub(crate) use find::path;
 pub(crate) use pages::ago;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -305,6 +307,22 @@ pub struct SettingsView {
     /// Where the sliders of the colour editor stand.
     look_hsl: Option<(f32, f32, f32)>,
     look_hex: Entity<InputState>,
+    /// Appearance page: the style being named; `Some("")` = a new one.
+    style_edit: Option<String>,
+    style_name: Entity<InputState>,
+    /// The look and the mode before a style replaced them.
+    look_before: Option<(keywright_core::look::LookCfg, String)>,
+
+    // The search.
+    find: Entity<InputState>,
+    /// The results show instead of the page.
+    finding: bool,
+    find_sel: usize,
+    /// A row to scroll to once it is drawn, and what to show when the page
+    /// leaves it out.
+    aim: Option<Option<String>>,
+    /// Counts the rows found, so each one stands out for its own time.
+    shine: usize,
 
     // Shortcuts page.
     filter: Entity<InputState>,
@@ -361,12 +379,12 @@ pub struct SettingsView {
 impl SettingsView {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let p = pt(cx);
-        let page = cx
-            .global_mut::<Keywright>()
-            .settings_page
-            .take()
-            .and_then(|id| Page::from_id(&id))
+        let place = cx.global_mut::<Keywright>().settings_page.take();
+        let page = place
+            .as_deref()
+            .and_then(|id| find::split(id).0)
             .unwrap_or(Page::Home);
+        let find = field(tr(p, "Search", "Buscar"), window, cx);
         let filter = field(tr(p, "Filter commands…", "Filtrar comandos…"), window, cx);
         let snip_filter = field(tr(p, "Filter snippets…", "Filtrar snippets…"), window, cx);
         let app_filter = field(
@@ -378,10 +396,9 @@ impl SettingsView {
             cx.observe_global::<hints::Hint>(|_, cx| cx.notify()),
             cx.observe_global::<Keywright>(|this: &mut Self, cx| {
                 if cx.global::<Keywright>().settings_page.is_some()
-                    && let Some(id) = cx.global_mut::<Keywright>().settings_page.take()
-                    && let Some(p) = Page::from_id(&id)
+                    && let Some(place) = cx.global_mut::<Keywright>().settings_page.take()
                 {
-                    this.go(p, cx);
+                    this.visit(&place, cx);
                 }
                 cx.notify();
             }),
@@ -393,6 +410,23 @@ impl SettingsView {
                 });
             }),
         ];
+        subs.push(super::intercept(window, cx));
+        subs.push(
+            cx.subscribe_in(&find, window, |this, f, ev: &InputEvent, _, cx| {
+                let typed = !f.read(cx).value().trim().is_empty();
+                match ev {
+                    // An empty field stays on the search: Esc leaves it.
+                    InputEvent::Change => {
+                        this.finding |= typed;
+                        this.find_sel = 0;
+                        this.scroll_top();
+                    }
+                    InputEvent::Focus if typed => this.finding = true,
+                    _ => return,
+                }
+                cx.notify();
+            }),
+        );
         for input in [&filter, &snip_filter, &app_filter] {
             subs.push(
                 cx.subscribe_in(input, window, |_, _, ev: &InputEvent, _, cx| {
@@ -430,6 +464,14 @@ impl SettingsView {
             look_edit: None,
             look_hsl: None,
             look_hex: field("#2dd4bf", window, cx),
+            style_edit: None,
+            style_name: field(tr(p, "Name of the style", "Nome do estilo"), window, cx),
+            look_before: None,
+            find,
+            finding: false,
+            find_sel: 0,
+            aim: None,
+            shine: 0,
             filter,
             remap_from: field(tr(p, "Key, e.g. f1", "Tecla, ex.: f1"), window, cx),
             remap_to: field(
@@ -557,7 +599,17 @@ impl SettingsView {
                     this.look_typed(cx);
                 }
             }));
+        let name = view.style_name.clone();
+        view._subs
+            .push(cx.subscribe_in(&name, window, |this, _, ev, _, cx| {
+                if matches!(ev, InputEvent::PressEnter { .. }) {
+                    this.keep_style(cx);
+                }
+            }));
         view.scroll_top();
+        if let Some(place) = place {
+            view.visit(&place, cx);
+        }
         view
     }
 
@@ -566,6 +618,9 @@ impl SettingsView {
     }
 
     pub(crate) fn go(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.finding = false;
+        self.aim = None;
+        hints::aim(None);
         if self.page != page {
             self.page = page;
             self.status = None;
@@ -576,6 +631,7 @@ impl SettingsView {
             self.network = None;
             self.live = None;
             self.look_edit = None;
+            self.style_edit = None;
             self.turns += 1;
             hints::clear(cx);
             self.scroll_top();
@@ -661,9 +717,10 @@ impl SettingsView {
             .flex_1()
             .min_h_0()
             .p_2()
-            .gap_0p5();
+            .gap_0p5()
+            .when(compact, |d| d.child(self.find_icon(p, cx)));
         for (i, section) in Section::ALL.into_iter().enumerate() {
-            let active = section == now;
+            let active = section == now && !self.finding;
             let title = section.title(p);
             let entry = h_flex()
                 .id(("nav", i))
@@ -696,6 +753,8 @@ impl SettingsView {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if this.page.section() != section {
                         this.go(section.pages()[0], cx);
+                    } else if this.finding {
+                        this.go(this.page, cx);
                     }
                 }));
             col = col.child(entry);
@@ -711,6 +770,9 @@ impl SettingsView {
             .h_full()
             .w(px(side_width(compact)))
             .flex_shrink_0()
+            .when(!compact, |d| {
+                d.child(div().px_2().pt_2().child(self.find_field(cx)))
+            })
             .child(col)
             .child(
                 h_flex()
@@ -749,7 +811,13 @@ impl SettingsView {
     }
 
     /// The name of the section, with the tabs of its pages beside it.
-    fn header(&mut self, p: bool, cx: &mut Context<Self>) -> Div {
+    fn header(&mut self, compact: bool, p: bool, cx: &mut Context<Self>) -> Div {
+        if self.finding {
+            return v_flex()
+                .gap_3()
+                .child(widgets::title(tr(p, "Search", "Busca"), cx))
+                .when(compact, |d| d.child(self.find_field(cx)));
+        }
         let section = self.page.section();
         let pages = section.pages();
         let mut top = h_flex()
@@ -811,11 +879,31 @@ impl SettingsView {
     }
 
     /// The panel beside the rows: what the one under the pointer does.
-    fn panel(&self, about: &'static str, p: bool, cx: &App) -> Div {
+    fn panel(&self, about: &'static str, p: bool, cx: &mut Context<Self>) -> Div {
         let name = self.page.title(p);
+        let label = tr(p, "Hide the drawing", "Esconder o desenho");
+        let hide = Button::new("panel-hide")
+            .ghost()
+            .xsmall()
+            .icon(Lucide::Close)
+            .accessibility_label(label)
+            .tooltip(label)
+            .on_click(cx.listener(|this, _, _, cx| {
+                let p = pt(cx);
+                cx.defer(|cx| app::update_settings(cx, |s| s.look.side_panel = false));
+                this.say(
+                    tr(
+                        p,
+                        "Drawing hidden; what each option does is behind its ⓘ. It comes back in Settings → Appearance → Details.",
+                        "Desenho escondido; o que cada opção faz fica no ⓘ dela. Ele volta em Ajustes → Aparência → Detalhes.",
+                    ),
+                    Tone::Info,
+                    cx,
+                );
+            }));
         match hints::get(cx) {
-            Some(h) => pictures::panel(&h.title, &h.text, &h.title, self.page, cx),
-            None => pictures::panel(name, about, "", self.page, cx),
+            Some(h) => pictures::panel(&h.title, &h.text, &h.title, self.page, hide, cx),
+            None => pictures::panel(name, about, "", self.page, hide, cx),
         }
     }
 }
@@ -883,6 +971,10 @@ impl Render for SettingsView {
         {
             self.filter.update(cx, |i, cx| i.set_value(f, window, cx));
         }
+        if let Some(words) = cx.global_mut::<Keywright>().settings_find.take() {
+            self.find.update(cx, |i, cx| i.set_value(words, window, cx));
+            self.start_find(window, cx);
+        }
         let menu = theme::look(cx).cfg.menu.clone();
         let width = f32::from(window.viewport_size().width);
         let compact = width < 780. || menu == "icons";
@@ -891,13 +983,16 @@ impl Render for SettingsView {
         let about = self
             .page
             .panel(p)
-            .filter(|_| room >= 690. && !st(cx).general.explain);
+            .filter(|_| room >= 690. && !st(cx).general.explain)
+            .filter(|_| theme::look(cx).cfg.side_panel && !self.finding);
         let room = room - if about.is_some() { PANEL + EDGE } else { 0. };
         let narrow = room < if about.is_some() { 380. } else { 560. };
         self.room = room;
         // Rows leave their explanation to the panel when there is one.
         hints::set_panel(about.is_some());
+        let results = self.finding.then(|| self.results(narrow, cx));
         let body = match self.page {
+            _ if results.is_some() => div(),
             Page::Home => self.home(narrow, window, cx),
             Page::Shortcuts => self.shortcuts(narrow, window, cx),
             Page::Keyboard => self.keyboard(narrow, window, cx),
@@ -916,12 +1011,16 @@ impl Render for SettingsView {
         };
         // Every page lists its own commands too, with keys and a Run button.
         let keys = match self.page {
+            _ if results.is_some() => None,
             Page::Network => None,
             page => self.section_shortcuts(page, narrow, cx),
         };
         hints::set_panel(false);
+        if self.aim.is_some() {
+            cx.on_next_frame(window, |this, _, cx| this.reach(cx));
+        }
         let turn = self.turns;
-        let content = if self.page == Page::Network {
+        let content = if self.page == Page::Network && results.is_none() {
             // The tools fill the window and scroll on their own.
             let tools = self
                 .network
@@ -932,7 +1031,8 @@ impl Render for SettingsView {
                 .clone();
             div().flex_1().min_h_0().child(tools).into_any_element()
         } else {
-            let header = self.header(p, cx);
+            let header = self.header(compact, p, cx);
+            let body = results.unwrap_or(body);
             let list = div()
                 .relative()
                 .flex_1()
@@ -1023,6 +1123,12 @@ pub fn open_shortcut(action: &str, cx: &mut App) {
     let k = cx.global_mut::<Keywright>();
     k.settings_filter = Some(k.action_label(action));
     k.settings_page = Some(Page::Shortcuts.id().into());
+    open(cx);
+}
+
+/// Opens the settings on the search, with words already in it.
+pub fn open_find(words: &str, cx: &mut App) {
+    cx.global_mut::<Keywright>().settings_find = Some(words.into());
     open(cx);
 }
 

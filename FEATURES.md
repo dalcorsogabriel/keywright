@@ -24,6 +24,9 @@ To request a feature, add a line under "Requests".
 - ✅ Window icon and tray icon from one embedded resource
 - 🔧 Settings window: ten sections (Home, Keyboard, Text, Windows, Macros, Audio, Files, Network, This PC, Settings) with tabs, in a menu that floats on the left or right or shows only icons; English/Portuguese; a drawing beside the page shows what the option under the mouse does, or an ⓘ explains it when there is no room (D-046). CI opens every page
 - 🔧 Appearance page: eight ready-made styles, 12 backgrounds, any main and second colour, letters, text size, glass, corners, movement, icons, charts, notices; a style travels as one line of text (D-049). *Contrast of every offered mix unit-tested; CI shows four of them*
+- 🔧 Search in the settings (Ctrl+F): options, commands and tools by name or related words, English and Portuguese, accents and small mistakes ignored; on/off options switch in the results, others open with their row highlighted (D-053). *Index unit-tested against the pages; CI searches, switches one option and opens one row*
+- 🔧 Own styles next to the ready-made ones: save, apply, update, rename, copy, delete; undo after changing style; a command per style (D-054). *CI saves one, changes style, comes back and undoes*
+- 🔧 The settings and network windows come back with the same place and size (D-056)
 - 🔧 Light that follows the mouse over cards, light along the screen edges while Hyper is held (D-052); both can be turned off. *CI counts the four windows of the light*
 - 🔧 Responsive layout: icon-only sidebar under 760 px, rows stack instead of cutting text; works at 1366×768 and down to 440×380
 - 🔧 Home: status alerts (engine not running, crash report, config error, keyboard problems, paused, servers down) and live blocks: connection and speed, latest copies (click to copy, can be hidden), sound of the playing apps, macros, window zones, shelf (drop files on it), battery, processor and memory; switches of all modules. Measures only while visible (D-051)
@@ -144,7 +147,7 @@ To request a feature, add a line under "Requests".
 The look and the numbers are checked in CI with a made-up network, because its
 machines cannot ping the internet; the real calls are run there against the
 machine itself.
-- 🔧 One window with tabs (Ctrl+1…7): Overview, Route, Ping, DNS, Ports, Watch, Subnet. Nothing runs after it closes (D-048)
+- 🔧 One window with tabs (Ctrl+1…7): Overview, Route, Ping, DNS, Ports, Watch, Subnet. Nothing runs after it closes (D-048), and route and ping stop after 5 minutes minimized (can be changed, D-055)
 - 🔧 Overview: each adapter with status, IPv4/IPv6 and prefix, gateway, DNS, MAC; click a value to copy it. Public IP on request (D-035)
 - ✅ Connection test (Hyper+Shift+W): adapter and Wi-Fi signal, router, internet, DNS, web; one sentence says where the problem is (D-038). *Verdicts unit-tested*
 - 🔧 Route as a path of circles (click one for its history, ping, name, watch, copy) or as a table: every hop with delay, average, jitter, loss and recent probes, live; one sentence says where it gets worse; IPv4 and IPv6; copy as text; owner of each hop as an option. *Statistics and verdicts unit-tested*

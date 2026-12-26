@@ -305,14 +305,18 @@ pub fn card(cx: &App) -> Div {
 
 /// The heading above a card.
 pub fn group(title: &str, desc: Option<&str>, cx: &App) -> Div {
+    let found = hints::aimed(title);
+    let name = div().text_sm().font_weight(FontWeight::SEMIBOLD);
     named(
-        div().text_sm().font_weight(FontWeight::SEMIBOLD),
+        name.when(found, |d| d.text_color(theme::look(cx).accent_text())),
         title,
         desc.unwrap_or_default(),
         cx,
     )
+    .relative()
     .w_full()
     .px_1()
+    .when(found, |d| d.child(hints::marker()))
 }
 
 /// A control placed in a [`row`]. Controls that have no visible text of
@@ -373,7 +377,8 @@ fn line(
     let text = text.flex_1().min_w_0();
     // Beside a panel the row under the pointer is the one it explains.
     let told = hints::panel();
-    let on = told && hints::is(title, cx);
+    let found = hints::aimed(title);
+    let on = found || (told && hints::is(title, cx));
     let hint = (told && !desc.is_empty()).then(|| (title.to_string(), desc.to_string()));
     let row = div()
         .w_full()
@@ -401,12 +406,14 @@ fn line(
     };
     div()
         .id(ElementId::Name(format!("row-{title}").into()))
+        .relative()
         .w_full()
         .px_1()
         .py_0p5()
         .border_b_1()
         .border_color(cx.theme().border.opacity(0.6))
         .child(row)
+        .when(found, |d| d.child(hints::marker()))
         .when_some(hint, |d, (title, desc)| {
             d.on_hover(move |over, _, cx| {
                 if *over {

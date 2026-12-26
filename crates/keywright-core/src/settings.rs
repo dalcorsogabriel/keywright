@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::accents::{self, AccentKey};
 use crate::dns;
-use crate::look::LookCfg;
+use crate::look::{self, LookCfg, OwnStyle};
 
 pub const FILE: &str = "settings.toml";
 pub const SCHEMA_VERSION: u32 = 2;
@@ -26,6 +26,10 @@ pub struct Settings {
     pub general: General,
     /// Colours, letters, material and motion.
     pub look: LookCfg,
+    /// Looks the user saved, shown next to the ready-made ones. The same in
+    /// every profile.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub styles: Vec<OwnStyle>,
     pub keyboard: KeyboardCfg,
     /// Every shortcut, for built-in actions, launchers, macros and text
     /// tools. Hyper shortcuts go through the keyboard engine; the others are
@@ -55,6 +59,7 @@ impl Default for Settings {
             defaults_version: DEFAULTS_VERSION,
             general: General::default(),
             look: LookCfg::default(),
+            styles: Vec::new(),
             keyboard: KeyboardCfg::default(),
             shortcuts: default_shortcuts(),
             launchers: Vec::new(),
@@ -105,6 +110,8 @@ pub struct General {
     pub offer_install: bool,
     /// The Home page shows the latest copies.
     pub home_copies: bool,
+    /// Hours after which "keep awake" turns itself off (0 = never).
+    pub awake_hours: u32,
 }
 
 impl Default for General {
@@ -123,6 +130,7 @@ impl Default for General {
             usage_stats: true,
             offer_install: true,
             home_copies: true,
+            awake_hours: 0,
         }
     }
 }
@@ -589,7 +597,7 @@ impl Default for ScreenTextCfg {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NetworkCfg {
     /// The user's own DNS servers, next to the built-in choices.
@@ -601,7 +609,23 @@ pub struct NetworkCfg {
     pub home_delay: bool,
     /// Show routes as a table instead of a path.
     pub route_table: bool,
+    /// Minutes a live ping or route goes on while its window is minimized
+    /// (0 = until it is stopped).
+    pub rest_minutes: u32,
     pub watch: WatchCfg,
+}
+
+impl Default for NetworkCfg {
+    fn default() -> Self {
+        NetworkCfg {
+            dns: Vec::new(),
+            owners: false,
+            home_delay: false,
+            route_table: false,
+            rest_minutes: 5,
+            watch: WatchCfg::default(),
+        }
+    }
 }
 
 /// Servers to keep an eye on. Nothing is tested until it is turned on.
@@ -681,6 +705,9 @@ impl Settings {
         }
         self.general.accent.clear();
         self.look.normalize();
+        look::tidy_styles(&mut self.styles);
+        self.general.awake_hours = self.general.awake_hours.min(24);
+        self.network.rest_minutes = self.network.rest_minutes.min(24 * 60);
         let k = &mut self.keyboard;
         if !HYPER_KEYS.contains(&k.hyper_key.as_str()) {
             k.hyper_key = "caps".into();
@@ -902,6 +929,21 @@ mod tests {
         s.shortcuts.retain(|x| x.action != "queue.toggle");
         let again = Settings::from_toml(&s.to_toml()).unwrap();
         assert_eq!(again.keys_for("queue.toggle"), None);
+    }
+
+    #[test]
+    fn own_styles_are_kept_in_the_file() {
+        let mut s = Settings::default();
+        assert!(!s.to_toml().contains("[[styles]]"));
+        s.look.corners = 2;
+        s.styles
+            .push(OwnStyle::new("Late night", &s.look.clone(), "dark"));
+        let again = Settings::from_toml(&s.to_toml()).unwrap();
+        assert_eq!(again, s);
+        assert!(again.styles[0].is(&again.look, "dark"));
+        // A file from before 0.7 rests after five minutes.
+        let old = Settings::from_toml("[network]\nowners = true\n").unwrap();
+        assert_eq!((old.network.rest_minutes, old.general.awake_hours), (5, 0));
     }
 
     #[test]

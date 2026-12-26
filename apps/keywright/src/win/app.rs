@@ -185,6 +185,8 @@ pub struct Keywright {
     pub settings_page: Option<String>,
     /// What to look for on its Shortcuts page.
     pub settings_filter: Option<String>,
+    /// Words the settings window should search for.
+    pub settings_find: Option<String>,
     pub update: UpdateState,
     pub public_ip: PublicIp,
     /// Windows made see-through and click-through, with how to undo it.
@@ -685,6 +687,7 @@ fn start(
         stopped: false,
         settings_page: None,
         settings_filter: None,
+        settings_find: None,
         update: UpdateState::Idle,
         public_ip: PublicIp::Unknown,
         ghosts: Vec::new(),
@@ -1726,6 +1729,21 @@ pub fn run_action(name: &str, cx: &mut App) -> Result<String, ActionError> {
             ui::settings::open(cx);
             return Ok("settings".into());
         }
+        ("settings.find", words) => {
+            ui::settings::open_find(words.unwrap_or_default(), cx);
+            return Ok("search".into());
+        }
+        ("look.style", Some(name)) => {
+            let s = &cx.global::<Keywright>().settings;
+            let Some((look, mode)) = keywright_core::look::style(name, &s.styles, &s.look) else {
+                return fail(format!("no style `{name}`"));
+            };
+            update_settings(cx, |s| {
+                s.look = look;
+                s.general.theme = mode;
+            });
+            return Ok("style applied".into());
+        }
         ("desk.save", Some(n)) => return tasks::desk_save(n, cx),
         ("desk.restore", Some(n)) => return tasks::desk_restore(Some(n), cx),
         ("dns.set", Some(id)) => return tasks::set_dns(id, cx),
@@ -2114,6 +2132,23 @@ pub fn run_action(name: &str, cx: &mut App) -> Result<String, ActionError> {
             } else {
                 st.tr("The PC can sleep again", "O PC pode dormir de novo")
             };
+            // Turned off by itself later; turning it on again starts anew.
+            let turn = st.bump("awake");
+            let hours = st.settings.general.awake_hours;
+            if st.awake && hours > 0 {
+                cx.spawn(async move |cx| {
+                    let time = Duration::from_secs(u64::from(hours) * 3600);
+                    cx.background_executor().timer(time).await;
+                    cx.update(|cx| {
+                        let st = cx.global_mut::<Keywright>();
+                        if st.awake && st.current("awake") == turn {
+                            st.log.line("keep awake: time is up");
+                            let _ = run_action("awake.toggle", cx);
+                        }
+                    });
+                })
+                .detach();
+            }
             refresh_menu(cx);
             ui::osd::show(msg, cx);
             Ok(msg.into())
@@ -3057,7 +3092,10 @@ pub fn load_profile(name: &str, cx: &mut App) -> Result<String, String> {
     let text = std::fs::read_to_string(&path).map_err(|_| format!("no profile \"{name}\""))?;
     let mut s = Settings::from_toml(&text).map_err(|e| format!("profile \"{name}\": {e}"))?;
     s.general.profile = name.trim().to_string();
-    cx.global_mut::<Keywright>().settings = s;
+    let st = cx.global_mut::<Keywright>();
+    // Saved styles belong to the user, not to a profile.
+    s.styles = std::mem::take(&mut st.settings.styles);
+    st.settings = s;
     save_settings(cx);
     let msg = format!(
         "{} {}",

@@ -1,7 +1,7 @@
 //! The Home page: what is going on right now in blocks that also act, then a
 //! switch for every part of the app.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
@@ -14,6 +14,7 @@ use gpui_kit::*;
 use keywright_core::clip::{Content, file_name};
 use keywright_core::macros;
 use keywright_core::net::speed;
+use keywright_core::rest::Rest;
 use keywright_core::route::{millis, percent};
 use keywright_core::usage::Via;
 use keywright_core::zones::{self, Rect};
@@ -38,6 +39,10 @@ pub(super) struct Live {
     pulse: live::Live<Pulse>,
     delay: Option<live::Live<PingState>>,
     changed: UnboundedSender<()>,
+    window: isize,
+    rest: Rest,
+    /// The delay is not measured: nobody looked for a while.
+    resting: bool,
     _redraw: Task<()>,
 }
 
@@ -47,7 +52,13 @@ impl Live {
         let redraw = cx.spawn(async move |this, cx| {
             while news.next().await.is_some() {
                 while news.try_recv().is_ok() {}
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                let told = this.update(cx, |this, cx| {
+                    let minutes = st(cx).network.rest_minutes;
+                    if this.live.as_mut().is_none_or(|l| l.seen(minutes)) {
+                        cx.notify();
+                    }
+                });
+                if told.is_err() {
                     return;
                 }
                 cx.background_executor()
@@ -56,20 +67,32 @@ impl Live {
             }
         });
         let system = cx.global::<Keywright>().t.mixer_system;
+        let window = crate::ui::hwnd_of(window).unwrap_or_default();
         Live {
-            pulse: pulse::start(
-                crate::ui::hwnd_of(window).unwrap_or_default(),
-                system,
-                changed.clone(),
-            ),
+            pulse: pulse::start(window, system, changed.clone()),
             delay: None,
             changed,
+            window,
+            rest: Rest::default(),
+            resting: false,
             _redraw: redraw,
         }
     }
 
+    /// Whether someone can see the page. Stops the delay when nobody could
+    /// for long; it goes on with the page.
+    fn seen(&mut self, minutes: u32) -> bool {
+        let hidden = crate::ui::out_of_sight(self.window);
+        self.resting = self.rest.due(hidden, minutes, Instant::now());
+        if self.resting {
+            self.delay = None;
+        }
+        !hidden
+    }
+
     /// Follows the button of the Internet block.
     fn measure(&mut self, on: bool) {
+        let on = on && !self.resting;
         if on && self.delay.is_none() {
             self.delay = Some(live::ping(FAR.into(), None, self.changed.clone()));
         } else if !on {

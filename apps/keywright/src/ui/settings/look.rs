@@ -3,12 +3,13 @@
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use keywright_core::color::{self, FROM_WINDOWS};
 use keywright_core::look::{
-    ACCENTS, LookCfg, PALETTES, PRESETS, colours, parse_hex, text_on, to_hex,
+    self, ACCENTS, LookCfg, OwnStyle, PALETTES, PRESETS, colours, parse_hex, text_on, to_hex,
 };
 
 use super::{SettingsView, pt, st, tr};
@@ -145,6 +146,118 @@ fn sample(l: &LookCfg, dark: bool) -> Div {
                         ),
                 ),
         )
+}
+
+/// A style to choose: its picture and its name, with a small menu when it is
+/// the user's own.
+fn tile(
+    id: (&'static str, usize),
+    name: &str,
+    on: bool,
+    picture: Div,
+    menu: Option<AnyElement>,
+    cx: &App,
+) -> Stateful<Div> {
+    v_flex()
+        .id(id)
+        .role(Role::RadioButton)
+        .aria_label(name.to_string())
+        .aria_selected(on)
+        .flex_1()
+        .min_w_0()
+        .p_1p5()
+        .gap_1p5()
+        .cursor_pointer()
+        .map(|d| {
+            if on {
+                widgets::chosen(d, cx).font_weight(FontWeight::SEMIBOLD)
+            } else {
+                widgets::not_chosen(d, cx).hover(|d| d.bg(cx.theme().list_hover))
+            }
+        })
+        .child(picture)
+        .child(
+            h_flex()
+                .px_1()
+                .h(px(22.))
+                .gap_1()
+                .items_center()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_sm()
+                        .truncate()
+                        .child(name.to_string()),
+                )
+                .children(menu.map(|m| {
+                    // The menu is not a click on the style.
+                    div()
+                        .id(("style-menu", id.1))
+                        .occlude()
+                        .flex_shrink_0()
+                        .on_click(|_, _, cx| cx.stop_propagation())
+                        .child(m)
+                })),
+        )
+}
+
+/// What can be done with a style of the user.
+fn style_menu(menu: PopupMenu, name: &str, view: WeakEntity<SettingsView>, cx: &App) -> PopupMenu {
+    let p = pt(cx);
+    let own = |name: &str| {
+        let name = name.to_string();
+        move |s: &mut keywright_core::settings::Settings, f: &dyn Fn(&mut OwnStyle)| {
+            if let Some(x) = s.styles.iter_mut().find(|x| x.name == name) {
+                f(x);
+            }
+        }
+    };
+    let update = own(name);
+    let (rename, copy, delete) = (name.to_string(), name.to_string(), name.to_string());
+    menu.item(
+        PopupMenuItem::new(tr(
+            p,
+            "Update with what is set now",
+            "Atualizar com o que está agora",
+        ))
+        .icon(Lucide::RefreshCw)
+        .on_click(move |_, _, cx| {
+            app::update_settings(cx, |s| {
+                let code = s.look.code(&s.general.theme);
+                update(s, &|x| x.code = code.clone());
+            })
+        }),
+    )
+    .item(
+        PopupMenuItem::new(tr(p, "Change the name", "Mudar o nome"))
+            .icon(Lucide::Pencil)
+            .on_click(move |_, window, cx| {
+                let _ = view.update(cx, |this, cx| this.name_style(&rename, window, cx));
+            }),
+    )
+    .item(
+        PopupMenuItem::new(tr(p, "Copy to share", "Copiar para compartilhar"))
+            .icon(Lucide::Copy)
+            .on_click(move |_, _, cx| {
+                let code = st(cx)
+                    .styles
+                    .iter()
+                    .find(|x| x.name == copy)
+                    .map(|x| x.code.clone());
+                if let Some(code) = code {
+                    crate::ui::menus::copy_text(code, cx);
+                }
+            }),
+    )
+    .separator()
+    .item(
+        PopupMenuItem::new(tr(p, "Delete", "Apagar"))
+            .icon(Lucide::Trash)
+            .on_click(move |_, _, cx| {
+                app::update_settings(cx, |s| s.styles.retain(|x| x.name != delete))
+            }),
+    )
 }
 
 impl SettingsView {
@@ -298,53 +411,214 @@ impl SettingsView {
             )
     }
 
-    fn styles(&self, narrow: bool, cx: &mut Context<Self>) -> Div {
+    /// Puts a style on, and keeps what was there to go back to.
+    fn wear(&mut self, look: LookCfg, mode: String, cx: &mut Context<Self>) {
+        let s = st(cx);
+        self.look_before = Some((s.look.clone(), s.general.theme.clone()));
+        self.look_edit = None;
+        cx.defer(move |cx| {
+            app::update_settings(cx, |s| {
+                s.look = look;
+                s.general.theme = mode;
+            })
+        });
+        cx.notify();
+    }
+
+    /// Opens the field for the name of a new style, or of one that has a
+    /// name already.
+    fn name_style(&mut self, old: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = if old.is_empty() {
+            look::free_name(tr(pt(cx), "My style", "Meu estilo"), &st(cx).styles)
+        } else {
+            old.to_string()
+        };
+        self.style_edit = Some(old.to_string());
+        self.style_name.update(cx, |f, cx| {
+            f.set_value(shown, window, cx);
+            f.focus(window, cx);
+            f.select_all(window, cx);
+        });
+        cx.notify();
+    }
+
+    /// Saves the name typed: a new style from what the page shows now, or a
+    /// new name for an old one.
+    pub(super) fn keep_style(&mut self, cx: &mut Context<Self>) {
+        let p = pt(cx);
+        let Some(old) = self.style_edit.clone() else {
+            return;
+        };
+        let name = look::style_name(&self.style_name.read(cx).value());
+        if name.is_empty() {
+            self.say(tr(p, "Type a name.", "Digite um nome."), Tone::Danger, cx);
+            return;
+        }
+        let list = &st(cx).styles;
+        let taken = list.iter().any(|s| s.called(&name) && s.name != old);
+        if taken {
+            self.say(
+                tr(
+                    p,
+                    "You already have a style with that name.",
+                    "Você já tem um estilo com esse nome.",
+                ),
+                Tone::Danger,
+                cx,
+            );
+            return;
+        }
+        if old.is_empty() && list.len() >= look::MAX_STYLES {
+            self.say(
+                tr(
+                    p,
+                    "No room for more styles: delete one first.",
+                    "Não cabem mais estilos: apague um antes.",
+                ),
+                Tone::Danger,
+                cx,
+            );
+            return;
+        }
+        self.style_edit = None;
+        self.status = None;
+        cx.defer(move |cx| {
+            app::update_settings(cx, |s| {
+                if old.is_empty() {
+                    let new = OwnStyle::new(&name, &s.look, &s.general.theme);
+                    s.styles.push(new);
+                } else if let Some(x) = s.styles.iter_mut().find(|x| x.name == old) {
+                    x.name = name;
+                }
+            })
+        });
+        cx.notify();
+    }
+
+    /// The styles to choose from: the ready-made ones, then the user's own.
+    fn styles(&mut self, narrow: bool, cx: &mut Context<Self>) -> Div {
         let p = pt(cx);
         let s = st(cx);
         let (now, mode) = (s.look.clone(), s.general.theme.clone());
+        let own = s.styles.clone();
         let system_dark = cx.theme().is_dark();
-        let tiles: Vec<AnyElement> = PRESETS
-            .iter()
-            .enumerate()
-            .map(|(i, x)| {
-                let on = x.is(&now, &mode);
-                let look = x.look(&now);
-                let dark = match x.mode {
-                    "light" => false,
-                    "dark" => true,
-                    _ => system_dark,
-                };
-                let name = if p { x.pt } else { x.en };
-                let picture = sample(&look, dark);
-                v_flex()
-                    .id(("style", i))
-                    .role(Role::RadioButton)
-                    .aria_label(name)
-                    .aria_selected(on)
-                    .flex_1()
-                    .min_w_0()
-                    .p_1p5()
-                    .gap_1p5()
-                    .cursor_pointer()
-                    .map(|d| {
-                        if on {
-                            widgets::chosen(d, cx).font_weight(FontWeight::SEMIBOLD)
+        let is_dark = |mode: &str| match mode {
+            "light" => false,
+            "dark" => true,
+            _ => system_dark,
+        };
+        let mut tiles: Vec<AnyElement> = Vec::new();
+        for (i, x) in PRESETS.iter().enumerate() {
+            let look = x.look(&now);
+            let tile = tile(
+                ("style", i),
+                if p { x.pt } else { x.en },
+                x.is(&now, &mode),
+                sample(&look, is_dark(x.mode)),
+                None,
+                cx,
+            );
+            tiles.push(
+                tile.on_click(
+                    cx.listener(move |this, _, _, cx| this.wear(look.clone(), x.mode.into(), cx)),
+                )
+                .into_any_element(),
+            );
+        }
+        for (i, x) in own.iter().enumerate() {
+            let Some((look, m)) = x.look() else { continue };
+            let menu = Button::new(("style-more", i))
+                .ghost()
+                .xsmall()
+                .icon(IconName::Ellipsis)
+                .accessibility_label(tr(p, "Change this style", "Mudar este estilo"))
+                .dropdown_menu({
+                    let (name, me) = (x.name.clone(), cx.weak_entity());
+                    move |menu, _, cx| style_menu(menu, &name, me.clone(), cx)
+                })
+                .into_any_element();
+            let on = x.is(&now, &mode);
+            let tile = tile(
+                ("own-style", i),
+                &x.name,
+                on,
+                sample(&look, is_dark(&m)),
+                Some(menu),
+                cx,
+            );
+            let (name, me) = (x.name.clone(), cx.weak_entity());
+            tiles.push(
+                tile.on_click(
+                    cx.listener(move |this, _, _, cx| this.wear(look.clone(), m.clone(), cx)),
+                )
+                .context_menu(move |menu, _, cx| style_menu(menu, &name, me.clone(), cx))
+                .into_any_element(),
+            );
+        }
+        let t = cx.theme().clone();
+        let label = tr(p, "Save as my style", "Salvar como meu");
+        tiles.push(
+            v_flex()
+                .id("style-new")
+                .role(Role::Button)
+                .aria_label(label)
+                .flex_1()
+                .min_w_0()
+                .min_h(px(100.))
+                .m_1p5()
+                .gap_2()
+                .items_center()
+                .justify_center()
+                .rounded(px(8.))
+                .border_1()
+                .border_dashed()
+                .border_color(t.muted_foreground.opacity(0.5))
+                .text_color(t.muted_foreground)
+                .cursor_pointer()
+                .hover(|d| d.border_color(t.primary).text_color(t.foreground))
+                .child(Icon::new(Lucide::Plus).with_size(px(18.)))
+                .child(div().px_2().text_sm().text_center().child(label))
+                .on_click(cx.listener(|this, _, window, cx| this.name_style("", window, cx)))
+                .into_any_element(),
+        );
+        let form = self.style_edit.clone().map(|old| {
+            h_flex()
+                .gap_2()
+                .flex_wrap()
+                .items_center()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(180.))
+                        .max_w(px(320.))
+                        .child(Input::new(&self.style_name).small()),
+                )
+                .child(
+                    Button::new("style-keep")
+                        .primary()
+                        .small()
+                        .label(if old.is_empty() {
+                            tr(p, "Save style", "Salvar estilo")
                         } else {
-                            widgets::not_chosen(d, cx).hover(|d| d.bg(cx.theme().list_hover))
-                        }
-                    })
-                    .child(picture)
-                    .child(div().px_1().text_sm().truncate().child(name))
-                    .on_click(move |_, _, cx| {
-                        app::update_settings(cx, |s| {
-                            s.look = x.look(&s.look);
-                            s.general.theme = x.mode.into();
+                            tr(p, "Save name", "Salvar nome")
                         })
-                    })
-                    .into_any_element()
-            })
-            .collect();
-        super::home::grid(tiles, if narrow { 2 } else { 4 })
+                        .on_click(cx.listener(|this, _, _, cx| this.keep_style(cx))),
+                )
+                .child(
+                    Button::new("style-cancel")
+                        .ghost()
+                        .small()
+                        .label(tr(p, "Cancel", "Cancelar"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.style_edit = None;
+                            cx.notify();
+                        })),
+                )
+        });
+        v_flex()
+            .gap_2p5()
+            .child(super::home::grid(tiles, if narrow { 2 } else { 4 }))
+            .children(form)
     }
 
     pub(super) fn look(
@@ -788,6 +1062,23 @@ impl SettingsView {
                 cx,
             ))
             .child(row(
+                tr(
+                    p,
+                    "Drawing beside the settings",
+                    "Desenho ao lado das opções",
+                ),
+                tr(
+                    p,
+                    "Shows what the option under the mouse does. Without it the options take the whole width, and what each one does is behind its ⓘ.",
+                    "Mostra o que faz a opção que está debaixo do mouse. Sem ele as opções usam a largura toda, e o que cada uma faz fica no ⓘ dela.",
+                ),
+                widgets::switch("look-panel", l.side_panel, |v, cx| {
+                    set_look(cx, |l| l.side_panel = v)
+                }),
+                narrow,
+                cx,
+            ))
+            .child(row(
                 tr(p, "Volume and other messages", "Volume e outros avisos"),
                 "",
                 widgets::segments(
@@ -900,12 +1191,7 @@ impl SettingsView {
                             .unwrap_or_default();
                         match LookCfg::from_code(&text) {
                             Some((look, mode)) => {
-                                cx.defer(move |cx| {
-                                    app::update_settings(cx, |s| {
-                                        s.look = look;
-                                        s.general.theme = mode;
-                                    })
-                                });
+                                this.wear(look, mode, cx);
                                 this.say(tr(p, "Style applied.", "Estilo aplicado."), Tone::Success, cx);
                             }
                             None => this.say(
@@ -926,20 +1212,34 @@ impl SettingsView {
                     .small()
                     .icon(Lucide::RotateCcw)
                     .label(tr(p, "Back to the original", "Voltar ao original"))
-                    .on_click(|_, _, cx| {
-                        app::update_settings(cx, |s| {
-                            s.look = LookCfg::default();
-                            s.general.theme = keywright_core::settings::General::default().theme;
-                        })
-                    }),
-            );
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let mode = keywright_core::settings::General::default().theme;
+                        this.wear(LookCfg::default(), mode, cx);
+                    })),
+            )
+            .when_some(self.look_before.clone(), |d, (look, was)| {
+                // Gone once it is the same again.
+                d.when(look != l || was != mode, |d| {
+                    d.child(
+                        Button::new("look-undo")
+                            .primary()
+                            .small()
+                            .icon(Lucide::RotateCcw)
+                            .label(tr(p, "Undo the change of style", "Desfazer a troca de estilo"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.wear(look.clone(), was.clone(), cx);
+                                this.look_before = None;
+                            })),
+                    )
+                })
+            });
 
         let styles = self.styles(narrow, cx);
         let part =
             |title: &str, body: Div| v_flex().gap_2().child(group(title, None, cx)).child(body);
         v_flex()
             .gap_5()
-            .child(styles)
+            .child(part(tr(p, "Styles", "Estilos"), styles))
             .child(share)
             .child(part(tr(p, "Colours", "Cores"), colours_card))
             .child(part(tr(p, "Letter", "Letra"), letter_card))

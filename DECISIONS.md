@@ -395,6 +395,28 @@ Research inputs: [Phase A](docs/research/01-phase-a-modules-1-3.md), [Phase B](d
 - **Decision.** While Hyper is held, a thread of its own draws four layered windows along the edges of the screen in use, about 130 ms after the key went down, and removes them after it is released. The mouse goes through them, they never take the focus, and they stay away from full-screen apps. A switch turns them off, and then the thread does not exist.
 - **Why.** Hyper is a mode, and a mode should be visible. The keyboard thread only posts a message, so typing is never delayed by drawing. One full-screen window would cost several times the memory.
 
+## D-053 · The settings are searched through an index with synonyms — `Accepted` (2026-12-26)
+
+- **Decision.** `keywright-core/src/find.rs` lists every option with its page, its name in English and Portuguese and words people may type instead. The search ignores accents, small words and small typing mistakes. A unit test reads the pages' source and fails when an option is missing from the list or the list names one that is gone.
+- **Why.** Names alone are not enough: people look for "transparency" or "tema", not for "Material". A list next to a test cannot fall behind the pages.
+- **Rejected.** Collecting the rows while drawing (only knows the pages already opened, and has no synonyms).
+
+## D-054 · Own styles belong to the user, not to a profile — `Accepted` (2026-12-26)
+
+- **Decision.** A saved style is a name and the same line of text "Copy to share" gives (`[[styles]]` in `settings.toml`), at most 24. Loading a profile or starting over keeps them. Switching styles can be undone until the settings window closes.
+- **Why.** A mix that took time to make must not be lost by one click on another tile or profile.
+
+## D-055 · Measurements stop when nobody can see them — `Accepted` (2026-12-26)
+
+- **Decision.** Ping, route and the delay on Home stop after their window has been minimized or on another virtual desktop for 5 minutes; the time can be changed or turned off. Results stay on screen with a note and "Start again"; Home goes on by itself when it is seen again. A window merely covered by another one still counts as seen. While nobody can see it, no window is redrawn. Watched servers are not affected: working unattended is their purpose.
+- **Why.** A forgotten ping sends packets to somebody else's server for days and keeps a laptop from resting. Someone who wants a long test can choose "Never".
+- **Revises.** D-048 (a measurement ended only with Stop or by closing the window).
+
+## D-056 · Windows come back where they were — `Accepted` (2026-12-26)
+
+- **Decision.** The place, size and screen of the settings and network windows are kept in `places.toml` in the data folder, written one second after the window stands still. The place is used only when that screen is still connected, and is moved inside it if needed.
+- **Why.** It belongs to this PC and its screens, so it is not part of the settings, profiles or backups.
+
 ## D-048 · Network tools are part of the app, and run only while you look — `Accepted` (2026-12-24)
 
 - **Decision.** Route, ping, DNS, ports, watch and subnet live in one window with one tab each, next to the addresses and the connection test (D-038). They use Windows' own ICMP calls, which need no administrator rights, and plain sockets. A measurement starts with a click or a command and ends with Stop or when the window closes; another tab does not interrupt it. Port tests take at most 64 ports of one host per run. Watching servers is the only thing that runs by itself: off by default, only for targets the user typed, at most 30, every 15 s or slower, and silent while the PC is offline.

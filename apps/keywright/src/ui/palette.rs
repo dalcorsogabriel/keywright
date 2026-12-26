@@ -12,9 +12,10 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use keywright_core::actions::{ACTIONS, Group};
 use keywright_core::clip::Content;
+use keywright_core::look::PRESETS;
 use keywright_core::net::Fault;
 use keywright_core::tools::{self, Tool};
-use keywright_core::{actions, calc, fuzzy};
+use keywright_core::{actions, calc, find, fuzzy};
 
 use super::pictures;
 use super::settings::Page;
@@ -144,6 +145,8 @@ pub fn action_icon(id: &str) -> Icon {
         "queue.toggle" | "queue.paste_next" => Lucide::ListPlus.into(),
         "help.cheatsheet" => Lucide::Keyboard.into(),
         "look.toggle_mode" => Lucide::Sun.into(),
+        "look.style" => IconName::Palette.into(),
+        "settings.find" => Lucide::Search.into(),
         "core.toggle_pause" => Lucide::Pause.into(),
         "core.reload" | "app.check_updates" => Lucide::RefreshCw.into(),
         "core.quit" => Lucide::Power.into(),
@@ -313,6 +316,37 @@ fn build(cx: &App) -> Vec<Entry> {
             rank: 4,
         });
     }
+    // Every setting and style, only once something is typed.
+    for e in find::ENTRIES.iter().filter(|e| !e.whole) {
+        let Some(page) = Page::from_id(e.page) else {
+            continue;
+        };
+        out.push(Entry {
+            action: format!("settings.page:{}", e.place()),
+            label: e.name(pt).to_string(),
+            detail: super::settings::path(page, pt),
+            icon: IconName::Settings2.into(),
+            keys: None,
+            rank: 5,
+        });
+    }
+    let own = st.settings.styles.iter().map(|s| s.name.clone());
+    for name in own.chain(PRESETS.iter().map(|x| x.id.to_string())) {
+        let id = format!("look.style:{name}");
+        out.push(Entry {
+            label: st.action_label(&id),
+            detail: st
+                .tr(
+                    "Changes how Keywright looks",
+                    "Muda a aparência do Keywright",
+                )
+                .into(),
+            icon: action_icon(&id),
+            action: id,
+            keys: None,
+            rank: 5,
+        });
+    }
     for a in &st.apps {
         out.push(Entry {
             action: format!("app.open:{}", a.target),
@@ -407,7 +441,17 @@ impl Palette {
                 .iter()
                 .map(|e| format!("{} {}", e.label, e.detail))
                 .collect();
-            fuzzy::rank(q, &keys, |s| s.as_str())
+            let mut shown = fuzzy::rank(q, &keys, |s| s.as_str());
+            // Settings also answer to words that are not in their names.
+            shown.truncate(110);
+            for e in find::find(q).settings.into_iter().take(8) {
+                let place = format!("settings.page:{}", e.place());
+                let at = self.entries.iter().position(|x| x.action == place);
+                if let Some(i) = at.filter(|i| !shown.contains(i)) {
+                    shown.push(i);
+                }
+            }
+            shown
         };
         self.shown.truncate(120);
         self.selected = 0;
@@ -529,13 +573,13 @@ impl Navigable for Palette {
 }
 
 /// The part of the app an action belongs to, for its colour.
-fn hue(action: &str) -> theme::Hue {
+pub fn hue(action: &str) -> theme::Hue {
     use theme::Hue;
     match actions::split(action).0 {
         "launch" => Hue::Home,
         "macro.play" => Hue::Macros,
         "snippet.insert" => Hue::Text,
-        "settings.page" | "profile.load" => Hue::Settings,
+        "settings.page" | "profile.load" | "look.style" => Hue::Settings,
         "desk.save" | "desk.restore" => Hue::Windows,
         "dns.set" => Hue::Network,
         "app.open" => Hue::Files,
@@ -579,7 +623,7 @@ impl Palette {
             .is_none()
             .then(|| pictures::draw_one(pictures::of_action(&e.action), cx));
         let action = e.action.clone();
-        let can_bind = !matches!(id, "app.open" | "settings.page");
+        let can_bind = !matches!(id, "app.open" | "settings.page" | "look.style");
         let keys = e.keys.as_ref().map(|k| widgets::keys(k, cx));
         let none = keys.is_none() && can_bind;
         v_flex()

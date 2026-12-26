@@ -1,7 +1,7 @@
 //! The network toolbox: one window (and one page of the settings) with a
 //! tab for each tool. Nothing here talks to the network by itself: every
 //! measurement starts with a click or a command, and stops with the window
-//! (D-035, D-038, D-048).
+//! (D-035, D-038, D-048), or some minutes after it was minimized (D-055).
 
 mod live;
 mod lookup;
@@ -10,7 +10,7 @@ mod ports;
 mod subnet;
 mod watch;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
@@ -20,6 +20,7 @@ use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, h_flex
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use keywright_core::net::{Adapter, Listener};
+use keywright_core::rest::Rest;
 
 use super::menus::copy_text;
 use super::settings::{SettingsView, pt, tr};
@@ -110,6 +111,11 @@ pub struct NetworkView {
     /// A message under the field that caused it.
     problem: Option<String>,
     changed: UnboundedSender<()>,
+    /// The Win32 window this is drawn in.
+    hwnd: isize,
+    rest: Rest,
+    /// Tools that stopped by themselves while nobody looked.
+    rested: Vec<Tab>,
     _subs: Vec<Subscription>,
 }
 
@@ -167,13 +173,15 @@ impl NetworkView {
         if !embedded {
             subs.push(super::intercept(window, cx));
         }
+        // Shows at once what happened while the window was out of sight.
+        subs.push(cx.observe_window_activation(window, |_, _, cx| cx.notify()));
         // Measurements report as often as they like; two redraws a second are
-        // plenty.
+        // plenty, and none while nobody can see them.
         let (changed, mut news) = unbounded();
         cx.spawn(async move |this, cx| {
             while news.next().await.is_some() {
                 while news.try_recv().is_ok() {}
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                if this.update(cx, |this, cx| this.news(cx)).is_err() {
                     return;
                 }
                 cx.background_executor()
@@ -201,6 +209,9 @@ impl NetworkView {
             split_scroll: UniformListScrollHandle::new(),
             problem: None,
             changed,
+            hwnd: super::hwnd_of(window).unwrap_or_default(),
+            rest: Rest::default(),
+            rested: Vec::new(),
             _subs: subs,
         };
         v.refresh();
@@ -217,6 +228,85 @@ impl NetworkView {
             v.focus(window, cx);
         }
         v
+    }
+
+    /// A measurement has something new: shows it, or stops everything when
+    /// the window has been out of sight for long.
+    fn news(&mut self, cx: &mut Context<Self>) {
+        let hidden = super::out_of_sight(self.hwnd);
+        let minutes = cx.global::<Keywright>().settings.network.rest_minutes;
+        if self.rest.due(hidden, minutes, Instant::now()) {
+            let before = self.rested.len();
+            if let Some((_, l)) = self.route.as_ref().filter(|(_, l)| l.running()) {
+                l.stop();
+                self.rested.push(Tab::Route);
+            }
+            if let Some((_, l)) = self.ping.as_ref().filter(|(_, l)| l.running()) {
+                l.stop();
+                self.rested.push(Tab::Ping);
+            }
+            if self.rested.len() > before {
+                cx.global_mut::<Keywright>().log.line(&format!(
+                    "network: stopped measuring, {minutes} min out of sight"
+                ));
+            }
+        }
+        if !hidden {
+            cx.notify();
+        }
+    }
+
+    /// Why a tool stands still, and how to go on.
+    fn rested_line(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if !self.rested.contains(&self.tab) {
+            return None;
+        }
+        let p = pt(cx);
+        Some(
+            h_flex()
+                .gap_2()
+                .items_center()
+                .flex_wrap()
+                .child(div().flex_1().min_w(px(220.)).child(widgets::note(
+                    tr(
+                        p,
+                        "It stopped by itself: the window was minimized for a while. What it measured is still here.",
+                        "Parou sozinho: a janela ficou minimizada por um tempo. O que foi medido continua aqui.",
+                    ),
+                    widgets::Tone::Info,
+                    cx,
+                )))
+                .child(
+                    Button::new("rest-again")
+                        .primary()
+                        .small()
+                        .icon(Lucide::Play)
+                        .label(tr(p, "Start again", "Iniciar de novo"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let old = match this.tab {
+                                Tab::Route => this.route.as_ref().map(|(h, _)| h.clone()),
+                                _ => this.ping.as_ref().map(|(h, _)| h.clone()),
+                            };
+                            if let Some(host) = old {
+                                this.start(&host, cx);
+                            }
+                        })),
+                )
+                .child(
+                    Button::new("rest-change")
+                        .ghost()
+                        .small()
+                        .label(tr(p, "Change the time", "Mudar o tempo"))
+                        .on_click(|_, _, cx| {
+                            cx.defer(|cx| {
+                                let _ = crate::win::app::run_action(
+                                    "settings.page:general/Stop ping and route when minimized",
+                                    cx,
+                                );
+                            })
+                        }),
+                ),
+        )
     }
 
     /// Shows the tool another part of the app asked for. Only the window of

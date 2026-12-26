@@ -47,7 +47,10 @@ pub struct Usage {
 pub fn counted_id(id: &str) -> Option<String> {
     match crate::actions::split(id) {
         ("settings.page" | "app.open" | "popup.close" | "shelf.close" | "core.quit", _) => None,
-        (a @ ("snippet.insert" | "desk.restore" | "dns.set"), Some(_)) => Some(a.into()),
+        (
+            a @ ("snippet.insert" | "desk.restore" | "dns.set" | "look.style" | "settings.find"),
+            Some(_),
+        ) => Some(a.into()),
         ("audio.volume_up" | "audio.volume_down", _) => Some("audio.volume_up".into()),
         _ => Some(id.to_string()),
     }

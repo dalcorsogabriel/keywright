@@ -235,7 +235,7 @@ impl SettingsView {
         ));
         if r.button != "none" {
             c = c.child(row(
-                tr(p, "Hold time", "Tempo de segurar"),
+                tr(p, "Time to hold the button", "Tempo segurando o botão"),
                 tr(
                     p,
                     "How long before the ring appears.",

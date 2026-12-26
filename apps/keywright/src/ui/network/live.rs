@@ -26,6 +26,7 @@ impl NetworkView {
         let owners = cx.global::<Keywright>().settings.network.owners;
         let live = live::route(host.clone(), owners, self.changed.clone());
         self.route = Some((host, live));
+        self.rested.retain(|t| *t != Tab::Route);
         self.hop = None;
     }
 
@@ -41,6 +42,7 @@ impl NetworkView {
         };
         let live = live::ping(host, port, self.changed.clone());
         self.ping = Some((shown, live));
+        self.rested.retain(|t| *t != Tab::Ping);
     }
 
     /// Start, or stop while it runs.
@@ -136,7 +138,10 @@ impl NetworkView {
                 .into_any_element(),
         ];
         let bar = host_bar(&self.fields.host, self.go(running, cx), rest);
-        let body = v_flex().child(bar).children(self.problem_line(cx));
+        let body = v_flex()
+            .child(bar)
+            .children(self.problem_line(cx))
+            .children(self.rested_line(cx));
         let Some((host, l)) = &self.route else {
             return scrolled(
                 "net-route",
@@ -527,7 +532,10 @@ impl NetworkView {
         let p = pt(cx);
         let running = self.ping.as_ref().is_some_and(|(_, l)| l.running());
         let bar = host_bar(&self.fields.host, self.go(running, cx), Vec::new());
-        let body = v_flex().child(bar).children(self.problem_line(cx));
+        let body = v_flex()
+            .child(bar)
+            .children(self.problem_line(cx))
+            .children(self.rested_line(cx));
         let Some((host, l)) = &self.ping else {
             return scrolled(
                 "net-ping",

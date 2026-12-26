@@ -7,7 +7,6 @@ use std::time::{Duration, Instant};
 use futures::channel::mpsc::UnboundedSender;
 use keywright_core::net::{Kind, Meter, main_adapter};
 use keywright_core::sys::Battery;
-use keywright_input_win::winutil;
 use windows::Win32::Foundation::FILETIME;
 use windows::Win32::NetworkManagement::IpHelper::{GetIfEntry2, MIB_IF_ROW2};
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
@@ -78,7 +77,7 @@ fn memory_load() -> u8 {
 }
 
 /// Reads until the handle is dropped. `window` is the one that shows it:
-/// nothing is read while it is minimized.
+/// nothing is read while nobody can see it.
 pub fn start(
     window: isize,
     system_sounds: &'static str,
@@ -94,7 +93,7 @@ pub fn start(
         let mut n = 0u32;
         while s.sleep_until(next) {
             next = Instant::now() + EVERY;
-            if winutil::is_minimized(winutil::from_raw(window)) {
+            if crate::ui::out_of_sight(window) {
                 continue;
             }
             // The connection, the charge and the sounds change slowly.

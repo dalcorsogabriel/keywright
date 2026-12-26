@@ -185,6 +185,8 @@ pub struct LookCfg {
     pub pointer_light: bool,
     /// The edges of the screen light up while Hyper is held.
     pub edge_light: bool,
+    /// A drawing beside the settings shows what each one does.
+    pub side_panel: bool,
 }
 
 impl Default for LookCfg {
@@ -213,6 +215,7 @@ impl Default for LookCfg {
             motion: "fluid".into(),
             pointer_light: true,
             edge_light: true,
+            side_panel: true,
         }
     }
 }
@@ -234,6 +237,7 @@ impl Preset {
         l.menu = now.menu.clone();
         l.notices = now.notices.clone();
         l.text_size = now.text_size;
+        l.side_panel = now.side_panel;
         if now.motion == "none" {
             l.motion = "none".into();
         }
@@ -393,6 +397,85 @@ pub const PRESETS: &[Preset] = &[
         },
     },
 ];
+
+/// A style the user saved: everything on the Appearance page under a name.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OwnStyle {
+    pub name: String,
+    /// The look as [`LookCfg::code`] writes it.
+    pub code: String,
+}
+
+/// Longest name of a style, in characters.
+pub const STYLE_NAME: usize = 30;
+/// More than anyone tells apart, and the page stays short.
+pub const MAX_STYLES: usize = 24;
+
+impl OwnStyle {
+    pub fn new(name: &str, look: &LookCfg, mode: &str) -> OwnStyle {
+        OwnStyle {
+            name: style_name(name),
+            code: look.code(mode),
+        }
+    }
+
+    /// The look and its light or dark mode.
+    pub fn look(&self) -> Option<(LookCfg, String)> {
+        LookCfg::from_code(&self.code)
+    }
+
+    /// The settings are this style.
+    pub fn is(&self, look: &LookCfg, mode: &str) -> bool {
+        self.look().is_some_and(|(l, m)| m == mode && l == *look)
+    }
+
+    pub fn called(&self, name: &str) -> bool {
+        self.name.to_lowercase() == name.trim().to_lowercase()
+    }
+}
+
+/// A name as it is kept: one line, not too long.
+pub fn style_name(name: &str) -> String {
+    let words: Vec<&str> = name.split_whitespace().collect();
+    let short: String = words.join(" ").chars().take(STYLE_NAME).collect();
+    short.trim_end().to_string()
+}
+
+/// The first free name: "My style", "My style 2"…
+pub fn free_name(base: &str, list: &[OwnStyle]) -> String {
+    (1..)
+        .map(|n| match n {
+            1 => base.to_string(),
+            n => format!("{base} {n}"),
+        })
+        .find(|name| !list.iter().any(|s| s.called(name)))
+        .unwrap_or_default()
+}
+
+/// Drops what is not a style, and the second of two with one name.
+pub fn tidy_styles(list: &mut Vec<OwnStyle>) {
+    let mut seen = std::collections::HashSet::new();
+    for s in list.iter_mut() {
+        s.name = style_name(&s.name);
+        s.code = s.code.trim().to_string();
+    }
+    list.retain(|s| !s.name.is_empty() && s.look().is_some() && seen.insert(s.name.to_lowercase()));
+    list.truncate(MAX_STYLES);
+}
+
+/// A style by its name: the user's own first, then the ready-made ones by
+/// id or name.
+pub fn style(name: &str, own: &[OwnStyle], now: &LookCfg) -> Option<(LookCfg, String)> {
+    if let Some(s) = own.iter().find(|s| s.called(name)) {
+        return s.look();
+    }
+    let name = name.trim().to_lowercase();
+    PRESETS
+        .iter()
+        .find(|p| [p.id, p.en, p.pt].iter().any(|x| x.to_lowercase() == name))
+        .map(|p| (p.look(now), p.mode.to_string()))
+}
 
 /// `"#2dd4bf"`, `"2dd4bf"` or `"#2db"` as 0xRRGGBB.
 pub fn parse_hex(s: &str) -> Option<u32> {
@@ -743,12 +826,14 @@ mod tests {
         let now = LookCfg {
             menu: "right".into(),
             text_size: 110,
+            side_panel: false,
             ..LookCfg::default()
         };
         for p in PRESETS {
             let mut l = p.look(&now);
             assert_eq!(l.menu, "right");
             assert_eq!(l.text_size, 110);
+            assert!(!l.side_panel);
             let before = l.clone();
             l.normalize();
             assert_eq!(l, before, "{}", p.id);
@@ -756,6 +841,52 @@ mod tests {
             let same = PRESETS.iter().filter(|x| x.is(&l, p.mode)).count();
             assert_eq!(same, 1, "{}", p.id);
         }
+    }
+
+    #[test]
+    fn an_own_style_keeps_everything() {
+        let look = LookCfg {
+            menu: "right".into(),
+            text_size: 115,
+            side_panel: false,
+            title_font: String::new(),
+            corners: 3,
+            ..LookCfg::default()
+        };
+        let s = OwnStyle::new("  Late   night ", &look, "light");
+        assert_eq!(s.name, "Late night");
+        assert_eq!(s.look(), Some((look.clone(), "light".into())));
+        assert!(s.is(&look, "light") && !s.is(&look, "dark"));
+        assert!(s.called("LATE NIGHT"));
+        let own = [s];
+        let now = LookCfg::default();
+        assert_eq!(style("late night", &own, &now).unwrap().0, look);
+        assert_eq!(style("Cristal", &own, &now).unwrap().1, "light");
+        assert!(style("nothing", &own, &now).is_none());
+    }
+
+    #[test]
+    fn own_styles_are_tidied() {
+        let code = LookCfg::default().code("dark");
+        let s = |name: &str, code: &str| OwnStyle {
+            name: name.into(),
+            code: code.into(),
+        };
+        let mut list = vec![
+            s("One", &code),
+            s("one ", &code),
+            s("", &code),
+            s("Two", "hello"),
+            s(&"x".repeat(80), &code),
+        ];
+        tidy_styles(&mut list);
+        let names: Vec<usize> = list.iter().map(|s| s.name.len()).collect();
+        assert_eq!(names, [3, STYLE_NAME]);
+        assert_eq!(free_name("One", &list), "One 2");
+        assert_eq!(free_name("New", &list), "New");
+        list = (0..90).map(|n| s(&n.to_string(), &code)).collect();
+        tidy_styles(&mut list);
+        assert_eq!(list.len(), MAX_STYLES);
     }
 
     #[test]

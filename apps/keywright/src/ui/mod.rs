@@ -28,6 +28,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::win::app::Keywright;
+use keywright_core::place::{self, Place, Places};
 use keywright_input_win::winutil;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -167,6 +168,12 @@ pub fn hwnd_of(window: &Window) -> Option<isize> {
     }
 }
 
+/// Nobody can see this window: it is minimized, or on another desktop.
+pub fn out_of_sight(hwnd: isize) -> bool {
+    let h = winutil::from_raw(hwnd);
+    winutil::is_minimized(h) || winutil::is_cloaked(h)
+}
+
 /// The frame Windows draws, and Mica, follow the mode chosen here.
 pub fn paint_frames(cx: &mut App) {
     // Later: the window that caused the change is busy right now.
@@ -280,18 +287,131 @@ pub fn show<V: Render>(
     .detach();
 }
 
+/// The places of our windows, read from the file at the first use.
+#[derive(Default)]
+struct Seats {
+    places: Places,
+    path: std::path::PathBuf,
+    /// Counts the changes, so only the last of many is written.
+    turn: u64,
+}
+
+impl Global for Seats {}
+
+/// The windows that come back where they were.
+fn seat(p: Popup) -> Option<&'static str> {
+    match p {
+        Popup::Settings => Some("settings"),
+        Popup::Network => Some("network"),
+        _ => None,
+    }
+}
+
+fn seats(cx: &mut App) -> &mut Seats {
+    if !cx.has_global::<Seats>() {
+        let path = cx.global::<Keywright>().dirs.data.join(place::FILE);
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        cx.set_global(Seats {
+            places: Places::from_toml(&text),
+            path,
+            turn: 0,
+        });
+    }
+    cx.global_mut::<Seats>()
+}
+
+/// Puts a new window where it was the last time, when that screen is still
+/// there.
+fn take_seat(p: Popup, options: &mut WindowOptions, cx: &mut App) {
+    let Some(old) = seat(p).and_then(|id| seats(cx).places.windows.get(id).cloned()) else {
+        return;
+    };
+    let screen = cx
+        .displays()
+        .into_iter()
+        .find(|d| d.uuid().is_ok_and(|u| u.to_string() == old.screen));
+    let Some(screen) = screen else { return };
+    let room = screen.visible_bounds();
+    let least = options.window_min_size.unwrap_or_default();
+    let f = |v: Pixels| f32::from(v);
+    let Some(new) = old.fitted(
+        (
+            f(room.origin.x),
+            f(room.origin.y),
+            f(room.size.width),
+            f(room.size.height),
+        ),
+        (f(least.width), f(least.height)),
+    ) else {
+        return;
+    };
+    let bounds = Bounds::new(point(px(new.x), px(new.y)), size(px(new.w), px(new.h)));
+    options.display_id = Some(screen.id());
+    options.window_bounds = Some(if new.maximized {
+        WindowBounds::Maximized(bounds)
+    } else {
+        WindowBounds::Windowed(bounds)
+    });
+}
+
+/// A window was moved, resized or maximized: remembers it, and writes it
+/// down once it stands still.
+fn keep_seat(id: &'static str, window: &Window, cx: &mut App) {
+    let (b, maximized) = match window.window_bounds() {
+        WindowBounds::Windowed(b) => (b, false),
+        WindowBounds::Maximized(b) => (b, true),
+        WindowBounds::Fullscreen(_) => return,
+    };
+    let screen = window.display(cx).and_then(|d| d.uuid().ok());
+    let Some(screen) = screen else { return };
+    let new = Place {
+        x: b.origin.x.into(),
+        y: b.origin.y.into(),
+        w: b.size.width.into(),
+        h: b.size.height.into(),
+        maximized,
+        screen: screen.to_string(),
+    };
+    let s = seats(cx);
+    if s.places.windows.get(id) == Some(&new) {
+        return;
+    }
+    s.places.windows.insert(id.into(), new);
+    s.turn += 1;
+    let turn = s.turn;
+    cx.spawn(async move |cx| {
+        cx.background_executor()
+            .timer(std::time::Duration::from_secs(1))
+            .await;
+        cx.update(|cx| {
+            let s = seats(cx);
+            if s.turn == turn {
+                let _ = std::fs::write(&s.path, s.places.to_toml());
+            }
+        });
+    })
+    .detach();
+}
+
 /// Opens a window on its [`backdrop`], which paints the background the root
 /// normally paints (also behind rounded shapes, as white corners).
 fn open_root<V: Render>(
     p: Popup,
-    options: WindowOptions,
+    mut options: WindowOptions,
     cx: &mut App,
     build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
 ) -> Task<Result<WindowHandle<base::Root>>> {
+    take_seat(p, &mut options, cx);
     cx.open_window(options, move |window, cx| {
         let view = build(window, cx).into();
         let kind = backdrop::Kind::of(p);
-        let view = cx.new(|cx| backdrop::Backdrop::new(kind, view, cx));
+        let view = cx.new(|cx| {
+            if let Some(id) = seat(p) {
+                cx.observe_window_bounds(window, move |_, window, cx| keep_seat(id, window, cx))
+                    .detach();
+            }
+            backdrop::Backdrop::new(kind, view, cx)
+        });
         cx.new(|cx| base::Root::new(view, window, cx).bg(transparent_black()))
     })
 }

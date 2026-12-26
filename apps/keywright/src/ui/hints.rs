@@ -1,8 +1,10 @@
 //! The explanation of the setting under the pointer, for the panel beside
 //! the settings pages.
 
+use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 /// The page being drawn has the panel next to it.
@@ -48,4 +50,39 @@ pub fn set(title: &str, text: &str, cx: &mut App) {
 
 pub fn clear(cx: &mut App) {
     set("", "", cx);
+}
+
+// The row a search led to: it stands out for a moment, and the page scrolls
+// to it. Only the UI thread draws.
+thread_local! {
+    static AIM: RefCell<Option<String>> = const { RefCell::new(None) };
+    static SPOT: Cell<Option<Pixels>> = const { Cell::new(None) };
+}
+
+/// The next row drawn with this name is the one looked for.
+pub fn aim(title: Option<String>) {
+    AIM.set(title);
+    SPOT.set(None);
+}
+
+/// This row is the one looked for.
+pub fn aimed(title: &str) -> bool {
+    AIM.with_borrow(|a| a.as_deref() == Some(title))
+}
+
+/// Where that row was in the last frame, from the top of the window.
+pub fn spot() -> Option<Pixels> {
+    SPOT.get()
+}
+
+/// Notes the place of the element it is in, which must be `relative`.
+pub fn marker() -> impl IntoElement {
+    canvas(
+        |bounds, _, _| SPOT.set(Some(bounds.origin.y)),
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_0()
 }

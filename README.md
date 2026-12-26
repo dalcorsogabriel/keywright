@@ -136,7 +136,7 @@ and clipboard. Espanso match files can be imported.
 <sub>Keys are recorded only while you record a macro, and you always see it.</sub></p>
 
 ### Make it yours
-Eight ready-made styles, or your own: background, main and second colour,
+Eight ready-made styles, or your own, saved next to them: background, main and second colour,
 letter, text size, glass, corners, movement, icons and charts, all changed on
 one page and seen at once. Share a style as one line of text.
 <sub>New in 0.6.0</sub>

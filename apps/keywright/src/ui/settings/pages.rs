@@ -1025,6 +1025,35 @@ impl SettingsView {
                         cx,
                     ))
                     .child(row(
+                        tr(p, "Stop ping and route when minimized", "Parar ping e rota ao minimizar"),
+                        tr(
+                            p,
+                            "A live ping or route goes on for this long after its window is minimized, then stops by itself. Watched servers go on: watching is their job.",
+                            "Um ping ou rota ao vivo continua por esse tempo depois que a janela é minimizada, e então para sozinho. Os servidores vigiados continuam: vigiar é a função deles.",
+                        ),
+                        widgets::choice(
+                            "g-rest",
+                            widgets::options(
+                                p,
+                                &[
+                                    ("1", "After 1 minute", "Depois de 1 minuto"),
+                                    ("5", "After 5 minutes", "Depois de 5 minutos"),
+                                    ("15", "After 15 minutes", "Depois de 15 minutos"),
+                                    ("60", "After 1 hour", "Depois de 1 hora"),
+                                    ("0", "Never", "Nunca"),
+                                ],
+                            ),
+                            &st(cx).network.rest_minutes.to_string(),
+                            |v, cx| {
+                                app::update_settings(cx, |s| {
+                                    s.network.rest_minutes = v.parse().unwrap_or(5)
+                                })
+                            },
+                        ),
+                        narrow,
+                        cx,
+                    ))
+                    .child(row(
                         tr(p, "Pause Keywright", "Pausar o Keywright"),
                         tr(p, "Turns off shortcuts, snippets and window moves until you resume. The tray icon shows the state.", "Desliga atalhos, snippets e janelas até você retomar. O ícone da bandeja mostra o estado."),
                         widgets::switch("g-pause", paused, |v, cx| {
@@ -1077,8 +1106,8 @@ impl SettingsView {
                         tr(p, "Start over", "Recomeçar"),
                         Some(tr(
                             p,
-                            "Puts every setting and shortcut back to the default. Snippets, macros and the clipboard history stay.",
-                            "Volta todas as configurações e atalhos ao padrão. Snippets, macros e o histórico ficam.",
+                            "Puts every setting and shortcut back to the default. Snippets, macros, your styles and the clipboard history stay.",
+                            "Volta todas as configurações e atalhos ao padrão. Snippets, macros, seus estilos e o histórico ficam.",
                         )),
                         cx,
                     ))
@@ -1099,8 +1128,10 @@ impl SettingsView {
                                         this.confirm = None;
                                         app::update_settings(cx, |s| {
                                             let launchers = std::mem::take(&mut s.launchers);
+                                            let styles = std::mem::take(&mut s.styles);
                                             *s = keywright_core::settings::Settings {
                                                 launchers,
+                                                styles,
                                                 ..Default::default()
                                             };
                                             s.general.welcome_done = true;
