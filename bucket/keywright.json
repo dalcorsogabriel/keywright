@@ -1,13 +1,13 @@
 {
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "Hyper key, window moves, clipboard history, snippets, macros and audio for Windows. Local only.",
   "homepage": "https://github.com/dalcorsogabriel/keywright",
   "license": "GPL-3.0-or-later",
   "notes": "Keywright keeps its settings and data in the Scoop persist folder (portable mode).",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/dalcorsogabriel/keywright/releases/download/v0.9.0/Keywright-0.9.0-portable-x64.zip",
-      "hash": "55c62475f4363c593ba8393e518068b0c5dcccb0562470cc7b8fedf8d099809b"
+      "url": "https://github.com/dalcorsogabriel/keywright/releases/download/v0.9.1/Keywright-0.9.1-portable-x64.zip",
+      "hash": "dc8a6329aee8033aec04c9ededdb098a424b00419863b7fa583fb35be9a62456"
     }
   },
   "bin": "keywright.exe",
