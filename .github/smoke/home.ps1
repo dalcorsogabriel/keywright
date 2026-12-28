@@ -14,6 +14,16 @@ Soft (T 'run','settings.page:home') 0 'home'; Start-Sleep 3; Shot '01-home'
 if (-not (Named $setTitle 'Open the mixer')) { $fails.Add('no sound block at first') }
 Press $setTitle 'Customize'; Shot '02-customize'
 
+# --- the light follows the pointer over an empty place: only the background
+# is drawn again, and a screen reader must still find everything ---
+$d = Named $setTitle 'Done'
+if ($d) {
+  $r = $d.Current.BoundingRectangle
+  foreach ($k in 1..20) { [void][W]::SetCursorPos([int]($r.X - 300 + 6 * $k), [int]($r.Y + $r.Height / 2)); Start-Sleep -Milliseconds 30 }
+  Start-Sleep 1
+  foreach ($n in 'Done', 'Sound', 'Network') { if (-not (Named $setTitle $n)) { $fails.Add("moving the pointer hid '$n' from screen readers") } }
+} else { $fails.Add('no Done button') }
+
 # --- a block off, a new one on, order, size ---
 Press $setTitle 'Sound'
 Kept '"-sound"' 'a block turned off'
