@@ -143,7 +143,9 @@ share one as a line of text.
 
 Not sure where an option is? `Ctrl+F` searches all of them by name or by what
 they do, in English and Portuguese, and forgives typing mistakes.
-<sub>New in 0.7.0</sub>
+
+The Home page shows what you choose: hide, move and resize its blocks.
+<sub>In the next version</sub>
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/look-dark.png"><img src="docs/images/look-light.png" alt="Appearance page: ready-made styles and colours"></picture></p>
 

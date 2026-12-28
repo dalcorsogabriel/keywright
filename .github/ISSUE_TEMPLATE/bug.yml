@@ -1,0 +1,24 @@
+name: Something does not work
+description: A bug, a crash, or something that behaves in a strange way
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead. English, Portuguese, Spanish and Italian are all fine.
+    validations:
+      required: true
+  - type: textarea
+    id: info
+    attributes:
+      label: Diagnostic info
+      description: "In Keywright: Settings → About → Diagnostic info → Copy. It holds versions and what is on or off, no names or texts."
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: A screenshot, or the crash report if there is one (About shows it). Look at them first and take out what is private.

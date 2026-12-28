@@ -13,7 +13,7 @@ use super::{SettingsView, pt, st, tr};
 use crate::ui::assets::Lucide;
 use crate::ui::widgets::{self, Tone, card, fact, group, row};
 use crate::win::app::{self, Keywright};
-use crate::win::{audio, autostart, crash, everything, setup, shell};
+use crate::win::{audio, autostart, crash, everything, setup, shell, system};
 
 /// A switch bound to a settings field.
 macro_rules! sw {
@@ -1194,14 +1194,6 @@ impl SettingsView {
         let data = k.dirs.data.display().to_string();
         let log = k.log.path().display().to_string();
         let update = k.update.clone();
-        let info = format!(
-            "Keywright {}\nportable: {portable}\nconfig: {config}\ndata: {data}\npaused: {}\ninput engine: {}\nkeyboard problems: {}\nconfig error: {}",
-            keywright_core::VERSION,
-            k.paused,
-            k.input_running(),
-            k.keyboard_problems.len(),
-            k.config_error().unwrap_or("none"),
-        );
         v_flex()
             .gap_5()
             .child(
@@ -1295,19 +1287,42 @@ impl SettingsView {
                                 ))
                             }),
                     )
+            )
+            .child(
+                v_flex()
+                    .gap_2()
+                    .child(group(tr(p, "Problems and ideas", "Problemas e ideias"), None, cx))
                     .child(
-                        h_flex().child(
-                            Button::new("ab-copy")
-                                .ghost()
-                                .small()
-                                .icon(Lucide::Copy)
-                                .label(tr(p, "Copy diagnostic info", "Copiar informações de diagnóstico"))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    app::copy_content(keywright_core::clip::Content::Text(info.clone()), cx);
-                                    let p = pt(cx);
-                                    this.say(tr(p, "Copied. Paste it into a bug report if you want; it has no personal data besides folder paths.", "Copiado. Cole num relato de problema se quiser; não tem dados pessoais além dos caminhos das pastas."), Tone::Success, cx);
-                                })),
-                        ),
+                        card(cx)
+                            .child(fact(
+                                tr(p, "Diagnostic info", "Informações de diagnóstico"),
+                                tr(p, "Versions and what is on or off. No names, texts or keys.", "Versões e o que está ligado ou desligado. Sem nomes, textos nem teclas."),
+                                Button::new("ab-copy")
+                                    .outline()
+                                    .small()
+                                    .icon(Lucide::Copy)
+                                    .label(tr(p, "Copy", "Copiar"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        let info = diagnostics(cx);
+                                        app::copy_content(keywright_core::clip::Content::Text(info), cx);
+                                        let p = pt(cx);
+                                        this.say(tr(p, "Copied. Paste it into the report.", "Copiado. Cole no relato."), Tone::Success, cx);
+                                    })),
+                                narrow,
+                                cx,
+                            ))
+                            .child(fact(
+                                tr(p, "Report a problem", "Relatar um problema"),
+                                tr(p, "Opens a form on GitHub in your browser. You decide what to send.", "Abre um formulário no GitHub, no navegador. Você decide o que enviar."),
+                                Button::new("ab-report")
+                                    .outline()
+                                    .small()
+                                    .icon(Lucide::ExternalLink)
+                                    .label(tr(p, "Open", "Abrir"))
+                                    .on_click(|_, _, _| shell::open_str(REPORT)),
+                                narrow,
+                                cx,
+                            )),
                     ),
             )
             .child(
@@ -1348,6 +1363,51 @@ impl SettingsView {
             )
     }
 }
+
+/// What helps with a report, without names, paths or texts of the user.
+fn diagnostics(cx: &App) -> String {
+    let k = cx.global::<Keywright>();
+    let s = &k.settings;
+    let on: Vec<&str> = [
+        ("windows", s.windows.enabled),
+        ("clipboard", s.clipboard.enabled),
+        ("snippets", s.expansion.enabled),
+        ("macros", s.macros.enabled),
+        ("audio", s.audio.enabled),
+        ("search", s.everything.enabled),
+        ("shelf", s.shelf.enabled),
+        ("watch", s.network.watch.enabled),
+    ]
+    .iter()
+    .filter(|(_, on)| *on)
+    .map(|(name, _)| *name)
+    .collect();
+    let screens: Vec<String> = keywright_input_win::winutil::monitors()
+        .iter()
+        .map(|r| format!("{}x{}", r.w, r.h))
+        .collect();
+    // The lines after the first one quote the file.
+    let error = k.config_error().and_then(|e| e.lines().next());
+    format!(
+        "Keywright {}{}\n{}\nscreens (without the taskbar): {}\non: {}\nhyper: {} · paused: {} · input engine: {}\nstyle: {} · {} · {}\nkeyboard problems: {} · closed unexpectedly before: {}\nconfig error: {}",
+        keywright_core::VERSION,
+        if k.dirs.portable { " (portable)" } else { "" },
+        system::windows_version(),
+        screens.join(", "),
+        on.join(", "),
+        s.keyboard.hyper_key,
+        k.paused,
+        k.input_running(),
+        s.general.theme,
+        s.look.material,
+        s.look.motion,
+        k.keyboard_problems.len(),
+        k.crashed_before,
+        error.unwrap_or("none"),
+    )
+}
+
+const REPORT: &str = "https://github.com/dalcorsogabriel/keywright/issues/new/choose";
 
 const LICENCES: &str =
     "https://github.com/dalcorsogabriel/keywright/tree/main/apps/keywright/assets/fonts";

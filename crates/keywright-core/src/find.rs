@@ -928,6 +928,18 @@ pub static ENTRIES: &[Entry] = &[
     ),
     row(
         "about",
+        "Report a problem",
+        "Relatar um problema",
+        "bug issue idea suggestion github help support erro ideia sugestão ajuda suporte",
+    ),
+    row(
+        "about",
+        "Diagnostic info",
+        "Informações de diagnóstico",
+        "version details copy support versão detalhes copiar suporte",
+    ),
+    row(
+        "about",
         "Your files",
         "Seus arquivos",
         "folder log crash data location pasta registro falha dados onde",

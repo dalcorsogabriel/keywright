@@ -565,6 +565,11 @@ fn start(
         crash::LastRun::Cut => log.line("the previous run was cut short (power loss or killed)"),
         crash::LastRun::Crashed => log.line("the previous run crashed; see crash-report.txt"),
     }
+    for name in [settings::FILE, snippets::FILE] {
+        if files::mend(&dirs.config.join(name)) {
+            log.line(&format!("{name} was empty: the last good one is back"));
+        }
+    }
     let (mut settings, settings_error) = load_settings(&dirs.config.join(settings::FILE));
     // An explicit `--keys` file means the advanced keymap.
     let keys_explicit = keys.is_some();

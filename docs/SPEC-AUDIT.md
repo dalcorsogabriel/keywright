@@ -1,7 +1,7 @@
 # Requirements audit
 
 Each product requirement, where it stands, and how we know.
-Updated 2026-12-26. Numbers come from the Windows CI runner (Windows Server 2025, 4 virtual cores); a laptop will differ.
+Updated 2026-12-28. Numbers come from the Windows CI runner (Windows Server 2025, 4 virtual cores); a laptop will differ.
 
 Status: ✅ done and checked in CI · 🔧 done, needs a real device or a human look ·
 🟡 partly done · 📋 not done yet · ❌ not done on purpose (reason given)
@@ -17,8 +17,13 @@ input by design, so its own output never triggers it again.
 | Tray app | ✅ | CI starts it, checks the pipe answers, single instance, clean quit |
 | Global hotkeys | ✅ / 🔧 | Non-Hyper shortcuts: CI presses one and sees the popup. Hyper shortcuts: engine unit tests; physical key needed |
 | Config (TOML, hot reload) | ✅ | CI breaks and fixes each file and checks the reported state |
+| Home page chosen by the user | ✅ | CI hides, moves, drags and restores blocks through UI Automation (D-058) |
 | Settings window, GUI for everything | 🔧 | 12 pages; CI screenshots each page and a narrow window. Every option has an explanation |
 | Modules architecture | ✅ | Actions catalog, one event loop (D-012, D-022) |
+| Files survive mistakes and power cuts | ✅ | CI starts the app with a mistyped, empty, zeroed, UTF-16, locked and damaged file, with the key of another PC, and kills it ten times while it saves (D-060) |
+| Upgrades | ✅ | Files written by 0.1.0, 0.3.1, 0.5.0, 0.6.0 and 0.7.1 are opened by a test and by the real app |
+| Odd input | ✅ | About 26 000 made-up texts and byte strings go through every parser; none may end the program |
+| Long use | ✅ | 45 rounds of opening every window, 300 copies: 48.5 MB after 15 rounds, 47 MB after 45; handles, threads and drawing objects do not grow; 0.026 % CPU afterwards |
 | Reported bugs | ✅ | Opening `snippets.toml` froze the PC: Windows 11 showed its modal "Select an app" dialog; now Notepad opens (CI: editor found, app answered in 32 ms). Esc closes the clipboard popup, an image reaches the history, the window shows the Keywright icon: all checked in CI |
 
 ## Modules
@@ -53,6 +58,7 @@ input by design, so its own output never triggers it again.
 | Fluent look with Mica | 🔧 | Mica on settings; screenshots in CI artifacts |
 | DPI aware | 🔧 | GPUI is per-monitor DPI aware; sizes are in logical pixels |
 | Works at 1366×768 | 🔧 | Default window fits; at 560 and 460 px wide the sidebar becomes icons and rows stack (CI screenshots) |
+| Works for days, through sleep and the lock screen | 🔧 | Lost key releases and removed hooks are handled and tested with simulated ones (D-059); a real sleep cannot be tried in CI |
 | Keyboard-first | 🔧 | Popups are driven entirely by keys (arrows, Enter, Esc, Tab, Ctrl+1…9). Tab order in the settings window not yet verified |
 | Accessible | 🟡 | GPUI exposes UI Automation via AccessKit. Icon-only buttons, switches (named after their setting), steppers and sidebar tabs have names; CI found 26 UI Automation elements on the home page, all named (12 tabs, 7 module switches, 7 buttons). Not tested with Narrator/NVDA yet |
 | No admin / portable | ✅ | Per-user paths; `keywright.portable` |
@@ -60,7 +66,7 @@ input by design, so its own output never triggers it again.
 | Importers | 🟡 | Espanso only. Kanata/AHK importers are ideas |
 | Profiles | 🔧 | Named profiles in General; switch from the palette or a shortcut; CI switches one via the CLI |
 | Export / import | 🔧 | One-file backup in General |
-| winget / Scoop | 🟡 | Scoop manifest template (portable zip, persist, autoupdate from `SHA256SUMS.txt`) and winget steps in `packaging/`. Publishing needs a public release |
+| winget / Scoop | ✅ / 🟡 | Scoop: `bucket/keywright.json`, updated by every release. winget: package submitted, waiting for approval |
 | Conflict detection | 🔧 | Duplicate shortcuts, Windows-reserved keys, `RegisterHotKey` failures, overlapping tools (D-028) |
 | CLI and named pipe | ✅ | CI drives the whole smoke test through it |
 
@@ -74,7 +80,7 @@ input by design, so its own output never triggers it again.
 | Visible recording indicator | ✅ | Red pill, checked in CI |
 | Backup file | ⚠️ | The exported backup is plain JSON so another PC can import it; it contains macros. The General page says so |
 | Never record keys outside a recording you started | ✅ / ⚠️ | Macros: yes. **Text expansion must look at what you type** to spot triggers: it keeps at most the last trigger-length characters in memory only, never on disk or in the log, clears them when the focused window changes, and does not look at all inside password managers or apps you exclude. Turn Snippets off to stop even that |
-| Code signing (SignPath) | 📋 | SignPath's free program needs a public repo (D-014) |
+| Code signing (SignPath) | 📋 | The repository is public now; the application form is still to be sent (D-014). Until then SmartScreen warns on the first run |
 | Reproducible builds | 🟡 | Pinned toolchain, `--locked`, CI-only release builds, SHA-256 sums. Bit-for-bit reproducibility not verified |
 | VirusTotal | 📋 | Per release, once releases exist |
 

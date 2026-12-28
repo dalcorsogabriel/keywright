@@ -130,10 +130,23 @@ pub fn lock() -> bool {
     unsafe { LockWorkStation() }.is_ok()
 }
 
+/// "Windows 11 Pro 25H2 (build 26200)".
+pub fn windows_version() -> String {
+    const CURRENT: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+    keywright_core::sys::windows_name(
+        &reg_string(CURRENT, "ProductName"),
+        &reg_string(CURRENT, "DisplayVersion"),
+        reg_string(CURRENT, "CurrentBuild")
+            .trim()
+            .parse()
+            .unwrap_or(0),
+    )
+}
+
 /// A snapshot of this PC for the System page. Reads the registry and a few
 /// kernel counters; no WMI, so it takes a few milliseconds.
 pub fn info() -> keywright_core::sys::SysInfo {
-    use keywright_core::sys::{Disk, SysInfo, windows_name};
+    use keywright_core::sys::{Disk, SysInfo};
     use windows::Win32::Storage::FileSystem::{
         GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives,
     };
@@ -141,21 +154,10 @@ pub fn info() -> keywright_core::sys::SysInfo {
         GetTickCount64, GlobalMemoryStatusEx, MEMORYSTATUSEX,
     };
 
-    const CURRENT: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
     const CPU: &str = r"HARDWARE\DESCRIPTION\System\CentralProcessor\0";
     // DRIVE_REMOVABLE and DRIVE_FIXED; network, CD and RAM drives are left
     // out because asking them can stall.
     const LOCAL: [u32; 2] = [2, 3];
-
-    let build: u32 = reg_string(CURRENT, "CurrentBuild")
-        .trim()
-        .parse()
-        .unwrap_or(0);
-    let windows = windows_name(
-        &reg_string(CURRENT, "ProductName"),
-        &reg_string(CURRENT, "DisplayVersion"),
-        build,
-    );
 
     let mut mem = MEMORYSTATUSEX {
         dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
@@ -201,7 +203,7 @@ pub fn info() -> keywright_core::sys::SysInfo {
     SysInfo {
         computer: std::env::var("COMPUTERNAME").unwrap_or_default(),
         user: std::env::var("USERNAME").unwrap_or_default(),
-        windows,
+        windows: windows_version(),
         cpu: reg_string(CPU, "ProcessorNameString").trim().to_string(),
         cores: std::thread::available_parallelism()
             .map(|n| n.get())

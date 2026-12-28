@@ -125,7 +125,25 @@ pub struct Checked<T> {
     pub problem: Option<String>,
 }
 
-/// Reads a file at the start of the program. A file with a mistake is copied
+/// What a power cut leaves of a file: nothing, or only zeros.
+fn empty(text: &str) -> bool {
+    text.chars().all(|c| c == '\0' || c.is_whitespace())
+}
+
+/// Puts the good copy back in place of a file with nothing in it. Only for
+/// the start of the program: later, an editor may just be about to write.
+pub fn mend(path: &Path) -> bool {
+    let nothing = matches!(read_text(path), Ok(Some(t)) if empty(&t));
+    if !nothing {
+        return false;
+    }
+    match read_text(&good(path)) {
+        Ok(Some(t)) if !empty(&t) => write(path, t.as_bytes()).is_ok(),
+        _ => false,
+    }
+}
+
+/// Reads a file the user may edit. A file with a mistake is copied
 /// to `….broken.…` before anything can write over it, and `….good.…` (the
 /// file as it last made sense) is used in its place.
 pub fn read_checked<T>(path: &Path, parse: impl Fn(&str) -> Result<T, String>) -> Checked<T> {
@@ -139,9 +157,7 @@ pub fn read_checked<T>(path: &Path, parse: impl Fn(&str) -> Result<T, String>) -
         Ok(Some(t)) => Ok(t),
         Err(e) => Err(e),
     };
-    // What a power cut leaves of a file: nothing, or only zeros.
     let good = good(path);
-    let empty = |t: &str| t.chars().all(|c| c == '\0' || c.is_whitespace());
     let parsed = text.and_then(|t| {
         if empty(&t) && good.exists() {
             return Err(format!("{}: the file is empty", path.display()));
@@ -265,13 +281,18 @@ mod tests {
         // An empty file is fine as long as nothing better is known.
         fs::write(&p, "").unwrap();
         assert_eq!(read_checked(&p, any).value, Some(0));
+        assert!(!mend(&p));
         fs::write(&p, "good").unwrap();
         assert_eq!(read_checked(&p, any).value, Some(4));
+        fs::write(&p, "4x2").unwrap();
+        assert!(!mend(&p), "a mistake is the user's to mend");
         for left in [&b""[..], &[0u8; 300][..]] {
             fs::write(&p, left).unwrap();
             let c = read_checked(&p, any);
             assert_eq!(c.value, Some(4));
             assert!(c.problem.is_some());
+            assert!(mend(&p));
+            assert_eq!(fs::read_to_string(&p).unwrap(), "good");
         }
     }
 

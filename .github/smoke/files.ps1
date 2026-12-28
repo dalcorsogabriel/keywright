@@ -33,7 +33,7 @@ Quit
 # --- empty, and full of zeros, as after a power cut ---
 foreach ($k in 'empty', 'zeros') {
   if ($k -eq 'empty') { [IO.File]::WriteAllBytes($settings, @()) } else { [IO.File]::WriteAllBytes($settings, (New-Object byte[] 900)) }
-  Start-App; [void](T 'run','look.style:paper'); Start-Sleep 2
+  Start-App; Say ((Status) -notmatch 'config error') "a file left $k is no mistake of the user"
   Say ((Get-Content $settings -Raw) -match 'zones = "thirds"') "settings survive a file left $k"
   Quit
 }
@@ -43,6 +43,20 @@ foreach ($enc in 'Unicode', 'utf8BOM') {
   Set-Content $settings $mine -Encoding $enc
   Start-App; Say ((Status) -notmatch 'config error') "settings saved as $enc are read"; Quit
 }
+Set-Content $settings $mine
+
+# --- what earlier versions wrote ---
+$snips = Join-Path $cfgDir 'snippets.toml'
+foreach ($old in Get-ChildItem (Join-Path $PSScriptRoot '../../crates/keywright-core/tests/old') -Directory) {
+  Remove-Item (Join-Path $cfgDir '*.good.*'), (Join-Path $cfgDir '*.broken.*') -ErrorAction SilentlyContinue
+  Copy-Item (Join-Path $old 'settings.toml') $settings -Force; Copy-Item (Join-Path $old 'snippets.toml') $snips -Force
+  Start-App; $s = Status
+  # Any change makes the app write the file in its own way.
+  [void](T 'run','look.style:paper'); Start-Sleep 2; Quit
+  $now = Get-Content $settings -Raw
+  Say ($s -notmatch 'config error' -and $now -match 'background = "paper"' -and $now -match 'hyper_key = "f13"' -and $now -match 'notepad.exe' -and $now -match 'max_items = 77') "files of $($old.Name) go on"
+}
+Remove-Item $snips, (Join-Path $cfgDir '*.good.*') -ErrorAction SilentlyContinue
 Set-Content $settings $mine
 
 # --- the history: damaged, then a key of another PC ---

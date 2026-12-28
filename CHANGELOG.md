@@ -12,6 +12,8 @@ All notable changes to Keywright. Versions follow [Semantic Versioning](https://
 - "Undo import" after importing a backup.
 - A key can be turned off: remap it to `block`.
 - The shelf has a scrollbar.
+- "Report a problem" and "Diagnostic info" on the About page. The text holds
+  versions and what is on or off, and no longer the paths of folders.
 
 ### Changed
 - A settings or snippets file with a mistake is never written over: it stays
@@ -19,6 +21,7 @@ All notable changes to Keywright. Versions follow [Semantic Versioning](https://
   are used until the mistake is gone. Files saved as UTF-16 are read too.
 - Files are written by a thread of their own and flushed to the disk, so a
   slow disk does not hold a window and a power cut does not leave half a file.
+  A settings file left empty by one is put back from the last good copy.
 - Notices and errors that came in English in the Portuguese interface
   (shortcut conflicts, sound, power, profiles, backups) are translated.
 - Removing an app, a macro, a desk or a DNS choice also takes it out of the
