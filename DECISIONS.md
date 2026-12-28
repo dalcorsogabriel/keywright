@@ -418,6 +418,13 @@ Research inputs: [Phase A](docs/research/01-phase-a-modules-1-3.md), [Phase B](d
 - **Decision.** The place, size and screen of the settings and network windows are kept in `places.toml` in the data folder, written one second after the window stands still. The place is used only when that screen is still connected, and is moved inside it if needed.
 - **Why.** It belongs to this PC and its screens, so it is not part of the settings, profiles or backups.
 
+## D-057 · The latest version comes from a file, not from the API — `Accepted` (2026-12-28)
+
+- **Decision.** The check reads `bucket/keywright.json` (the Scoop manifest every release writes once its files are up) from raw.githubusercontent.com. Only when it names a newer version is the release list asked for the notes, and the update works without that answer. If the file cannot be read, the release list is asked as before.
+- **Why.** GitHub's API allows 60 requests an hour per address without an account. Offices, mobile networks and VPNs share one address among many people, so the check failed with 403 for reasons the user could not see or change.
+- **Checked.** CI cuts off the API, then finds, downloads, verifies and starts the latest release.
+- **Revises.** D-034 (one request to the release list).
+
 ## D-048 · Network tools are part of the app, and run only while you look — `Accepted` (2026-12-24)
 
 - **Decision.** Route, ping, DNS, ports, watch and subnet live in one window with one tab each, next to the addresses and the connection test (D-038). They use Windows' own ICMP calls, which need no administrator rights, and plain sockets. A measurement starts with a click or a command and ends with Stop or when the window closes; another tab does not interrupt it. Port tests take at most 64 ports of one host per run. Watching servers is the only thing that runs by itself: off by default, only for targets the user typed, at most 30, every 15 s or slower, and silent while the PC is offline.

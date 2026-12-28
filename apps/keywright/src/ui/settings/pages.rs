@@ -139,9 +139,21 @@ impl SettingsView {
                 tr(p, "Could not check", "Não foi possível verificar").into(),
                 e.clone(),
             ),
+            U::NotInstalled(r, e) => (
+                format!(
+                    "{} {}",
+                    tr(
+                        p,
+                        "Could not update to",
+                        "Não foi possível atualizar para a"
+                    ),
+                    r.version
+                ),
+                e.clone(),
+            ),
         };
         let control: AnyElement = match &state {
-            U::Available(r) => {
+            U::Available(r) | U::NotInstalled(r, _) => {
                 let page = r.page.clone();
                 h_flex()
                     .gap_1()
@@ -171,9 +183,8 @@ impl SettingsView {
                 .label(tr(p, "Check now", "Verificar agora"))
                 .disabled(matches!(state, U::Checking | U::Installing))
                 .on_click(|_, _, cx| {
-                    cx.defer(|cx| {
-                        let _ = app::run_action("app.check_updates", cx);
-                    })
+                    // The answer appears beside the button: no notice.
+                    cx.defer(|cx| app::check_updates(false, cx))
                 })
                 .into_any_element(),
         };
@@ -187,8 +198,8 @@ impl SettingsView {
                         tr(p, "Check once a day", "Verificar uma vez por dia"),
                         tr(
                             p,
-                            "Asks GitHub for the list of releases; nothing about you or this PC is sent. Updates are only installed when you press the button, after checking the download's checksum.",
-                            "Pede ao GitHub a lista de versões; nada sobre você ou este PC é enviado. A atualização só é instalada quando você clica no botão, depois de conferir o checksum do download.",
+                            "Asks GitHub which version is the latest; nothing about you or this PC is sent. Updates are only installed when you press the button, after checking the download's checksum.",
+                            "Pergunta ao GitHub qual é a versão mais recente; nada sobre você ou este PC é enviado. A atualização só é instalada quando você clica no botão, depois de conferir o checksum do download.",
                         ),
                         sw!(cx, "ab-upd", general.check_updates),
                         narrow,

@@ -218,6 +218,59 @@ impl Fault {
     }
 }
 
+/// Why something could not be fetched for the app itself (a new version, the
+/// public address).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FetchError {
+    /// The server was not reached.
+    Way(Fault),
+    /// It answered with something else than the file.
+    Status(u32),
+    TooBig,
+}
+
+impl FetchError {
+    pub fn text(&self, pt: bool) -> String {
+        let (en, p) = match self {
+            FetchError::Way(Fault::NoName) => (
+                "no internet, or the server's name was not found",
+                "sem internet, ou o nome do servidor não foi encontrado",
+            ),
+            FetchError::Way(Fault::TimedOut) => {
+                ("the server did not answer", "o servidor não respondeu")
+            }
+            FetchError::Way(Fault::Refused | Fault::Unreachable) => (
+                "the server could not be reached",
+                "não foi possível chegar ao servidor",
+            ),
+            FetchError::Way(Fault::Certificate) => (
+                "the connection is not safe: the certificate is not valid",
+                "a conexão não é segura: o certificado não é válido",
+            ),
+            FetchError::Way(f) => return f.text(pt),
+            FetchError::Status(s @ (403 | 429)) => {
+                return if pt {
+                    format!("o servidor recusou por enquanto ({s}); tente mais tarde")
+                } else {
+                    format!("the server refused for now ({s}); try later")
+                };
+            }
+            FetchError::Status(s) => {
+                return if pt {
+                    format!("o servidor respondeu com erro ({s})")
+                } else {
+                    format!("the server answered with an error ({s})")
+                };
+            }
+            FetchError::TooBig => (
+                "the download is larger than expected",
+                "o download é maior que o esperado",
+            ),
+        };
+        if pt { p } else { en }.to_string()
+    }
+}
+
 /// What usually listens on a port, for the ports people meet at work.
 pub fn service(port: u16) -> Option<&'static str> {
     const KNOWN: &[(u16, &str)] = &[
@@ -400,6 +453,12 @@ mod tests {
         assert_eq!((1..=65_535).filter(|p| service(*p).is_some()).count(), 64);
         assert_eq!(service(1), None);
         assert_eq!(Fault::Status(503).text(false), "page error 503");
+        assert!(FetchError::Status(403).text(true).contains("recusou"));
+        assert!(
+            FetchError::Way(Fault::NoName)
+                .text(true)
+                .starts_with("sem internet")
+        );
     }
 
     #[test]

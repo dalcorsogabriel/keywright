@@ -2,6 +2,23 @@
 
 All notable changes to Keywright. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Fixed
+- Looking for a new version could fail with "the server refused for now (403)":
+  GitHub's API answers 60 requests an hour for everybody behind one address.
+  The app now reads the latest version from a plain file, and needs the API
+  only for the release notes.
+- Errors of the update and of the public IP lookup are told in the language of
+  the app, also those Windows has no words for.
+- The answer of "Check now" shows beside the button only, no longer also in a
+  notice over the page.
+
+### Changed
+- When the daily check fails (no internet, for example) it is tried again
+  after an hour instead of a day.
+- When an update cannot be installed the page says so and offers to try again.
+
 ## 0.7.0 — 2026-12-26 (preview)
 
 ### Added

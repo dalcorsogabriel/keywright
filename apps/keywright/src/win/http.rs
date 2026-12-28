@@ -3,7 +3,7 @@
 //! (update check, public IP, connection test, watched pages; D-034, D-035,
 //! D-038, D-048).
 
-use keywright_core::net::Fault;
+use keywright_core::net::{Fault, FetchError};
 use keywright_core::tools;
 use windows::Win32::Foundation::E_INVALIDARG;
 use windows::Win32::Networking::WinHttp::{
@@ -34,15 +34,14 @@ impl Drop for H {
 }
 
 /// HTTPS GET; follows redirects (GitHub serves assets from another host).
-pub fn get(url: &str, accept: &str, max: usize) -> Result<Vec<u8>, String> {
+pub fn get(url: &str, accept: &str, max: usize) -> Result<Vec<u8>, FetchError> {
     if !url.starts_with("https://") {
-        return Err("only https addresses are used".into());
+        let e = Fault::Other("only https addresses are used".into());
+        return Err(FetchError::Way(e));
     }
     match request(url, accept, max, true)? {
         (200, body) => Ok(body),
-        (404, _) => Err("not found (404)".into()),
-        (s @ (403 | 429), _) => Err(format!("the server refused for now ({s}); try later")),
-        (s, _) => Err(format!("HTTP {s}")),
+        (s, _) => Err(FetchError::Status(s)),
     }
 }
 
@@ -54,9 +53,9 @@ pub fn request(
     accept: &str,
     max: usize,
     redirects: bool,
-) -> Result<(u32, Vec<u8>), String> {
+) -> Result<(u32, Vec<u8>), FetchError> {
     let r = Request::send(url, accept, redirects, [10_000, 10_000, 15_000, 30_000])
-        .map_err(|e| e.message())?;
+        .map_err(|e| FetchError::Way(fault(&e)))?;
     let status = r.status();
     Ok((status, r.body(max)?))
 }
@@ -66,13 +65,21 @@ pub fn request(
 pub fn status(url: &str) -> Result<u32, Fault> {
     Request::send(url, "*/*", true, [5_000, 5_000, 5_000, 10_000])
         .map(|r| r.status())
-        .map_err(|e| match (e.code().0 as u32) & 0xFFFF {
-            c if c == ERROR_WINHTTP_NAME_NOT_RESOLVED => Fault::NoName,
-            c if c == ERROR_WINHTTP_TIMEOUT => Fault::TimedOut,
-            c if c == ERROR_WINHTTP_CANNOT_CONNECT => Fault::Refused,
-            c if c == ERROR_WINHTTP_SECURE_FAILURE => Fault::Certificate,
-            _ => Fault::Other(e.message()),
-        })
+        .map_err(|e| fault(&e))
+}
+
+fn fault(e: &Error) -> Fault {
+    match (e.code().0 as u32) & 0xFFFF {
+        c if c == ERROR_WINHTTP_NAME_NOT_RESOLVED => Fault::NoName,
+        c if c == ERROR_WINHTTP_TIMEOUT => Fault::TimedOut,
+        c if c == ERROR_WINHTTP_CANNOT_CONNECT => Fault::Refused,
+        c if c == ERROR_WINHTTP_SECURE_FAILURE => Fault::Certificate,
+        // Windows has no words for most of WinHTTP's errors.
+        c => Fault::Other(match e.message() {
+            m if m.trim().is_empty() => format!("WinHTTP {c}"),
+            m => m,
+        }),
+    }
 }
 
 /// An answered request. The handles close in the opposite order they were
@@ -158,7 +165,7 @@ impl Request {
         status
     }
 
-    fn body(&self, max: usize) -> Result<Vec<u8>, String> {
+    fn body(&self, max: usize) -> Result<Vec<u8>, FetchError> {
         let mut out = Vec::new();
         let mut buf = vec![0u8; 64 * 1024];
         loop {
@@ -171,14 +178,14 @@ impl Request {
                     buf.len() as u32,
                     &mut read,
                 )
-                .map_err(|e| e.message())?;
+                .map_err(|e| FetchError::Way(fault(&e)))?;
             }
             if read == 0 {
                 return Ok(out);
             }
             out.extend_from_slice(&buf[..read as usize]);
             if out.len() > max {
-                return Err("the download is larger than expected".into());
+                return Err(FetchError::TooBig);
             }
         }
     }

@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use std::net::IpAddr;
 
 use keywright_core::net::{
-    Adapter, Kind, Listener, Proto, format_mac, ipv4_from_dword, ipv6_from_bytes, port_from_dword,
-    tidy, tidy_listeners,
+    Adapter, Fault, FetchError, Kind, Listener, Proto, format_mac, ipv4_from_dword,
+    ipv6_from_bytes, port_from_dword, tidy, tidy_listeners,
 };
 use windows::Win32::NetworkManagement::IpHelper::{
     GAA_FLAG_INCLUDE_GATEWAYS, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_MULTICAST,
@@ -302,12 +302,12 @@ pub fn flush_dns() -> Result<(), String> {
 /// This network's public address, as an outside service sees it. Only on
 /// request (D-035): the service learns the address and the time, nothing
 /// else. Blocking: call from a thread.
-pub fn public_ip() -> Result<IpAddr, String> {
+pub fn public_ip() -> Result<IpAddr, FetchError> {
     let body = super::http::get(PUBLIC_IP_SERVICE, "text/plain", 256)?;
     let text = String::from_utf8_lossy(&body);
     text.trim()
         .parse::<IpAddr>()
-        .map_err(|_| "the service did not answer with an address".to_string())
+        .map_err(|_| FetchError::Way(Fault::Other("no address in the answer".into())))
 }
 
 /// Answers with the caller's address as plain text.

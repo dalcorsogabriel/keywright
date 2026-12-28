@@ -240,8 +240,8 @@ keywright --open <action>       the same, starting Keywright first if needed
 ## Privacy
 
 - No telemetry, no accounts. Everything stays on your PC. The only automatic
-  network request is the daily update check (a plain read of the public
-  release list; turn it off in Settings → About).
+  network request is the daily update check (a plain read of the latest
+  version number from GitHub; turn it off in Settings → About).
 - Other requests happen only when you ask: the public IP button
   (api.ipify.org), the connection test (your router, 1.1.1.1 and
   www.msftconnecttest.com) and the network tools, which contact the host you

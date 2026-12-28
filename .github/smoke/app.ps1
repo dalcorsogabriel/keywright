@@ -78,9 +78,8 @@ if ($cmd -ne "`"$exe`" --background") { $fails.Add("autostart value is '$cmd', e
 if ((Get-ItemProperty $approved -ErrorAction SilentlyContinue).Keywright) { $fails.Add('autostart left the Task Manager Disabled flag') }
 Soft (T 'run','autostart.toggle') 0 'autostart off'
 if ((Get-ItemProperty $run -ErrorAction SilentlyContinue).Keywright) { $fails.Add('autostart value still there after turning it off') }
-# Update check: a real HTTPS request through WinHTTP. While the
-# repository is private GitHub answers 404; the app must report it,
-# not crash.
+# Update check: a real HTTPS request through WinHTTP (update.ps1 does the
+# whole update).
 Soft (T 'run','app.check_updates') 0 'check for updates'; Start-Sleep 5
 if ($p.HasExited) { throw 'app crashed checking for updates' }
 $editor = $null

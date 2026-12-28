@@ -1,11 +1,20 @@
 //! Finding a newer release on GitHub. Pure parsing; the download lives in
-//! the Windows app. Nothing is sent but a plain request for the release list.
+//! the Windows app. Nothing is sent but plain requests for public files.
 
 use std::cmp::Ordering;
+use std::fmt;
 
 use serde::Deserialize;
 
-/// Where releases are published.
+use crate::net::FetchError;
+
+/// A small file that names the latest version: the Scoop manifest, written
+/// by each release once its files are up. Asked first, because GitHub's API
+/// answers only 60 requests an hour for everybody behind one address, which
+/// an office or a mobile network uses up without us.
+pub const VERSION_FILE: &str =
+    "https://raw.githubusercontent.com/dalcorsogabriel/keywright/main/bucket/keywright.json";
+/// The list of releases with their notes, asked when there is a new one.
 pub const RELEASES_API: &str =
     "https://api.github.com/repos/dalcorsogabriel/keywright/releases?per_page=10";
 pub const RELEASES_PAGE: &str = "https://github.com/dalcorsogabriel/keywright/releases";
@@ -41,6 +50,16 @@ impl Version {
             patch,
             pre,
         })
+    }
+}
+
+impl fmt::Display for Version {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)?;
+        if !self.pre.is_empty() {
+            write!(f, "-{}", self.pre)?;
+        }
+        Ok(())
     }
 }
 
@@ -126,13 +145,110 @@ pub struct Release {
     pub sums_url: String,
 }
 
+/// Why there is no update.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateError {
+    Fetch(FetchError),
+    /// The answer was not what GitHub sends.
+    Answer(String),
+    /// A package manager looks after this copy: the command to use.
+    Managed(&'static str),
+    NoChecksum,
+    NotAProgram,
+    WrongChecksum,
+    /// The file could not be written or replaced.
+    Replace(String),
+    /// In place, but it did not start.
+    Start(String),
+}
+
+impl From<FetchError> for UpdateError {
+    fn from(e: FetchError) -> Self {
+        UpdateError::Fetch(e)
+    }
+}
+
+impl UpdateError {
+    pub fn text(&self, pt: bool) -> String {
+        let (en, p) = match self {
+            UpdateError::Fetch(e) => return e.text(pt),
+            UpdateError::Answer(e) => (
+                format!("unexpected answer from GitHub: {e}"),
+                format!("resposta inesperada do GitHub: {e}"),
+            ),
+            UpdateError::Managed(cmd) => (
+                format!("this copy is managed by a package manager: run `{cmd}`"),
+                format!("esta cópia é cuidada por um gerenciador de pacotes: rode `{cmd}`"),
+            ),
+            UpdateError::NoChecksum => (
+                "the release does not list a checksum for the exe".into(),
+                "a versão não traz o checksum do exe".into(),
+            ),
+            UpdateError::NotAProgram => (
+                "the download is not a Windows program".into(),
+                "o download não é um programa do Windows".into(),
+            ),
+            UpdateError::WrongChecksum => (
+                "the download does not match its checksum; nothing was changed".into(),
+                "o download não confere com o checksum; nada foi mudado".into(),
+            ),
+            UpdateError::Replace(e) => (
+                format!("cannot replace the exe: {e}"),
+                format!("não foi possível trocar o exe: {e}"),
+            ),
+            UpdateError::Start(e) => (
+                format!("installed, but could not start it: {e}"),
+                format!("instalada, mas não foi possível abrir: {e}"),
+            ),
+        };
+        if pt { p } else { en }
+    }
+}
+
+/// The release named by [`VERSION_FILE`] when it is above `current`. The
+/// names of its files are the ones every release uses.
+pub fn published(json: &str, current: &str) -> Result<Option<Release>, UpdateError> {
+    #[derive(Deserialize)]
+    struct File {
+        version: String,
+    }
+    let bad = |e: &str| UpdateError::Answer(e.into());
+    let file: File = serde_json::from_str(json).map_err(|e| bad(&e.to_string()))?;
+    let version = Version::parse(&file.version).ok_or_else(|| bad("no version"))?;
+    // It becomes part of an address.
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-');
+    if !version.pre.chars().all(plain) {
+        return Err(bad("no version"));
+    }
+    if version <= Version::parse(current).ok_or_else(|| bad("bad current version"))? {
+        return Ok(None);
+    }
+    let files = format!("{RELEASES_PAGE}/download/v{version}");
+    let exe_name = format!("keywright-{version}-x64.exe");
+    Ok(Some(Release {
+        tag: format!("v{version}"),
+        page: format!("{RELEASES_PAGE}/tag/v{version}"),
+        notes: String::new(),
+        exe_url: format!("{files}/{exe_name}"),
+        exe_name,
+        exe_size: 0,
+        sums_url: format!("{files}/SHA256SUMS.txt"),
+        version,
+    }))
+}
+
 /// Picks the newest release above `current` that has the single exe and the
 /// checksum file. Pre-releases count only when `current` is one or when
 /// `include_pre` is set (Keywright is in preview, so both are true today).
-pub fn newest(json: &str, current: &str, include_pre: bool) -> Result<Option<Release>, String> {
+pub fn newest(
+    json: &str,
+    current: &str,
+    include_pre: bool,
+) -> Result<Option<Release>, UpdateError> {
     let list: Vec<ApiRelease> =
-        serde_json::from_str(json).map_err(|e| format!("unexpected answer from GitHub: {e}"))?;
-    let current = Version::parse(current).ok_or("bad current version")?;
+        serde_json::from_str(json).map_err(|e| UpdateError::Answer(e.to_string()))?;
+    let current =
+        Version::parse(current).ok_or_else(|| UpdateError::Answer("bad current version".into()))?;
     let pre_ok = include_pre || !current.pre.is_empty();
     let mut best: Option<Release> = None;
     for r in list {
@@ -222,6 +338,36 @@ mod tests {
         // Already up to date.
         assert!(newest(JSON, "0.2.1", true).unwrap().is_none());
         assert!(newest("not json", "0.1.0", true).is_err());
+    }
+
+    /// The real file: the release workflow writes it.
+    const MANIFEST: &str = include_str!("../../../bucket/keywright.json");
+
+    #[test]
+    fn the_version_file_is_enough_to_update() {
+        let r = published(MANIFEST, "0.1.0").unwrap().unwrap();
+        let v = r.version.to_string();
+        assert_eq!(r.tag, format!("v{v}"));
+        assert_eq!(r.exe_name, format!("keywright-{v}-x64.exe"));
+        // The same folder the manifest itself downloads from.
+        let folder = r.exe_url.rsplit_once('/').unwrap().0;
+        assert!(MANIFEST.contains(&format!("{folder}/")), "{folder}");
+        assert_eq!(r.sums_url, format!("{folder}/SHA256SUMS.txt"));
+        // Nothing newer.
+        assert_eq!(published(MANIFEST, &v), Ok(None));
+        assert_eq!(published(MANIFEST, "99.0.0"), Ok(None));
+    }
+
+    #[test]
+    fn a_strange_version_file_is_refused() {
+        for bad in [
+            "",
+            "[]",
+            r#"{"version":"soon"}"#,
+            r#"{"version":"9.0.0-../../x"}"#,
+        ] {
+            assert!(published(bad, "0.1.0").is_err(), "{bad}");
+        }
     }
 
     #[test]
