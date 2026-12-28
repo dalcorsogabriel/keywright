@@ -440,7 +440,7 @@ mod test {
             "www.example.com",
             "AS64502 HOST-EXAMPLE",
             32,
-            6,
+            0,
         ),
     ];
 
@@ -449,12 +449,17 @@ mod test {
         let n = N.fetch_add(1, Ordering::Relaxed);
         let at = usize::from(ttl).min(WAY.len()) - 1;
         let (ip, _, _, delay, lost) = WAY[at];
+        let host = at + 1 == WAY.len();
+        // Another server than the one of the route loses some.
+        let lost = if host && to != address(ip) { 6 } else { lost };
         let swing = (n * 7919 % 100) / 20;
         std::thread::sleep(Duration::from_millis(u64::from(delay)));
-        if ip.is_empty() || (lost > 0 && n.is_multiple_of(lost)) {
+        // Mixed up, or the losses fall in step with a route and a ping that
+        // run at the same time.
+        let dice = n.wrapping_mul(0x9E37_79B9) >> 16;
+        if ip.is_empty() || (lost > 0 && dice.is_multiple_of(lost)) {
             return SILENCE;
         }
-        let host = at + 1 == WAY.len();
         Echo {
             from: Some(if host { to } else { address(ip) }),
             ms: Some(delay + swing),
