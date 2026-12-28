@@ -14,6 +14,9 @@ function Logged($pattern, $seconds) {
   for ($k = 0; $k -lt $seconds * 2; $k++) { if ((Get-Content $logFile -Raw -ErrorAction SilentlyContinue) -match $pattern) { return $true }; Start-Sleep -Milliseconds 500 }
   $false
 }
+# The first question makes the app build its list for screen readers; the
+# answer comes a moment later.
+function Seen($name) { for ($k = 0; $k -lt 15; $k++) { if (Named $setTitle $name) { return $true }; Start-Sleep -Milliseconds 300 }; $false }
 $home1 = Join-Path $env:LOCALAPPDATA 'Programs\Keywright\keywright.exe'
 $unKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Keywright'
 
@@ -57,7 +60,7 @@ Say ($old.Path -eq $home1 -and (& $home1 version | Out-String) -match [regex]::E
 foreach ($k in 1..3) { Set-Clipboard "kept over the update $k"; Start-Sleep -Milliseconds 600 }
 Start-Sleep 2
 Soft (T 'run','settings.page:home') 0 'home'; Start-Sleep 3; Shot '01-before'
-Say ([bool](Named $setTitle 'kept over the update 3')) 'the copies are on Home'
+Say (Seen 'kept over the update 3') 'the copies are on Home'
 
 # --- the button of the app ---
 Soft (T 'run','app.check_updates') 0 'check'
@@ -75,7 +78,7 @@ foreach ($when in 'after the update', 'after another start') {
   $s = (T 'status').out; $s
   Say ($s -notmatch 'config error') "no complaint about the files $when"
   Soft (T 'run','settings.page:home') 0 'home'; Start-Sleep 3; Shot "03-$($when -replace ' ', '-')"
-  foreach ($k in 1..3) { Say ([bool](Named $setTitle "kept over the update $k")) "copy $k is there $when" }
+  foreach ($k in 1..3) { Say (Seen "kept over the update $k") "copy $k is there $when" }
   $t = Get-Content $settings -Raw
   Say ($t -match 'zones = "thirds"' -and $t -match 'max_items = 77' -and $t -match 'background = "paper"' -and $t -match 'code\.exe' -and $t -match 'theme = "light"') "the settings are the same $when"
   Say ((Get-Content (Join-Path $cfgDir 'snippets.toml') -Raw) -match ':mine') "the snippet is there $when"

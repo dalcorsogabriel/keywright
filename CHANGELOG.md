@@ -2,6 +2,11 @@
 
 All notable changes to Keywright. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Fixed
+- The notes of a new version showed Markdown signs (`###`, `**`) in the app.
+
 ## 0.9.0 — 2026-12-28 (preview)
 
 The last preview before 1.0: a full review of every part, and a Home page you

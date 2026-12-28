@@ -130,6 +130,39 @@ struct ApiAsset {
     size: u64,
 }
 
+/// The first points of release notes as plain text, one per line: they are
+/// written in Markdown for the web.
+pub fn plain_notes(notes: &str, most: usize) -> String {
+    let mut points: Vec<String> = Vec::new();
+    // The next line goes on with the last point.
+    let mut open = false;
+    for line in notes.lines() {
+        let text = line.trim();
+        // Below the line are the instructions to install.
+        if text == "---" {
+            break;
+        }
+        if text.is_empty() || text.starts_with('#') {
+            open = false;
+            continue;
+        }
+        let item = text.strip_prefix("- ").or(text.strip_prefix("* "));
+        let clean = item.unwrap_or(text).replace("**", "").replace('`', "");
+        let full = points.len() == most;
+        match points.last_mut().filter(|_| open && item.is_none()) {
+            Some(last) => {
+                last.push(' ');
+                last.push_str(&clean);
+            }
+            None if full => break,
+            None if item.is_some() => points.push(format!("• {clean}")),
+            None => points.push(clean),
+        }
+        open = true;
+    }
+    points.join("\n")
+}
+
 /// A release newer than the running one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Release {
@@ -301,6 +334,17 @@ mod tests {
 
     fn v(s: &str) -> Version {
         Version::parse(s).unwrap()
+    }
+
+    #[test]
+    fn notes_read_well_without_markdown() {
+        let notes = "The last preview\nbefore 1.0.\r\n\n### Added\n- **Home is yours**: \"Customize\" hides\n  and moves `blocks`.\n- Two\n\n### Fixed\n- Three\n\n---\n\nInstall it";
+        assert_eq!(
+            plain_notes(notes, 9),
+            "The last preview before 1.0.\n• Home is yours: \"Customize\" hides and moves blocks.\n• Two\n• Three"
+        );
+        assert_eq!(plain_notes(notes, 2).lines().count(), 2);
+        assert_eq!(plain_notes("", 4), "");
     }
 
     #[test]

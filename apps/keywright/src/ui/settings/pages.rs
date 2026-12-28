@@ -129,7 +129,7 @@ impl SettingsView {
                     tr(p, "New version:", "Nova versão:"),
                     r.tag.trim_start_matches('v')
                 ),
-                r.notes.lines().take(6).collect::<Vec<_>>().join("\n"),
+                keywright_core::update::plain_notes(&r.notes, 4),
             ),
             U::Installing => (
                 tr(p, "Downloading and checking…", "Baixando e conferindo…").into(),
