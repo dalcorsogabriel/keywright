@@ -1,0 +1,50 @@
+name: Upgrade
+
+# Installs the release before the latest one on a clean Windows, uses it, and
+# lets it update itself. Runs after every release; by hand it can start from
+# any earlier version.
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      from:
+        description: Version to start from, e.g. 0.6.0 (empty = the one before the latest)
+        required: false
+  push:
+    branches: [main]
+    paths: ['.github/workflows/upgrade.yml', '.github/smoke/upgrade.ps1']
+
+permissions:
+  contents: read
+
+jobs:
+  upgrade:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      # This repository uses SHA-256 git objects, which actions/checkout cannot fetch.
+      - name: Checkout (SHA-256 repository)
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
+          git -c http.extraheader="$auth" fetch -q --depth=1 origin "${{ github.sha }}"
+          git checkout -q --detach FETCH_HEAD
+          git log -1 --oneline
+      - name: Update as a user does
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FROM: ${{ inputs.from }}
+        run: ./.github/smoke/upgrade.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: upgrade
+          path: shots/

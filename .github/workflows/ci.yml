@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    paths-ignore: ['spikes/**', 'docs/**', '*.md', '.github/workflows/spikes.yml']
+    paths-ignore: ['spikes/**', 'docs/**', '*.md', '.github/workflows/spikes.yml', '.github/workflows/upgrade.yml', '.github/smoke/upgrade.ps1']
   pull_request:
   workflow_dispatch:
 
