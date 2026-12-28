@@ -50,11 +50,18 @@ impl Backdrop {
 }
 
 impl Render for Backdrop {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let content = self
-            .view
-            .clone()
-            .cached(StyleRefinement::default().size_full());
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Only the light moves with the pointer, so the content is reused.
+        // Not for a screen reader: GPUI leaves the names of a reused view
+        // out, and the window would look empty to it.
+        let content = if window.is_a11y_active() {
+            self.view.clone().into_any_element()
+        } else {
+            self.view
+                .clone()
+                .cached(StyleRefinement::default().size_full())
+                .into_any_element()
+        };
         let base = div().id("backdrop").relative().size_full();
         if self.kind == Kind::Bare {
             return base.child(content).into_any_element();

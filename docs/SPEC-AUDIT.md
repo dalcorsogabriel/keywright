@@ -82,7 +82,7 @@ output uses an interface Windows does not document (D-026).
 | Works at 1366×768 | 🔧 | Default window fits; at 560 and 460 px wide the sidebar becomes icons and rows stack (CI screenshots) |
 | Works for days, through sleep and the lock screen | 🔧 | Lost key releases and removed hooks are handled and tested with simulated ones (D-059); a real sleep cannot be tried in CI |
 | Keyboard-first | 🔧 | Popups are driven entirely by keys (arrows, Enter, Esc, Tab, Ctrl+1…9). Tab order in the settings window not yet verified |
-| Accessible | 🟡 | GPUI exposes UI Automation via AccessKit. Icon-only buttons, switches (named after their setting), steppers and sidebar tabs have names; CI found 26 UI Automation elements on the home page, all named (12 tabs, 7 module switches, 7 buttons). Not tested with Narrator/NVDA yet |
+| Accessible | 🟡 | GPUI exposes UI Automation via AccessKit. Icon-only buttons, switches (named after their setting), steppers and sidebar tabs have names; CI found 26 UI Automation elements on the home page, all named (12 tabs, 7 module switches, 7 buttons). The names stay while the light follows the pointer: GPUI drops those of a reused view, so nothing is reused while a screen reader listens (checked by `home.ps1`). Not tested with Narrator/NVDA yet |
 | No admin / portable | ✅ | Per-user paths; `keywright.portable` |
 | TOML + GUI + hot reload | ✅ | See Core |
 | Importers | 🟡 | Espanso only. Kanata/AHK importers are ideas |

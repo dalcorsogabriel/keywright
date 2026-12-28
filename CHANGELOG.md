@@ -6,6 +6,8 @@ All notable changes to Keywright. Versions follow [Semantic Versioning](https://
 
 ### Fixed
 - The notes of a new version showed Markdown signs (`###`, `**`) in the app.
+- Screen readers found a window empty after the mouse moved over a page where
+  nothing else changed (since 0.6.0).
 
 ## 0.9.0 — 2026-12-28 (preview)
 
