@@ -48,6 +48,7 @@ All notable changes to Keywright. Versions follow [Semantic Versioning](https://
   other one.
 - A calculation with thousands of parentheses pasted in the palette closed
   the app.
+- An icon was missing on "Begin new files".
 - Ctrl+C in the file search copied the path even with text selected in the
   search field.
 
