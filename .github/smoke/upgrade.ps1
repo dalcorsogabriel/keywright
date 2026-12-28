@@ -49,6 +49,8 @@ Set-Content (Join-Path $cfgDir 'snippets.toml') "schema_version = 1`n[[snippets]
 
 # --- the earlier version, in use ---
 Finish "install $from" $exe 'install --quiet'
+# A quiet install starts the program only when it was running before.
+$null = Start-Process $home1 '--background' -PassThru
 if (-not (Up)) { throw "$from did not start" }
 $old = Get-Process keywright | Select-Object -First 1
 Say ($old.Path -eq $home1 -and (& $home1 version | Out-String) -match [regex]::Escape($from)) "$from is installed"
