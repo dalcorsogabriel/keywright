@@ -10,6 +10,28 @@ Status: ✅ done and checked in CI · 🔧 done, needs a real device or a human 
 provide those: Windows marks injected input and Keywright ignores injected
 input by design, so its own output never triggers it again.
 
+## Before calling it stable
+
+Everything marked ✅ is checked on Windows for every change. These points need
+a person at a real PC for a few days, because a virtual machine has no
+physical keyboard, sound card, battery, second screen or sleep:
+
+- [ ] Hyper, remaps, snippets and accents typed on a physical keyboard
+- [ ] Alt + drag and the magnets with a real mouse, also between two screens
+      of different scale
+- [ ] The keyboard still behaves after sleep, after the lock screen and after
+      using a window that runs as administrator
+- [ ] Mixer, microphone switch and lower sounds in a call with a real device,
+      also when headphones are plugged in or out
+- [ ] Dragging files and copies between Keywright and other apps
+- [ ] The settings and the history are the same after updating from 0.7.1
+      with "Update and restart"
+- [ ] Narrator reads the settings window
+
+Known limits that do not block it: no code signature yet (SmartScreen warns
+on the first run), winget waits for approval, and the choice of the sound
+output uses an interface Windows does not document (D-026).
+
 ## Core
 
 | Requirement | Status | Evidence / note |
@@ -52,7 +74,7 @@ input by design, so its own output never triggers it again.
 
 | Target | Status | Measured |
 |---|---|---|
-| Idle memory < 40 MB | ✅ | 9.5 MB private bytes idle with no window opened yet; 39 MB after settings, network and clipboard were open and everything is closed again; 48–58 MB with several windows open (CI, 2026-12-26, no graphics card, so the drawing surfaces count too). Once windows were open, the new look costs 7–16 MB more than 0.5.0 |
+| Idle memory < 40 MB | ✅ | 9.5 MB private bytes idle with no window opened yet; 40 MB after settings, network and clipboard were open and everything is closed again; 48–58 MB with several windows open (CI, 2026-12-28, no graphics card, so the drawing surfaces count too). Once windows were open, the new look costs 7–16 MB more than 0.5.0 |
 | Idle CPU < 0.3 % | ✅ | 0.000–0.052 % of the machine over 30 s across runs (CI runner, 4 cores). A live route on screen, redrawn twice a second: 5.5 % with glass, 2.5 % with the solid material, on a machine that draws without a graphics card |
 | Popups < 100 ms | ✅ | Median 29–38 ms (max 47 ms) from command to visible window over 5 runs each, *including* starting the CLI process (a hotkey skips that step). Painting of the first frame is not timed separately |
 | Fluent look with Mica | 🔧 | Mica on settings; screenshots in CI artifacts |
