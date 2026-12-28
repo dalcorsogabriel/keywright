@@ -63,8 +63,14 @@ Soft (T 'run','settings.page:home') 0 'home'; Start-Sleep 3; Shot '01-before'
 Say (Seen 'kept over the update 3') 'the copies are on Home'
 
 # --- the button of the app ---
-Soft (T 'run','app.check_updates') 0 'check'
-Say (Logged ('update check: v' + [regex]::Escape($latest) + ' is out') 60) "$latest is found"
+# The app may be answered by another server than the question above, one that
+# still has the old copy: ask again until it must be gone.
+$found = $false
+for ($k = 0; $k -lt 20 -and -not $found; $k++) {
+  Soft (T 'run','app.check_updates') 0 'check'
+  $found = Logged ('update check: v' + [regex]::Escape($latest) + ' is out') 20
+}
+Say $found "$latest is found"
 Soft (T 'run','settings.page:about') 0 'about'; Start-Sleep 2; Shot '02-found'
 Soft (T 'run','app.install_update') 0 'update and restart'
 Say ($old.WaitForExit(120000)) "$from ended"
