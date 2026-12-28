@@ -1,0 +1,348 @@
+# Keywright settings. Edited by the settings window; hand edits are welcome too.
+# Missing keys use their defaults. Snippets live in snippets.toml.
+
+schema_version = 2
+defaults_version = 1
+
+[general]
+language = "pt"
+theme = "light"
+accent = "blue"
+explain = false
+notify_reload = true
+welcome_done = true
+osd = false
+profile = ""
+check_updates = true
+update_notice_shown = false
+usage_stats = true
+offer_install = true
+
+[keyboard]
+hyper_key = "f13"
+hyper_tap = "none"
+shift_tap_caps = true
+tapping_term_ms = 250
+navigation = "ijkl"
+cheat_sheet = true
+advanced_file = false
+accents = true
+
+[[keyboard.remaps]]
+from = "ralt"
+to = "rctrl"
+app = "code.exe"
+
+[[keyboard.accent_map]]
+key = "a"
+chars = "áàãâäª"
+
+[[keyboard.accent_map]]
+key = "e"
+chars = "éèêë€"
+
+[[keyboard.accent_map]]
+key = "i"
+chars = "íìîï"
+
+[[keyboard.accent_map]]
+key = "o"
+chars = "óòõôöº"
+
+[[keyboard.accent_map]]
+key = "u"
+chars = "úùüû"
+
+[[keyboard.accent_map]]
+key = "c"
+chars = "ç©"
+
+[[keyboard.accent_map]]
+key = "n"
+chars = "ñ"
+
+[[keyboard.accent_map]]
+key = "1"
+chars = "¡"
+
+[[keyboard.accent_map]]
+key = "slash"
+chars = "¿"
+
+[[keyboard.accent_map]]
+key = "abnt_c1"
+chars = "¿"
+
+[[keyboard.accent_map]]
+key = "q"
+chars = "«»“”"
+
+[[keyboard.accent_map]]
+key = "minus"
+chars = "–—"
+
+[[keyboard.accent_map]]
+key = "period"
+chars = "…•"
+
+[[shortcuts]]
+action = "palette.open"
+keys = "ctrl+alt+p"
+
+[[shortcuts]]
+action = "clipboard.open"
+keys = "hyper+v"
+
+[[shortcuts]]
+action = "clipboard.paste_plain"
+keys = "hyper+shift+v"
+
+[[shortcuts]]
+action = "everything.search"
+keys = "hyper+e"
+
+[[shortcuts]]
+action = "audio.mic_mute"
+keys = "hyper+x"
+
+[[shortcuts]]
+action = "audio.volume_up"
+keys = "hyper+equal"
+
+[[shortcuts]]
+action = "audio.volume_down"
+keys = "hyper+minus"
+
+[[shortcuts]]
+action = "audio.mute"
+keys = "hyper+0"
+
+[[shortcuts]]
+action = "audio.app_up"
+keys = "hyper+shift+equal"
+
+[[shortcuts]]
+action = "audio.app_down"
+keys = "hyper+shift+minus"
+
+[[shortcuts]]
+action = "audio.app_mute"
+keys = "hyper+shift+0"
+
+[[shortcuts]]
+action = "shelf.toggle"
+keys = "hyper+s"
+
+[[shortcuts]]
+action = "macro.record_toggle"
+keys = "hyper+r"
+
+[[shortcuts]]
+action = "macro.play_last"
+keys = "hyper+p"
+
+[[shortcuts]]
+action = "window.toggle_topmost"
+keys = "hyper+t"
+
+[[shortcuts]]
+action = "window.ghost"
+keys = "hyper+g"
+
+[[shortcuts]]
+action = "window.maximize_in_zone"
+keys = "hyper+enter"
+
+[[shortcuts]]
+action = "window.center"
+keys = "hyper+c"
+
+[[shortcuts]]
+action = "window.minimize"
+keys = "hyper+n"
+
+[[shortcuts]]
+action = "window.zone_left"
+keys = "hyper+left"
+
+[[shortcuts]]
+action = "window.zone_right"
+keys = "hyper+right"
+
+[[shortcuts]]
+action = "window.zone_up"
+keys = "hyper+up"
+
+[[shortcuts]]
+action = "window.zone_down"
+keys = "hyper+down"
+
+[[shortcuts]]
+action = "window.monitor_prev"
+keys = "hyper+shift+left"
+
+[[shortcuts]]
+action = "window.monitor_next"
+keys = "hyper+shift+right"
+
+[[shortcuts]]
+action = "text.upper"
+keys = "hyper+shift+u"
+
+[[shortcuts]]
+action = "text.lower"
+keys = "hyper+shift+l"
+
+[[shortcuts]]
+action = "text.title"
+keys = "hyper+shift+t"
+
+[[shortcuts]]
+action = "awake.toggle"
+keys = "hyper+a"
+
+[[shortcuts]]
+action = "network.open"
+keys = "hyper+w"
+
+[[shortcuts]]
+action = "settings.open"
+keys = "hyper+comma"
+
+[[shortcuts]]
+action = "help.cheatsheet"
+keys = "hyper+slash"
+
+[[shortcuts]]
+action = "core.toggle_pause"
+keys = "hyper+esc"
+
+[[shortcuts]]
+action = "screen.copy_text"
+keys = "hyper+shift+c"
+
+[[shortcuts]]
+action = "queue.paste_next"
+keys = "hyper+q"
+
+[[shortcuts]]
+action = "queue.toggle"
+keys = "hyper+shift+q"
+
+[[shortcuts]]
+action = "desk.restore"
+keys = "hyper+d"
+
+[[shortcuts]]
+action = "desk.save"
+keys = "hyper+shift+d"
+
+[[shortcuts]]
+action = "network.check"
+keys = "hyper+shift+w"
+
+[[shortcuts]]
+action = "ring.open"
+keys = "hyper+z"
+
+[[shortcuts]]
+action = "launch:app1"
+keys = "hyper+g"
+app = "code.exe"
+
+[[launchers]]
+id = "app1"
+name = "Notas"
+target = 'C:\Windows\notepad.exe'
+args = "a b"
+start_in = 'C:\'
+mode = "toggle"
+
+[windows]
+enabled = true
+modifier = "win"
+click_through = true
+edge_snap = true
+snap_distance = 24
+magnet = false
+magnet_windows = true
+magnet_distance = 18
+zones = "thirds"
+zone_gap = 0
+middle_action = "topmost"
+wheel_action = "opacity"
+transparency_step = 8
+double_click_maximize = true
+skip_fullscreen = true
+topmost_border = true
+exclude = ["game.exe"]
+ghost_opacity = 45
+
+[clipboard]
+enabled = true
+max_items = 77
+max_days = 30
+images = false
+image_text = true
+files = true
+rich_text = true
+max_image_mb = 16
+paste_on_pick = true
+skip_sensitive = true
+position = "center"
+ignore_apps = ["bank.exe"]
+
+[expansion]
+enabled = true
+ignore_apps = []
+undo_with_backspace = true
+date_format = "yyyy-mm-dd"
+
+[macros]
+enabled = true
+max_seconds = 120
+record_moves = true
+speed = 1.0
+
+[audio]
+enabled = true
+step = 2
+mixer_position = "tray"
+duck_calls = true
+duck_level = 30
+
+[everything]
+enabled = true
+max_results = 60
+match_path = false
+
+[shelf]
+enabled = false
+always_on_top = true
+
+[ring]
+button = "none"
+hold_ms = 220
+items = [
+    "clipboard.open",
+    "screen.copy_text",
+    "window.zone_right",
+    "audio.mixer",
+    "window.minimize",
+    "shelf.toggle",
+    "window.zone_left",
+    "palette.open",
+]
+
+[network]
+dns = []
+owners = false
+
+[network.watch]
+enabled = false
+every = 60
+items = []
+
+[screen_text]
+language = "auto"
+keep_lines = true

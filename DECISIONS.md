@@ -425,6 +425,26 @@ Research inputs: [Phase A](docs/research/01-phase-a-modules-1-3.md), [Phase B](d
 - **Checked.** CI cuts off the API, then finds, downloads, verifies and starts the latest release.
 - **Revises.** D-034 (one request to the release list).
 
+## D-058 · The Home page is the user's — `Accepted` (2026-12-28)
+
+- **Decision.** "Customize" on Home turns the page into a list of its blocks: each can be hidden, moved (dragged, or with its arrows) and made small, medium or wide, with a small drawing of the result beside it. Two blocks are new and hidden at first: the watched servers, and a row of commands the user picks (or, while none is picked, the ones used most). The Hyper line at the top and the switches at the bottom can go too. Saved as a short list in `[home]` of `settings.toml`; the list stays empty while the page is as it was at first, so a new version may still improve the default.
+- **Why.** The page showed the same nine things to everybody. A list with arrows works with the keyboard and a screen reader; free placement on a grid would not, and would have to be done again for every window width.
+- **Rejected.** Dragging the blocks on the page itself (a block is full of things to click); pixels instead of three sizes.
+
+## D-059 · A key whose release went unseen is let go — `Accepted` (2026-12-28)
+
+- **Decision.** Windows does not always tell the hook about a release: the lock screen, an administrator's window, another desktop. Before acting on a held key (Alt + drag, Hyper) Keywright compares its own idea with what Windows says and lets go of what is no longer down. A watchdog notices when Windows removed the hooks (it does that to slow ones, without a word), installs them again and writes it to the log. A key pressed for a Keywright window is kept from the app behind it until it is released.
+- **Why.** The alternative is a keyboard that behaves as if Alt were held until the user presses it again, which looks like a broken PC.
+
+## D-060 · The user's files are never lost — `Accepted` (2026-12-28)
+
+- **Decision.** Every file is written beside the old one, flushed to the disk and then renamed over it. A settings or snippets file with a mistake is left as it is, copied to `settings.broken.toml`, and the last good one (`settings.good.toml`) is used until the mistake is gone. A vault that cannot be read is renamed (`clipboard.damaged`) instead of being written over; without its key nothing is written at all until the user presses "Begin new files". Files are written on a thread of their own, so a slow disk does not hold the window.
+- **Why.** Before this, starting with a damaged history and copying one text replaced the whole history with that text.
+
+## D-061 · Stable releases — `Accepted` (2026-12-28)
+
+- **Decision.** From 1.0.0 on, releases are normal GitHub releases (the "latest" one); versions below 1.0 and versions such as `1.1.0-beta.1` stay pre-releases. The settings file keeps its schema number: a newer version reads older files, and an older version refuses a newer schema instead of losing what it does not know.
+
 ## D-048 · Network tools are part of the app, and run only while you look — `Accepted` (2026-12-24)
 
 - **Decision.** Route, ping, DNS, ports, watch and subnet live in one window with one tab each, next to the addresses and the connection test (D-038). They use Windows' own ICMP calls, which need no administrator rights, and plain sockets. A measurement starts with a click or a command and ends with Stop or when the window closes; another tab does not interrupt it. Port tests take at most 64 ports of one host per run. Watching servers is the only thing that runs by itself: off by default, only for targets the user typed, at most 30, every 15 s or slower, and silent while the PC is offline.

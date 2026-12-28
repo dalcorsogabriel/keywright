@@ -138,6 +138,11 @@ impl SnippetFile {
 /// Longest trigger supported; also the size of the typing buffer.
 pub const MAX_TRIGGER: usize = 48;
 
+/// Whether a trigger has a length the file accepts.
+pub fn usable(trigger: &str) -> bool {
+    (2..=MAX_TRIGGER).contains(&trigger.chars().count())
+}
+
 /// Finds the snippet whose trigger ends `typed` (the most recent characters
 /// typed in the focused field). The longest match wins.
 pub fn find<'a>(snippets: &'a [Snippet], typed: &str) -> Option<&'a Snippet> {
@@ -249,9 +254,10 @@ pub fn import_espanso(yaml: &str) -> (Vec<Snippet>, usize) {
         unsupported: bool,
     }
     let finish = |e: Entry, out: &mut Vec<Snippet>, skipped: &mut usize| match e.replace {
-        Some(r) if !e.unsupported && !e.triggers.is_empty() => {
+        Some(r) if !e.unsupported && e.triggers.iter().any(|t| usable(t)) => {
             for t in e.triggers {
-                if t.chars().count() >= 2 {
+                // One the file cannot hold would make all of it unreadable.
+                if usable(&t) {
                     out.push(Snippet {
                         word: e.word,
                         group: "Espanso".into(),
@@ -372,6 +378,21 @@ mod tests {
             word,
             ..Snippet::new(t, r)
         }
+    }
+
+    #[test]
+    fn what_is_imported_can_be_saved_and_read_again() {
+        let long = ":".repeat(MAX_TRIGGER + 1);
+        let yaml = format!(
+            "matches:\n  - trigger: \"{long}\"\n    replace: \"a\"\n  - trigger: \":ok\"\n    replace: \"b\"\n"
+        );
+        let (list, skipped) = import_espanso(&yaml);
+        assert_eq!((list.len(), skipped), (1, 1));
+        let file = SnippetFile {
+            schema_version: 1,
+            snippets: list,
+        };
+        assert_eq!(SnippetFile::from_toml(&file.to_toml()), Ok(file));
     }
 
     #[test]

@@ -12,7 +12,7 @@ use keywright_core::i18n::Lang;
 use keywright_core::keyboard::{self, Chord};
 use keywright_core::macros::{Action, Step, WaitWindow};
 use keywright_core::settings::{HYPER_KEYS, Launcher, Remap, Settings};
-use keywright_core::snippets::Snippet;
+use keywright_core::snippets::{self, Snippet};
 
 use super::pages::hyper_name;
 use super::{Page, SettingsView, pt, st, tr};
@@ -1499,12 +1499,12 @@ impl SettingsView {
         };
         let trigger = self.snip_trigger.read(cx).value().trim().to_string();
         let replace = self.snip_replace.read(cx).value().to_string();
-        if trigger.chars().count() < 2 || trigger.contains(char::is_whitespace) {
+        if !snippets::usable(&trigger) || trigger.contains(char::is_whitespace) {
             self.say(
                 tr(
                     p,
-                    "The trigger needs at least 2 characters and no spaces.",
-                    "O gatilho precisa de pelo menos 2 caracteres e sem espaços.",
+                    "The trigger needs 2 to 48 characters and no spaces.",
+                    "O gatilho precisa ter de 2 a 48 caracteres, sem espaços.",
                 ),
                 Tone::Danger,
                 cx,

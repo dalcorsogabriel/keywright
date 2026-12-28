@@ -1,0 +1,16 @@
+schema_version = 1
+
+[[snippet]]
+trigger = ":olá"
+replace = '''
+Olá, {{cursor}}!
+Tudo bem? "ok" \o/'''
+word = true
+label = "Saudação"
+case = true
+apps = ["outlook.exe"]
+
+[[snippet]]
+trigger = ":hoje"
+replace = "{{date}}"
+word = false

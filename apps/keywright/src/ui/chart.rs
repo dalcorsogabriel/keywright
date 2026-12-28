@@ -125,6 +125,8 @@ fn line(
 
 /// A round number at or above `v`, for the top of a scale.
 pub fn nice(v: f32) -> f32 {
+    // Nothing is below what is not a number: the search would never end.
+    let v = if v.is_finite() { v } else { 0. };
     let mut unit = 1.;
     loop {
         for step in [1., 2., 5.] {
@@ -162,6 +164,7 @@ mod tests {
     #[test]
     fn scales_end_at_round_numbers() {
         assert_eq!(nice(0.), 5.);
+        assert_eq!(nice(f32::NAN), 5.);
         assert_eq!(nice(7.), 10.);
         assert_eq!(nice(12.5), 20.);
         assert_eq!(nice(430.), 500.);

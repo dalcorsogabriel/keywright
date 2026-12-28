@@ -2,6 +2,52 @@
 
 All notable changes to Keywright. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+- **The Home page is yours**: "Customize" hides, moves (by dragging or with
+  the arrows) and resizes its blocks, with a small drawing of the result.
+  New blocks for the watched servers and for commands you pick, both off at
+  first. The Hyper line and the switches at the bottom can be hidden too.
+- "Undo import" after importing a backup.
+- A key can be turned off: remap it to `block`.
+- The shelf has a scrollbar.
+
+### Changed
+- A settings or snippets file with a mistake is never written over: it stays
+  as it is, a copy goes to `settings.broken.toml`, and the last good settings
+  are used until the mistake is gone. Files saved as UTF-16 are read too.
+- Files are written by a thread of their own and flushed to the disk, so a
+  slow disk does not hold a window and a power cut does not leave half a file.
+- Notices and errors that came in English in the Portuguese interface
+  (shortcut conflicts, sound, power, profiles, backups) are translated.
+- Removing an app, a macro, a desk or a DNS choice also takes it out of the
+  mouse ring and the Home page. Renaming a macro keeps it there.
+
+### Fixed
+- After a damaged history or an unreadable key, the next copy replaced the
+  whole history. The old files are now kept, and new ones begin only when
+  asked.
+- A snippet with a trigger over 48 characters, typed or imported from
+  Espanso, made the whole snippets file unreadable at the next start.
+- An Alt or Hyper key whose release Windows did not report (lock screen, a
+  window of an administrator) stayed held for Keywright.
+- Windows silently removes keyboard hooks that it finds slow; Keywright
+  notices and installs them again.
+- Esc held to close a popup reached the app behind it, and letting go of Alt
+  before the right button opened a context menu after a resize.
+- Sounds lowered during a call stayed low when the output device changed
+  before the call ended.
+- Picking a copy could paste into the wrong window when the chosen one did
+  not come to the front; now it is only copied, and a notice says so.
+- A disconnected network drive froze the shelf and the menus of files.
+- One client that connected to the local API and said nothing blocked every
+  other one.
+- A calculation with thousands of parentheses pasted in the palette closed
+  the app.
+- Ctrl+C in the file search copied the path even with text selected in the
+  search field.
+
 ## 0.7.1 — 2026-12-28 (preview)
 
 ### Fixed

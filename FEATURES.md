@@ -30,6 +30,10 @@ To request a feature, add a line under "Requests".
 - 🔧 Light that follows the mouse over cards, light along the screen edges while Hyper is held (D-052); both can be turned off. *CI counts the four windows of the light*
 - 🔧 Responsive layout: icon-only sidebar under 760 px, rows stack instead of cutting text; works at 1366×768 and down to 440×380
 - 🔧 Home: status alerts (engine not running, crash report, config error, keyboard problems, paused, servers down) and live blocks: connection and speed, latest copies (click to copy, can be hidden), sound of the playing apps, macros, window zones, shelf (drop files on it), battery, processor and memory; switches of all modules. Measures only while visible (D-051)
+- 🔧 Home as the user wants it: blocks hidden, moved by dragging or with arrows, small, medium or wide; extra blocks for watched servers and chosen commands (D-058). *List logic unit-tested; CI turns blocks off and on, moves, drags and restores them*
+- ✅ Files are never lost: a file with a mistake stays as it is and the last good copy is used; damaged vaults are set aside; nothing is written without the key (D-060). *CI breaks, empties, zeroes, re-encodes and locks the files, and kills the app ten times while it writes*
+- ✅ Every reader of outside text and bytes is tried with thousands of odd inputs, so none can end the app
+- ✅ Upgrades keep everything: files written by the real 0.1.0, 0.3.1, 0.5.0, 0.6.0 and 0.7.1 are opened by a test on every push
 - 🔧 Coexistence hints: warns when AltSnap, Espanso, PowerToys Keyboard Manager, Kanata or KMonad run alongside the module that overlaps them; informs about AutoHotkey, Ditto, CopyQ, FancyZones (process names only, read locally)
 - 🔧 Command palette (Hyper+Space): launchers, actions with their keys, macros, snippets, settings pages, Start-menu apps; inline calculator (Enter copies the result); the right side explains the chosen command and leads to its shortcut
 - 🔧 Backup export/import (one file, not encrypted so another PC can read it; the page says so), reset settings, open config folder, copy diagnostic info
@@ -43,7 +47,7 @@ To request a feature, add a line under "Requests".
 - 🔧 Hyper key: CapsLock by default, or Tab, Right Ctrl, Right Alt, Right Shift, Menu, Scroll Lock, F13–F20, or none (Settings → Keys & mouse; the Shortcuts page links there). Every choice is unit-tested to compile with the default shortcuts. Tap does Esc / its normal key / nothing; Shift+CapsLock toggles Caps Lock; hold time 100–600 ms
 - ✅ Engine logic for tap/hold, layers and remaps (unit-tested on Linux and Windows)
 - 🔧 Navigation layer option (Hyper + IJKL / HJKL as arrows)
-- 🔧 Key remaps edited in the app, global or for one app (e.g. only in `code.exe`); invalid names rejected before saving
+- 🔧 Key remaps edited in the app, global or for one app (e.g. only in `code.exe`); invalid names rejected before saving; `block` turns a key off
 - 🔧 Shortcut recorder for every action: click, press the keys, Esc cancels, Backspace removes. Warns about duplicates and keys Windows already uses (Win+V, Alt+Tab, Win+Shift+S…), and names the action that lost its keys
 - ✅ Non-Hyper shortcuts registered with Windows (`RegisterHotKey`); CI presses Ctrl+Alt+Shift+F9 and checks the popup opens
 - 🔧 Launchers: open apps, folders, files, URLs or commands with a shortcut; pick from the Start menu or browse; arguments, start folder; if the app is already open, start another, switch to it, or toggle it

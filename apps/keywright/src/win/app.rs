@@ -2519,7 +2519,8 @@ pub fn delete_macro(name: &str, cx: &mut App) {
 pub fn rename_macro(old: &str, new: &str, cx: &mut App) -> bool {
     let new = new.trim();
     let st = cx.global_mut::<Keywright>();
-    if new.is_empty() || st.macros.get(new).is_some() {
+    let taken = |m: &Macro| !m.name.eq_ignore_ascii_case(old);
+    if new.is_empty() || st.macros.get(new).is_some_and(taken) {
         return false;
     }
     let Some(mut m) = st.macros.get(old).cloned() else {
