@@ -170,7 +170,7 @@ machine itself.
 - 🔧 Right-click an item: paste, paste as plain text, copy without pasting, open link, open / show files, add files to the shelf, pin, delete
 
 ## 12 · Updates
-- ✅ "Check now" runs in CI without crashing (GitHub answers 404 while the repository is private)
+- ✅ "Check now", with the answer beside the button (D-057)
 - 🔧 Balloon, tray item and About page when a new version exists
 - 🔧 Daily check is on by default since 0.3; older settings files are switched on once, with a notification saying so and where to turn it off (D-036)
 - 🔧 "Update and restart": downloads the single exe, verifies SHA-256 against `SHA256SUMS.txt`, swaps the exe and restarts (D-034). The version comes from a file without GitHub's hourly limit (D-057). *CI updates a copy to the latest release with the API cut off*
