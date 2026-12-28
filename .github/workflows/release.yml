@@ -1,7 +1,7 @@
 name: Release
 
-# Publishes a GitHub release (a pre-release below 1.0) with the setup file, the portable zip, the
-# single exe and their checksums. Three ways in:
+# Publishes a GitHub release (a pre-release below 1.0) with the setup file, the
+# portable zip, the single exe and their checksums. Three ways in:
 # - a push to main that sets a new version in Cargo.toml: the release and
 #   its tag v<version> are created here, with that version's CHANGELOG
 #   section as notes (nothing happens when the tag already exists);
@@ -149,7 +149,8 @@ jobs:
           if ($m.Success) { $notes = $m.Groups[1].Value.Trim() + "`n`n---`n`n" + $notes }
           $repo = '${{ github.repository }}'
           # A version below 1.0, or one like 1.1.0-beta.1, is a preview.
-          $kind = if ($v.StartsWith('0.') -or $v.Contains('-')) { @('--prerelease') } else { @('--prerelease=false', '--latest') }
+          # [string[]]: a list of one would become a text, and @kind its letters.
+          [string[]]$kind = if ($v.StartsWith('0.') -or $v.Contains('-')) { @('--prerelease') } else { @('--prerelease=false', '--latest') }
           gh release view "v$v" --repo $repo *> $null
           if ($LASTEXITCODE -eq 0) {
             gh release upload "v$v" dist/* --repo $repo --clobber
