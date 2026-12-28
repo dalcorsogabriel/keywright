@@ -2,7 +2,7 @@
 
 All notable changes to Keywright. Versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.7.1 — 2026-12-28 (preview)
 
 ### Fixed
 - Looking for a new version could fail with "the server refused for now (403)":
