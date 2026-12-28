@@ -22,6 +22,7 @@ All notable changes to Keywright. Versions follow [Semantic Versioning](https://
 - Files are written by a thread of their own and flushed to the disk, so a
   slow disk does not hold a window and a power cut does not leave half a file.
   A settings file left empty by one is put back from the last good copy.
+- Memory that closed windows left unused goes back to Windows.
 - Notices and errors that came in English in the Portuguese interface
   (shortcut conflicts, sound, power, profiles, backups) are translated.
 - Removing an app, a macro, a desk or a DNS choice also takes it out of the

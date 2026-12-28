@@ -229,7 +229,7 @@ $line = "### Private memory with all windows open: {0:N1} MB" -f $withUi; Write-
 [void](T 'run','popup.close'); [void](T 'run','shelf.toggle')
 Start-Sleep 3
 $closed = Mem $p
-$line = "### Private memory after closing them: {0:N1} MB" -f $closed; Write-Host $line; $line >> $env:GITHUB_STEP_SUMMARY
+$line = "### Private memory with only settings and network open: {0:N1} MB" -f $closed; Write-Host $line; $line >> $env:GITHUB_STEP_SUMMARY
 
 # --- popup latency: command sent -> popup window visible (upper bound: includes starting the CLI process) ---
 foreach ($a in @('palette.open','clipboard.open')) {

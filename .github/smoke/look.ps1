@@ -86,8 +86,10 @@ if (-not $found) { $fails.Add('the image was not found by the text in it') }
 Note ("### Memory after reading an image's text, settings and network open: {0:N1} MB" -f (Mem $p))
 # What stays after the windows close (WM_CLOSE).
 for ($k = 0; $k -lt 5 -and ($h = [W]::First([uint32]$p.Id)) -ne [IntPtr]::Zero; $k++) { $r = [IntPtr]::Zero; [void][W]::SendMessageTimeout($h, 0x10, [IntPtr]::Zero, [IntPtr]::Zero, 2, 5000, [ref]$r); Start-Sleep 1 }
-Start-Sleep 5
+$left = [W]::Visible([uint32]$p.Id); Start-Sleep 2; $before = Mem $p
+Start-Sleep 7
 $kept = Mem $p
+Note ("### {0} windows left; memory {1:N1} MB before the unused part is given back" -f $left, $before)
 Note ("### Memory after closing them: {0:N1} MB" -f $kept)
 if ($kept -gt 60) { $fails.Add("$kept MB stay in use with every window closed") }
 if ($p.HasExited) { $fails.Add('the app is gone') } else { Expect (T 'quit') 0 'quit' }

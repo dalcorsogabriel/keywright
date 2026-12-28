@@ -130,6 +130,34 @@ pub fn lock() -> bool {
     unsafe { LockWorkStation() }.is_ok()
 }
 
+/// Gives the memory that closed windows left unused back to Windows, which
+/// otherwise keeps it reserved for this program.
+pub fn give_back_memory() {
+    use windows::Win32::System::Memory::{
+        GetProcessHeap, HEAP_FLAGS, HeapCompact, HeapOptimizeResources, HeapSetInformation,
+    };
+    use windows::Win32::System::SystemServices::{
+        HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION, HEAP_OPTIMIZE_RESOURCES_INFORMATION,
+    };
+    let info = HEAP_OPTIMIZE_RESOURCES_INFORMATION {
+        Version: HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION,
+        Flags: 0,
+    };
+    // SAFETY: a valid struct with its size; no handle means every heap of
+    // this process. Both calls only release what is free.
+    unsafe {
+        let _ = HeapSetInformation(
+            None,
+            HeapOptimizeResources,
+            Some((&raw const info).cast()),
+            std::mem::size_of_val(&info),
+        );
+        if let Ok(heap) = GetProcessHeap() {
+            HeapCompact(heap, HEAP_FLAGS(0));
+        }
+    }
+}
+
 /// "Windows 11 Pro 25H2 (build 26200)".
 pub fn windows_version() -> String {
     const CURRENT: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";

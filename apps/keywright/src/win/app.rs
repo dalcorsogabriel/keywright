@@ -59,6 +59,8 @@ use crate::ui::{self, Popup, text::Text};
 
 const RELOAD_DEBOUNCE: Duration = Duration::from_millis(150);
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(800);
+/// Reopened within this time, a window finds its memory still there.
+const GIVE_BACK_AFTER: Duration = Duration::from_secs(5);
 const LATENCY_REPORT: Duration = Duration::from_secs(5 * 60);
 const HOUSEKEEPING: Duration = Duration::from_secs(60 * 60);
 const APPS_MAX_AGE: Duration = Duration::from_secs(10 * 60);
@@ -797,6 +799,26 @@ fn start(
             ),
         );
     }
+
+    // A moment after the last window is gone.
+    let waiting = std::rc::Rc::new(std::cell::Cell::new(false));
+    cx.on_window_closed(move |cx, _| {
+        if !cx.windows().is_empty() || waiting.replace(true) {
+            return;
+        }
+        let waiting = waiting.clone();
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(GIVE_BACK_AFTER).await;
+            waiting.set(false);
+            if cx.update(|cx| cx.windows().is_empty()) {
+                cx.background_executor()
+                    .spawn(async { system::give_back_memory() })
+                    .await;
+            }
+        })
+        .detach();
+    })
+    .detach();
 
     cx.spawn(async move |cx| {
         let mut rx = rx;
