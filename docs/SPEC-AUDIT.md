@@ -45,7 +45,7 @@ output uses an interface Windows does not document (D-026).
 | Files survive mistakes and power cuts | ✅ | CI starts the app with a mistyped, empty, zeroed, UTF-16, locked and damaged file, with the key of another PC, and kills it ten times while it saves (D-060) |
 | Upgrades | ✅ | Files written by 0.1.0, 0.3.1, 0.5.0, 0.6.0 and 0.7.1 are opened by a test and by the real app |
 | Odd input | ✅ | About 26 000 made-up texts and byte strings go through every parser; none may end the program |
-| Long use | ✅ | 45 rounds of opening every window, 300 copies: 48.5 MB after 15 rounds, 47 MB after 45; handles, threads and drawing objects do not grow; 0.026 % CPU afterwards |
+| Long use | ✅ | 45 rounds of opening every window, 300 copies: 46–49 MB after 15 rounds, 43–47 MB after 45, in two runs; handles, threads and drawing objects do not grow; 0.026 % CPU afterwards |
 | Reported bugs | ✅ | Opening `snippets.toml` froze the PC: Windows 11 showed its modal "Select an app" dialog; now Notepad opens (CI: editor found, app answered in 32 ms). Esc closes the clipboard popup, an image reaches the history, the window shows the Keywright icon: all checked in CI |
 
 ## Modules
