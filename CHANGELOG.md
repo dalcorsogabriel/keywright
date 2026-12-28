@@ -2,7 +2,11 @@
 
 All notable changes to Keywright. Versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.9.0 — 2026-12-28 (preview)
+
+The last preview before 1.0: a full review of every part, and a Home page you
+arrange yourself. Problems found now can still be fixed before 1.0; About →
+"Report a problem" leads to the form.
 
 ### Added
 - **The Home page is yours**: "Customize" hides, moves (by dragging or with

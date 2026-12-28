@@ -145,7 +145,7 @@ Not sure where an option is? `Ctrl+F` searches all of them by name or by what
 they do, in English and Portuguese, and forgives typing mistakes.
 
 The Home page shows what you choose: hide, move and resize its blocks.
-<sub>In the next version</sub>
+<sub>New in 0.9.0</sub>
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/look-dark.png"><img src="docs/images/look-light.png" alt="Appearance page: ready-made styles and colours"></picture></p>
 
@@ -197,7 +197,7 @@ scoop install keywright
 3. Hold CapsLock and press Space.
 
 > [!NOTE]
-> Keywright is a **preview**. Builds are not code-signed yet, so Windows
+> Keywright is a **preview**; 1.0 is next. Builds are not code-signed yet, so Windows
 > SmartScreen may warn on first run; verify the download with `SHA256SUMS.txt`.
 > A winget package is on its way.
 
