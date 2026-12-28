@@ -7,6 +7,7 @@ use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 
 const MAGIC: &[u8; 4] = b"TRV1";
 
+#[derive(Clone)]
 pub struct Vault {
     cipher: XChaCha20Poly1305,
 }
@@ -17,6 +18,15 @@ pub enum VaultError {
     /// Wrong key or tampered data.
     Corrupt,
     Random,
+}
+
+/// Why a file gave nothing.
+#[derive(Debug, PartialEq, Eq)]
+pub enum LoadError {
+    /// What is in it is no good.
+    Damaged(VaultError),
+    /// It could not be read right now; it may be perfectly fine.
+    Busy(String),
 }
 
 impl std::fmt::Display for VaultError {
@@ -70,23 +80,15 @@ impl Vault {
         let sealed = self
             .seal(plaintext)
             .map_err(|e| std::io::Error::other(e.to_string()))?;
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, sealed)?;
-        std::fs::rename(&tmp, path)
+        crate::files::write(path, &sealed)
     }
 
     /// Reads a vault file; a missing file is `Ok(None)`.
-    pub fn load(&self, path: &std::path::Path) -> Result<Option<Vec<u8>>, String> {
-        match std::fs::read(path) {
-            Ok(data) => self
-                .open(&data)
-                .map(Some)
-                .map_err(|e| format!("{}: {e}", path.display())),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(format!("{}: {e}", path.display())),
+    pub fn load(&self, path: &std::path::Path) -> Result<Option<Vec<u8>>, LoadError> {
+        match crate::files::read(path) {
+            Ok(None) => Ok(None),
+            Ok(Some(data)) => self.open(&data).map(Some).map_err(LoadError::Damaged),
+            Err(e) => Err(LoadError::Busy(e.to_string())),
         }
     }
 }

@@ -12,22 +12,25 @@ use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use keywright_core::clip::{Content, file_name};
+use keywright_core::home::{self as model, Block, Room, Rows};
 use keywright_core::macros;
 use keywright_core::net::speed;
 use keywright_core::rest::Rest;
 use keywright_core::route::{millis, percent};
 use keywright_core::usage::Via;
+use keywright_core::watch::Item;
 use keywright_core::zones::{self, Rect};
 
 use super::pages::{ago, hyper_name, install_button};
-use super::{Page, SettingsView, pt, st, tr};
+use super::{Page, SettingsView, arrange, pt, st, tr};
 use crate::ui::assets::Lucide;
+use crate::ui::palette::action_icon;
 use crate::ui::theme::{self, Hue, hex};
 use crate::ui::widgets::{self, Tone, group};
 use crate::ui::{backdrop, chart};
 use crate::win::app::{self, Keywright};
 use crate::win::live::{self, PingState};
-use crate::win::pulse::{self, Pulse};
+use crate::win::pulse::{self, Pulse, Wants};
 use crate::win::{audio, crash, setup, shell};
 
 /// The address the delay is measured to, when the user turns that on: the
@@ -37,6 +40,7 @@ const FAR: &str = "1.1.1.1";
 /// What the blocks show, read while the page is open.
 pub(super) struct Live {
     pulse: live::Live<Pulse>,
+    wants: Wants,
     delay: Option<live::Live<PingState>>,
     changed: UnboundedSender<()>,
     window: isize,
@@ -47,7 +51,8 @@ pub(super) struct Live {
 }
 
 impl Live {
-    fn start(window: &mut Window, cx: &mut Context<SettingsView>) -> Self {
+    /// `wants` is known before the first look.
+    fn start(wants: Wants, window: &mut Window, cx: &mut Context<SettingsView>) -> Self {
         let (changed, mut news) = unbounded();
         let redraw = cx.spawn(async move |this, cx| {
             while news.next().await.is_some() {
@@ -69,7 +74,8 @@ impl Live {
         let system = cx.global::<Keywright>().t.mixer_system;
         let window = crate::ui::hwnd_of(window).unwrap_or_default();
         Live {
-            pulse: pulse::start(window, system, changed.clone()),
+            pulse: pulse::start(window, system, wants.clone(), changed.clone()),
+            wants,
             delay: None,
             changed,
             window,
@@ -116,6 +122,39 @@ pub(super) fn grid(list: Vec<AnyElement>, per_row: usize) -> Div {
         rows = rows.child(row);
     }
     rows
+}
+
+/// Blocks in their rows. `cell` draws one.
+pub(super) fn lay(rows: &Rows, gap: Pixels, mut cell: impl FnMut(Block) -> AnyElement) -> Div {
+    let mut out = v_flex().gap(gap);
+    if rows.tall {
+        let internet = cell(Block::Internet);
+        let copies = cell(Block::Copies);
+        let (sound, macros) = (cell(Block::Sound), cell(Block::Macros));
+        out = out.child(
+            h_flex()
+                .gap(gap)
+                .items_stretch()
+                .child(part(5., internet))
+                .child(part(
+                    7.,
+                    v_flex().w_full().gap(gap).child(copies).child(
+                        h_flex()
+                            .flex_1()
+                            .gap(gap)
+                            .items_stretch()
+                            .child(part(7., sound))
+                            .child(part(5., macros)),
+                    ),
+                )),
+        );
+    }
+    out.children(rows.rows.iter().map(|row| {
+        h_flex()
+            .gap(gap)
+            .items_stretch()
+            .children(row.iter().map(|(b, w)| part(*w, cell(*b))))
+    }))
 }
 
 /// A share of a row, in twelfths.
@@ -869,17 +908,57 @@ impl SettingsView {
             .child(quiet(rest, cx))
     }
 
+    /// Reads what the blocks on the page need, and only that.
+    fn follow(&mut self, rows: &Rows, window: &mut Window, cx: &mut Context<Self>) {
+        let has = |b: Block| {
+            rows.rows.iter().flatten().any(|(x, _)| *x == b)
+                || rows.tall
+                    && matches!(
+                        b,
+                        Block::Internet | Block::Copies | Block::Sound | Block::Macros
+                    )
+        };
+        let (net, sound, pc) = (has(Block::Internet), has(Block::Sound), has(Block::Pc));
+        if !(net || sound || pc) {
+            self.live = None;
+            return;
+        }
+        match &mut self.live {
+            Some(live) => {
+                live.wants.set(net, sound, pc);
+                if !net {
+                    live.measure(false);
+                }
+            }
+            None => {
+                let wants = Wants::default();
+                wants.set(net, sound, pc);
+                self.live = Some(Live::start(wants, window, cx));
+            }
+        }
+    }
+
     pub(super) fn home(
         &mut self,
         narrow: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        if self.live.is_none() {
-            self.live = Some(Live::start(window, cx));
+        if self.arranging {
+            return self.arrange(narrow, cx);
         }
         let p = pt(cx);
         let wide = self.room >= 700.;
+        let cfg = st(cx).home.clone();
+        let rows = model::rows(
+            &model::read(&cfg.blocks),
+            match (wide, narrow) {
+                (true, _) => Room::Wide,
+                (_, false) => Room::Two,
+                _ => Room::One,
+            },
+        );
+        self.follow(&rows, window, cx);
         let turn = self.turns;
         let mut out = v_flex().gap_3();
 
@@ -925,13 +1004,44 @@ impl SettingsView {
                     }),
             );
         }
-        if let Some(e) = &k.config_error {
+        if k.store.locked() {
+            alerts.push(
+                v_flex()
+                    .gap_2()
+                    .child(widgets::note(
+                        tr(
+                            p,
+                            "The encrypted files were made on another PC or Windows account and cannot be opened here. Until you begin new ones, the history, macros and shelf are not saved. The old files are kept.",
+                            "Os arquivos criptografados foram feitos em outro PC ou conta do Windows e não abrem aqui. Até começar novos, o histórico, as macros e a prateleira não são salvos. Os arquivos antigos ficam guardados.",
+                        ),
+                        Tone::Warning,
+                        cx,
+                    ))
+                    .child(
+                        h_flex().child(
+                            Button::new("vault-new")
+                                .outline()
+                                .small()
+                                .icon(Lucide::KeyRound)
+                                .label(tr(p, "Begin new files", "Começar arquivos novos"))
+                                .on_click(|_, _, cx| {
+                                    if let Err(e) = app::start_over(cx) {
+                                        crate::ui::osd::show(&e, cx);
+                                    }
+                                }),
+                        ),
+                    ),
+            );
+        }
+        if let Some(e) = k.config_error() {
             let msg = if p {
                 format!(
-                    "Erro no arquivo de configurações; as configurações anteriores continuam valendo.\n{e}"
+                    "Há um erro em um arquivo de configuração. O Keywright usa a última versão boa e guardou a sua ao lado, com “broken” no nome.\n{e}"
                 )
             } else {
-                format!("The settings file has an error; the previous settings stay active.\n{e}")
+                format!(
+                    "There is a mistake in a settings file. Keywright uses the last good version and kept yours next to it, with “broken” in its name.\n{e}"
+                )
             };
             alerts.push(widgets::note(&msg, Tone::Danger, cx));
         }
@@ -1073,7 +1183,7 @@ impl SettingsView {
                 .children(keys.map(|k| widgets::keys(&k, cx)))
                 .on_click(run(action))
         };
-        out = out.child(
+        let line = cfg.hyper_line.then(|| {
             h_flex()
                 .flex_wrap()
                 .gap_x_3()
@@ -1091,69 +1201,188 @@ impl SettingsView {
                     "help.cheatsheet",
                     Lucide::Keyboard,
                     tr(p, "All shortcuts", "Todos os atalhos"),
-                )),
-        );
+                ))
+        });
+        out = out.children(line);
 
-        let internet = self.internet(wide, cx);
-        let copies = self.copies(cx);
-        let sound = self.sound(window, cx);
-        let macros = self.macros_block(cx);
-        let windows = self.windows_block(cx);
-        let shelf = self.shelf_block(cx);
-        let pc = self.pc_block(cx);
         let mut order = 0;
-        let mut enter = |e: Div| {
+        let tall = rows.tall;
+        let blocks = lay(&rows, if wide { px(12.) } else { px(10.) }, |b| {
+            let e = match b {
+                Block::Internet => self.internet(tall, cx),
+                Block::Copies => self.copies(cx),
+                Block::Sound => self.sound(window, cx),
+                Block::Macros => self.macros_block(cx),
+                Block::Windows => self.windows_block(cx),
+                Block::Shelf => self.shelf_block(cx),
+                Block::Pc => self.pc_block(cx),
+                Block::Servers => self.servers_block(cx),
+                Block::Commands => self.commands_block(cx),
+            };
             order += 1;
             backdrop::enter(
-                SharedString::from(format!("block-{turn}-{order}")),
-                e,
+                SharedString::from(format!("block-{turn}-{}", b.id())),
+                e.w_full(),
                 order - 1,
                 cx,
             )
-        };
-        let blocks = if wide {
+            .into_any_element()
+        });
+        out.child(blocks).when(cfg.switches, |d| {
+            d.child(
+                v_flex()
+                    .gap_2()
+                    .pt_2()
+                    .child(group(tr(p, "On and off", "Ligar e desligar"), None, cx))
+                    .child(self.modules(narrow, cx)),
+            )
+        })
+    }
+
+    /// The servers being watched.
+    fn servers_block(&self, cx: &mut Context<Self>) -> Div {
+        const SHOWN: usize = 4;
+        let p = pt(cx);
+        let k = cx.global::<Keywright>();
+        let cfg = &k.settings.network.watch;
+        let on = cfg.enabled && !cfg.items.is_empty();
+        let up = |i: &Item| k.watch.state(&i.target).and_then(|s| s.up);
+        // What is down comes first.
+        let mut items: Vec<&Item> = cfg.items.iter().collect();
+        items.sort_by_key(|i| up(i) != Some(false));
+        let more = items.len().saturating_sub(SHOWN);
+        let count = items.iter().filter(|i| up(i) == Some(true)).count();
+        let under = on.then(|| {
+            if k.watch.offline {
+                tr(p, "this PC is offline", "este PC está sem rede").to_string()
+            } else {
+                format!("{count}/{}", items.len())
+            }
+        });
+        let rows: Vec<(String, Option<bool>, String)> = items
+            .iter()
+            .take(SHOWN)
+            .map(|i| {
+                let last = k.watch.state(&i.target).and_then(|s| s.last.clone());
+                let value = match (up(i), last) {
+                    (Some(false), _) => tr(p, "down", "fora do ar").to_string(),
+                    (_, Some(Ok(ms))) => format!("{ms} ms"),
+                    _ => "–".into(),
+                };
+                (i.label().to_string(), up(i), value)
+            })
+            .collect();
+        let keys = open_keys(
+            "network.watch",
+            tr(p, "Open the servers", "Abrir os servidores"),
+            cx,
+        );
+        let block = self.block(
+            Lucide::Radar,
+            Hue::Network,
+            arrange::name(Block::Servers, p),
+            under,
+            Page::Network,
+            keys,
+            cx,
+        );
+        if !on {
+            return block.child(div().px_1().py_2().child(quiet(
+                tr(
+                    p,
+                    "Add a server to know when it stops answering.",
+                    "Adicione um servidor para saber quando ele parar de responder.",
+                ),
+                cx,
+            )));
+        }
+        let t = cx.theme();
+        block.child(
             v_flex()
-                .gap_3()
-                .child(
+                .gap_1()
+                .children(rows.into_iter().map(|(name, up, value)| {
+                    let dot = match up {
+                        Some(true) => t.success,
+                        Some(false) => t.danger,
+                        None => t.muted_foreground,
+                    };
                     h_flex()
-                        .gap_3()
-                        .items_stretch()
-                        .child(part(5., enter(internet)))
-                        .child(part(
-                            7.,
-                            v_flex().w_full().gap_3().child(enter(copies)).child(
-                                h_flex()
-                                    .flex_1()
-                                    .gap_3()
-                                    .items_stretch()
-                                    .child(part(7., enter(sound)))
-                                    .child(part(5., enter(macros))),
-                            ),
-                        )),
-                )
-                .child(
-                    h_flex()
-                        .gap_3()
-                        .items_stretch()
-                        .child(part(4., enter(windows)))
-                        .child(part(4., enter(shelf)))
-                        .child(part(4., enter(pc))),
-                )
-        } else {
-            let two = if narrow { 1 } else { 2 };
-            v_flex()
-                .gap_2p5()
-                .child(grid(vec![enter(internet), enter(copies)], two))
-                .child(grid(vec![enter(sound), enter(macros)], two))
-                .child(grid(vec![enter(windows), enter(shelf)], two))
-                .child(enter(pc))
-        };
-        out.child(blocks).child(
-            v_flex()
-                .gap_2()
-                .pt_2()
-                .child(group(tr(p, "On and off", "Ligar e desligar"), None, cx))
-                .child(self.modules(narrow, cx)),
+                        .gap_2()
+                        .px_1()
+                        .items_center()
+                        .child(div().flex_none().size(px(7.)).rounded_full().bg(dot))
+                        .child(div().flex_1().min_w_0().truncate().text_sm().child(name))
+                        .child(quiet(value, cx).flex_none())
+                }))
+                .when(more > 0, |d| d.child(quiet(format!("+{more}"), cx).px_1())),
+        )
+    }
+
+    /// Commands to click: the chosen ones, or the most used.
+    fn commands_block(&self, cx: &mut Context<Self>) -> Div {
+        const MOST_USED: usize = 6;
+        let p = pt(cx);
+        let k = cx.global::<Keywright>();
+        let mut ids = k.settings.home.commands.clone();
+        if ids.is_empty() {
+            let today = (app::now_secs() / 86_400) as u32;
+            ids = k
+                .usage
+                .totals(today, 30)
+                .into_iter()
+                .map(|(id, _)| id)
+                // Counted without the name they need.
+                .filter(|id| arrange::fits(id) && !matches!(id.as_str(), "desk.restore"))
+                .take(MOST_USED)
+                .collect();
+        }
+        let buttons: Vec<(String, String, Option<String>)> = ids
+            .into_iter()
+            .map(|id| {
+                let (label, keys) = (k.action_label(&id), k.keys_label_for(&id));
+                (id, label, keys)
+            })
+            .collect();
+        let block = self.block(
+            Lucide::Command,
+            Hue::Keyboard,
+            arrange::name(Block::Commands, p),
+            None,
+            Page::Shortcuts,
+            div(),
+            cx,
+        );
+        if buttons.is_empty() {
+            return block.child(div().px_1().py_2().child(quiet(
+                tr(
+                    p,
+                    "What you use most shows up here; or choose it with Customize.",
+                    "O que você mais usa aparece aqui; ou escolha em Personalizar.",
+                ),
+                cx,
+            )));
+        }
+        block.child(
+            h_flex()
+                .flex_wrap()
+                .gap_1p5()
+                .children(
+                    buttons
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, (id, label, keys))| {
+                            Button::new(("home-cmd", i))
+                                .outline()
+                                .small()
+                                .icon(action_icon(&id))
+                                .label(label)
+                                .when_some(keys, |b, k| b.tooltip(k))
+                                .on_click(move |_, _, cx| {
+                                    let id = id.clone();
+                                    cx.defer(move |cx| app::run_reported(&id, Via::Menu, cx));
+                                })
+                        }),
+                ),
         )
     }
 

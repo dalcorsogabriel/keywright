@@ -14,7 +14,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use keywright_core::actions;
 use keywright_core::clip::{Content, Special, special};
-use keywright_core::text::{TRANSFORMS, count};
+use keywright_core::text::{Stats, TRANSFORMS, count, stats};
 
 use super::theme::Hue;
 use super::{Anchor, Nav, Navigable, Popup, widgets};
@@ -74,8 +74,9 @@ pub struct ClipboardView {
     selected: usize,
     /// Decoded preview of the selected image, by blob id.
     preview: Option<(String, Arc<Image>)>,
-    /// Text of the preview, by item id and length.
-    shown: Option<((u64, usize), SharedString)>,
+    /// Text of the preview and its size, by item id and length: a copy can
+    /// be megabytes, too much to read again for every frame.
+    shown: Option<((u64, usize), SharedString, Stats)>,
     list: UniformListScrollHandle,
     preview_scroll: ScrollHandle,
     /// Item and point where the left button went down, until it moves far
@@ -162,17 +163,19 @@ impl ClipboardView {
     }
 
     /// The text of the preview, with line ends the text layout understands.
-    fn text_for(&mut self, id: u64, text: &str) -> SharedString {
+    fn text_for(&mut self, id: u64, cx: &App) -> Option<(SharedString, Stats)> {
+        let text = cx.global::<Keywright>().history.get(id)?.any_text()?;
         let key = (id, text.len());
-        if let Some((k, t)) = &self.shown
+        if let Some((k, t, s)) = &self.shown
             && *k == key
         {
-            return t.clone();
+            return Some((t.clone(), *s));
         }
         let t: String = text.chars().take(PREVIEW_CHARS).collect();
         let t = SharedString::from(t.replace("\r\n", "\n").replace('\r', "\n"));
-        self.shown = Some((key, t.clone()));
-        t
+        let s = stats(text);
+        self.shown = Some((key, t.clone(), s));
+        Some((t, s))
     }
 
     /// The part of the preview selected with the mouse, with Windows' line
@@ -458,9 +461,8 @@ impl ClipboardView {
 
     /// The text under or instead of the picture: selectable, in the font
     /// that keeps columns aligned.
-    fn selectable(&mut self, id: u64, text: &str, cx: &App) -> Div {
+    fn selectable(id: u64, shown: SharedString, cx: &App) -> Div {
         let t = cx.theme();
-        let shown = self.text_for(id, text);
         div()
             .w_full()
             .min_w_0()
@@ -495,7 +497,8 @@ impl ClipboardView {
             Content::Files(f) => f.clone(),
             _ => Vec::new(),
         };
-        let text = item.any_text().map(str::to_string);
+        // Only the text read from a picture is offered whole; it is short.
+        let seen = image.as_ref().and(item.any_text()).map(str::to_string);
         let (link, colour) = match item.content.text().and_then(special) {
             Some(Special::Link(l)) => (Some(l.to_string()), None),
             Some(Special::Colour(c)) => (None, Some(c)),
@@ -522,9 +525,8 @@ impl ClipboardView {
                 ))),
             };
         }
-        if let Some(text) = &text {
-            if image.is_some() {
-                let copy = text.clone();
+        if let Some((text, s)) = self.text_for(id, cx) {
+            if let Some(copy) = seen {
                 content = content.child(
                     h_flex()
                         .gap_1()
@@ -548,7 +550,6 @@ impl ClipboardView {
                         ),
                 );
             }
-            let s = keywright_core::text::stats(text);
             meta.push(if pt {
                 format!(
                     "{} · {}",
@@ -593,7 +594,7 @@ impl ClipboardView {
                             ),
                     );
             }
-            content = content.child(self.selectable(id, text, cx));
+            content = content.child(Self::selectable(id, text, cx));
             if s.chars > PREVIEW_CHARS {
                 content = content.child(widgets::muted(
                     tr(

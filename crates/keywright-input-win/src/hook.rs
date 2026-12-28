@@ -1,9 +1,9 @@
 //! The input thread: low-level keyboard and mouse hooks and their pipeline.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::mpsc;
 use std::thread::JoinHandle;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use keywright_core::accents::{self, AccentKey, Cycle};
@@ -11,10 +11,14 @@ use keywright_core::macros::Button;
 use keywright_input::{Binding, Engine, Hold, Key, KeyEvent, Keymap, Step};
 use windows::Win32::Foundation::{HINSTANCE, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Threading::{
     GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
 };
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, GetLastInputInfo, LASTINPUTINFO,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, EVENT_SYSTEM_FOREGROUND, GetMessageW, HHOOK, KBDLLHOOKSTRUCT,
     LLKHF_EXTENDED, LLKHF_INJECTED, LLKHF_UP, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE,
@@ -135,6 +139,19 @@ impl Physical {
             _ => {}
         }
     }
+    fn held(&self, sc: u16) -> bool {
+        match sc {
+            0x2A => self.lshift,
+            0x36 => self.rshift,
+            0x1D => self.lctrl,
+            0xE01D => self.rctrl,
+            SC_LALT => self.lalt,
+            SC_RALT => self.ralt,
+            SC_LWIN => self.lwin,
+            SC_RWIN => self.rwin,
+            _ => false,
+        }
+    }
     fn shift(&self) -> bool {
         self.lshift || self.rshift
     }
@@ -182,8 +199,11 @@ struct State {
     /// tap, to record double taps (`double+shift`).
     cap_tap: Option<(u16, Instant)>,
     cap_last: Option<(u16, Instant)>,
-    /// Keys whose release must be swallowed (captured keys, aborted drags).
-    swallow_release: Vec<u16>,
+    /// Keys kept from the app (captured keys, an Esc that closed something):
+    /// their repeats and their release are kept back too.
+    kept: Kept,
+    /// Looks now and then whether Windows still calls the hooks.
+    pulse_timer: Timer,
     cheat_sheet: bool,
     sheet: Sheet,
     fg_hook: Option<HWINEVENTHOOK>,
@@ -195,6 +215,36 @@ struct State {
     ring: Ring,
     /// The light on the edges of the screen, when the user wants it.
     glow: Option<Glow>,
+}
+
+/// Keys whose press did not reach the app.
+#[derive(Default)]
+struct Kept(Vec<(u16, Instant)>);
+
+impl Kept {
+    /// Longest wait before a held key repeats (the slowest setting of
+    /// Windows), with room to spare. A press later than this is a new one:
+    /// the release was lost.
+    const REPEATS: Duration = Duration::from_millis(1300);
+
+    fn add(&mut self, sc: u16) {
+        self.0.retain(|(k, _)| *k != sc);
+        self.0.push((sc, Instant::now()));
+    }
+
+    /// Whether this event belongs to a key kept back.
+    fn takes(&mut self, sc: u16, down: bool) -> bool {
+        let Some(i) = self.0.iter().position(|(k, _)| *k == sc) else {
+            return false;
+        };
+        let repeats = self.0[i].1.elapsed() < Self::REPEATS;
+        if down && repeats {
+            self.0[i].1 = Instant::now();
+            return true;
+        }
+        self.0.remove(i);
+        !down
+    }
 }
 
 /// Hyper held alone shows the shortcut sheet.
@@ -210,6 +260,8 @@ thread_local! {
     // Hook procedures run on the thread that installed them, so the state
     // lives in a thread-local and needs no locking.
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+    /// When Windows last called one of the hooks.
+    static SEEN: Cell<u32> = const { Cell::new(0) };
 }
 
 fn with_state<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
@@ -258,7 +310,8 @@ fn run(
             capture: false,
             cap_tap: None,
             cap_last: None,
-            swallow_release: Vec::new(),
+            kept: Kept::default(),
+            pulse_timer: Timer::default(),
             cheat_sheet: true,
             sheet: Sheet::default(),
             fg_hook: None,
@@ -279,6 +332,9 @@ fn run(
     let _ = ready.send(Ok(thread_id));
     let _ = notices.send(Notice::Ready);
     watch_foreground();
+    // SAFETY: no arguments.
+    SEEN.set(unsafe { GetTickCount() });
+    with_state(|s| s.pulse_timer.set(PULSE_MS));
 
     let mut msg = MSG::default();
     // SAFETY: standard message loop on this thread.
@@ -302,6 +358,9 @@ fn run(
             },
         }
     }
+    // First of all: what the player sends would wait for hooks nobody
+    // answers any more.
+    uninstall_hooks();
     with_state(|s| {
         if let Some(mut p) = s.player.take() {
             p.abort();
@@ -316,7 +375,6 @@ fn run(
             }
         }
     });
-    uninstall_hooks();
     STATE.with_borrow_mut(|s| *s = None);
 }
 
@@ -358,6 +416,9 @@ unsafe extern "system" fn foreground_proc(
         return;
     }
     set_app(winutil::exe_of(hwnd));
+    if !winutil::can_control(hwnd) {
+        with_state(leave);
+    }
 }
 
 /// What Esc should close, if one of our windows needs it handled here.
@@ -379,6 +440,91 @@ fn esc_target(s: &mut State) -> Option<&'static str> {
         return Some("shelf.close");
     }
     None
+}
+
+/// The modifiers: scan code and virtual key.
+const MODIFIERS: [(u16, i32); 8] = [
+    (0x2A, 0xA0),
+    (0x36, 0xA1),
+    (0x1D, 0xA2),
+    (0xE01D, 0xA3),
+    (SC_LALT, 0xA4),
+    (SC_RALT, 0xA5),
+    (SC_LWIN, 0x5B),
+    (SC_RWIN, 0x5C),
+];
+
+/// A modifier released where the hooks do not reach (a window of an
+/// administrator, the Ctrl+Alt+Del screen) would stay held for us, and the
+/// next click would start moving a window. Windows knows better. Costs
+/// nothing while no modifier is held.
+fn sync_modifiers(s: &mut State) {
+    if !(s.phys.shift() || s.phys.ctrl() || s.phys.win() || s.phys.lalt || s.phys.ralt) {
+        return;
+    }
+    for (sc, vk) in MODIFIERS {
+        // What the engine turned into something else is not down for Windows.
+        // SAFETY: plain query.
+        if s.phys.held(sc)
+            && s.engine.reached(Key(sc))
+            && unsafe { GetAsyncKeyState(vk) } as u16 & 0x8000 == 0
+        {
+            s.phys.update(sc, false);
+            s.engine.lost(Key(sc));
+        }
+    }
+}
+
+/// From here on the keys go where the hooks do not reach.
+fn leave(s: &mut State) {
+    let step = s.engine.leave();
+    send::keys(&step.keys);
+    s.phys = Physical::default();
+    s.kept = Kept::default();
+    s.ring.reset(&s.notices);
+    s.drag.cancel();
+    s.expander.reset();
+    s.accent.reset();
+    let now = s.start.elapsed().as_millis() as u64;
+    rearm_timer(s, now);
+    update_sheet(s);
+}
+
+/// How often the hooks are looked after.
+const PULSE_MS: u32 = 20_000;
+
+/// Windows had input after `seen`, the last time it called a hook of ours.
+/// Both are ticks, which start again from zero after 49 days.
+fn missed(input: u32, seen: u32) -> bool {
+    let after = input.wrapping_sub(seen);
+    after > 1_000 && after < u32::MAX / 2
+}
+
+/// Windows drops a hook without a word when it once answered too slowly
+/// (the PC was out of breath, say). Input that never came through here means
+/// that happened, or that it went to a window of an administrator; the
+/// hooks are put in again in both cases, which costs nothing.
+fn look_after_hooks() {
+    let mut last = LASTINPUTINFO {
+        cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+    // SAFETY: struct with its size set.
+    if !unsafe { GetLastInputInfo(&mut last) }.as_bool() || !missed(last.dwTime, SEEN.get()) {
+        return;
+    }
+    // SAFETY: no arguments.
+    SEEN.set(unsafe { GetTickCount() });
+    uninstall_hooks();
+    let failed = install_hooks().err();
+    with_state(|s| {
+        leave(s);
+        if let Some(e) = failed {
+            let _ = s.notices.send(Notice::Error(e));
+        } else if winutil::foreground().is_some_and(winutil::can_control) {
+            let _ = s.notices.send(Notice::Revived);
+        }
+    });
 }
 
 fn set_app(exe: Option<String>) {
@@ -437,6 +583,7 @@ fn on_request(req: Request) -> bool {
             with_state(|s| {
                 let step = s.engine.set_keymap(km);
                 send::keys(&step.keys);
+                update_sheet(s);
             });
         }
         Request::SetPaused(p) => {
@@ -466,6 +613,8 @@ fn on_request(req: Request) -> bool {
                 s.drag.clear_cache();
                 s.expander.reset();
                 s.phys = Physical::default();
+                s.kept = Kept::default();
+                update_sheet(s);
             });
             if let Err(e) = install_hooks() {
                 with_state(|s| {
@@ -511,8 +660,10 @@ fn on_request(req: Request) -> bool {
         }
         Request::AbortPlayback => {
             with_state(|s| {
-                if let Some(mut p) = s.player.take() {
-                    p.abort();
+                // Not waited for: it may be in the middle of sending a key,
+                // which passes through the hooks of this thread.
+                if let Some(p) = &s.player {
+                    p.abort_async();
                 }
             });
         }
@@ -650,7 +801,7 @@ fn capture_key(s: &mut State, sc: u16) {
     if alt || win {
         s.drag.mask_pending = true; // no menu bar or Start on release
     }
-    s.swallow_release.push(sc);
+    s.kept.add(sc);
     let _ = s.notices.send(Notice::Captured(chord));
 }
 
@@ -719,7 +870,13 @@ fn run_deferred() {
     let work = with_state(|s| std::mem::take(&mut s.deferred)).unwrap_or_default();
     for d in work {
         with_state(|s| match d {
-            Deferred::Expand(p) => s.expander.perform(p, &s.notices),
+            Deferred::Expand(p) => {
+                let shift: Vec<u16> = [0x2A, 0x36]
+                    .into_iter()
+                    .filter(|sc| s.phys.held(*sc))
+                    .collect();
+                s.expander.perform(p, &shift, &s.notices);
+            }
             Deferred::Undo(l) => s.expander.undo(l),
         });
     }
@@ -731,6 +888,7 @@ fn on_timer(id: usize) {
         Record,
         Sheet,
         Ring,
+        Pulse,
     }
     let due = with_state(|s| {
         if s.engine_timer.is(id) {
@@ -741,6 +899,8 @@ fn on_timer(id: usize) {
             Some(Due::Sheet)
         } else if s.ring.timer.is(id) {
             Some(Due::Ring)
+        } else if s.pulse_timer.is(id) {
+            Some(Due::Pulse)
         } else {
             None // already stopped, but its message was on the way
         }
@@ -749,6 +909,7 @@ fn on_timer(id: usize) {
         Some(Due::Engine) => engine_due(),
         Some(Due::Record) => check_recording(),
         Some(Due::Sheet) => sheet_due(),
+        Some(Due::Pulse) => look_after_hooks(),
         Some(Due::Ring) => {
             with_state(|s| s.ring.due(&s.notices));
         }
@@ -768,6 +929,8 @@ fn engine_due() {
 
 unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 {
+        // SAFETY: no arguments.
+        SEEN.set(unsafe { GetTickCount() });
         // SAFETY: for WH_KEYBOARD_LL with code >= 0, lparam points to a
         // KBDLLHOOKSTRUCT valid for the duration of the call.
         let info = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
@@ -803,6 +966,9 @@ fn handle_key(info: &KBDLLHOOKSTRUCT) -> Option<bool> {
     with_state(|s| {
         let started = Instant::now();
         let now = s.start.elapsed().as_millis() as u64;
+        if down {
+            sync_modifiers(s);
+        }
         let was_held = s.phys.mods();
         let repeat = down && s.engine.is_down(Key(sc));
         s.phys.update(sc, down);
@@ -811,9 +977,7 @@ fn handle_key(info: &KBDLLHOOKSTRUCT) -> Option<bool> {
             capture_double(s, sc, down, was_held);
         }
 
-        // Release of a key we swallowed on its way down.
-        if !down && let Some(i) = s.swallow_release.iter().position(|k| *k == sc) {
-            s.swallow_release.remove(i);
+        if s.kept.takes(sc, down) {
             return true;
         }
 
@@ -824,20 +988,20 @@ fn handle_key(info: &KBDLLHOOKSTRUCT) -> Option<bool> {
             && sc == SC_ESC
             && let Some(cmd) = esc_target(s)
         {
-            s.swallow_release.push(sc);
+            s.kept.add(sc);
             let _ = s.notices.send(Notice::Command(cmd.into()));
             return true;
         }
 
         // Esc closes the mouse ring opened by holding a button.
         if down && !repeat && sc == SC_ESC && s.ring.cancel(&s.notices) {
-            s.swallow_release.push(sc);
+            s.kept.add(sc);
             return true;
         }
 
         // Esc during a window drag puts the window back.
         if down && sc == SC_ESC && s.drag.active() && s.drag.abort() {
-            s.swallow_release.push(sc);
+            s.kept.add(sc);
             return true;
         }
 
@@ -940,6 +1104,8 @@ fn handle_key(info: &KBDLLHOOKSTRUCT) -> Option<bool> {
 
 unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 {
+        // SAFETY: no arguments.
+        SEEN.set(unsafe { GetTickCount() });
         // SAFETY: for WH_MOUSE_LL with code >= 0, lparam points to a
         // MSLLHOOKSTRUCT valid for the duration of the call.
         let info = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
@@ -960,6 +1126,9 @@ fn handle_mouse(msg: u32, info: &MSLLHOOKSTRUCT) -> Option<bool> {
     let hi = (info.mouseData >> 16) as u16;
     with_state(|s| {
         let started = Instant::now();
+        if msg != WM_MOUSEMOVE {
+            sync_modifiers(s);
+        }
         let paused = s.engine.is_paused();
         let held = !paused && s.drag.modifier_held(s.phys.lalt, s.phys.win());
         let button = |m: u32| match m {
@@ -1099,5 +1268,40 @@ fn rearm_timer(s: &mut State, now: u64) {
             .engine_timer
             .set(deadline.saturating_sub(now).clamp(1, 60_000) as u32),
         None => s.engine_timer.stop(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hook_that_went_silent_is_noticed() {
+        assert!(!missed(5_000, 5_000));
+        assert!(!missed(5_400, 5_000)); // the same key, a moment apart
+        assert!(missed(9_000, 5_000));
+        assert!(!missed(5_000, 9_000)); // we saw something after it
+        // The ticks began again from zero in between.
+        assert!(missed(3_000, u32::MAX - 500));
+        assert!(!missed(u32::MAX - 500, 3_000));
+    }
+
+    #[test]
+    fn a_key_kept_back_takes_its_repeats_and_release_along() {
+        let mut k = Kept::default();
+        assert!(!k.takes(1, true));
+        k.add(1);
+        assert!(k.takes(1, true));
+        assert!(!k.takes(2, true));
+        assert!(k.takes(1, false));
+        assert!(!k.takes(1, true) && !k.takes(1, false));
+        // The release was lost: the next press is a new one, and whole.
+        k.add(1);
+        k.0[0].1 -= Kept::REPEATS;
+        assert!(!k.takes(1, true) && !k.takes(1, false));
+        // A release is taken however long the key was held.
+        k.add(1);
+        k.0[0].1 -= Kept::REPEATS;
+        assert!(k.takes(1, false));
     }
 }

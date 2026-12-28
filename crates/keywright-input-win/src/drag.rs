@@ -162,6 +162,8 @@ impl Drag {
         held: bool,
         notices: &crossbeam_channel::Sender<Notice>,
     ) -> Decision {
+        // Its release was lost: this press is a new one.
+        self.swallow_up.retain(|b| *b != button);
         // The other button during a drag: put the window back.
         if let Some(g) = self.gesture.as_ref()
             && g.button != button
@@ -379,6 +381,10 @@ impl Drag {
             return Decision::Swallow;
         }
         self.last_click = None;
+        if g.target.is_some() {
+            self.pre_snap
+                .retain(|h, _| winutil::exists(winutil::from_raw(*h)));
+        }
         let end = match g.target {
             Some(Snap::Maximize) => {
                 self.pre_snap
@@ -431,9 +437,12 @@ impl Drag {
     }
 
     /// The modifier was released mid-gesture: leave the window where it is.
+    /// The app never saw the button go down, so it must not see it come up
+    /// (a right button would open a menu).
     pub fn cancel(&mut self) {
-        if self.gesture.take().is_some() {
+        if let Some(g) = self.gesture.take() {
             self.overlay.hide();
+            self.swallow_up.push(g.button);
         }
     }
 

@@ -13,7 +13,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
 use futures::channel::mpsc::UnboundedSender;
-use keywright_core::clip::{Content, sensitive};
+use keywright_core::clip::{Content, Why, sensitive};
 use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardOwner,
@@ -35,6 +35,9 @@ use super::app::Event;
 const MAX_DIB: usize = 160 * 1024 * 1024;
 /// Formatting bigger than this is dropped (the plain text is kept).
 const MAX_FORMATTING: usize = 2 * 1024 * 1024;
+/// A longer text (in bytes, as UTF-16) is not worth keeping in a history
+/// that lives in memory: 8 million characters.
+const MAX_TEXT: usize = 16 * 1024 * 1024;
 
 /// Limits from settings, copied for each read.
 #[derive(Clone)]
@@ -58,7 +61,7 @@ pub struct Captured {
 pub enum Read {
     Got(Captured),
     /// Not kept, and why (shown in Settings → Clipboard → Last copy).
-    Skipped(String),
+    Skipped(Why),
     Nothing,
 }
 
@@ -158,7 +161,7 @@ fn do_transform(owner: HWND, name: &str, events: &UnboundedSender<Event>) {
     // SAFETY: plain query.
     while unsafe { GetClipboardSequenceNumber() } == before {
         if start.elapsed() > Duration::from_millis(700) {
-            let _ = events.unbounded_send(Event::Toast("select some text first".into()));
+            let _ = events.unbounded_send(Event::NothingSelected);
             return;
         }
         std::thread::sleep(Duration::from_millis(15));
@@ -171,7 +174,7 @@ fn do_transform(owner: HWND, name: &str, events: &UnboundedSender<Event>) {
             .unwrap_or_default()
     };
     if text.is_empty() {
-        let _ = events.unbounded_send(Event::Toast("select some text first".into()));
+        let _ = events.unbounded_send(Event::NothingSelected);
         return;
     }
     let mut out = keywright_core::text::transform(name, &text);
@@ -199,9 +202,20 @@ fn do_write(owner: HWND, job: Job, events: &UnboundedSender<Event>) {
     if ok && let Some(target) = paste_into {
         // Give the popup a moment to close, then paste where the user was.
         std::thread::sleep(Duration::from_millis(60));
-        winutil::force_foreground(winutil::from_raw(target));
+        let target = winutil::from_raw(target);
+        winutil::force_foreground(target);
         std::thread::sleep(Duration::from_millis(70));
-        send::paste();
+        // Shift+Enter is still held: Ctrl+Shift+V is another command.
+        send::wait_modifiers_up(1000);
+        // Never into a window the user did not choose: that one was closed,
+        // or Windows kept another in front.
+        let there = winutil::exists(target)
+            && winutil::foreground().is_some_and(|h| winutil::pid(h) == winutil::pid(target));
+        if there {
+            send::paste();
+        } else {
+            let _ = events.unbounded_send(Event::NotPasted);
+        }
     }
 }
 
@@ -260,6 +274,15 @@ fn bytes(h: HANDLE, max: usize) -> Option<Vec<u8>> {
     }
 }
 
+/// Bytes a format takes; 0 when it is not there.
+fn size(f: u32) -> usize {
+    if !available(f) {
+        return 0;
+    }
+    // SAFETY: the clipboard is open (callers hold `Open`).
+    unsafe { GetClipboardData(f).map_or(0, |h| GlobalSize(HGLOBAL(h.0))) }
+}
+
 fn data(f: u32, max: usize) -> Option<Vec<u8>> {
     if !available(f) {
         return None;
@@ -296,7 +319,7 @@ pub fn read(limits: &Limits) -> Read {
     let html_format = format(w!("HTML Format"));
     let rtf_format = format(w!("Rich Text Format"));
     if available(exclude) {
-        return Read::Skipped("the app marked it private".into());
+        return Read::Skipped(Why::Private);
     }
     // SAFETY: plain query.
     let source = unsafe { GetClipboardOwner() }
@@ -309,17 +332,17 @@ pub fn read(limits: &Limits) -> Read {
         if limits.ignore_apps.iter().any(|e| e == exe)
             || keywright_core::settings::ALWAYS_IGNORED.contains(&exe.as_str())
         {
-            return Read::Skipped(format!("copied from {exe}, which is ignored"));
+            return Read::Skipped(Why::Ignored(exe.clone()));
         }
     }
-    let Some(_open) = Open::new(None) else {
-        return Read::Skipped("another app kept the clipboard busy".into());
+    let Some(open) = Open::new(None) else {
+        return Read::Skipped(Why::Busy);
     };
     if let Some(b) = data(can_include, 64)
         && b.len() >= 4
         && u32::from_le_bytes([b[0], b[1], b[2], b[3]]) == 0
     {
-        return Read::Skipped("the app asked not to keep it in a history".into());
+        return Read::Skipped(Why::Private);
     }
     if limits.files && available(u32::from(CF_HDROP.0)) {
         // SAFETY: clipboard is open; the HDROP is owned by the clipboard.
@@ -334,19 +357,22 @@ pub fn read(limits: &Limits) -> Read {
             }
         }
     }
-    if let Some(b) = data(u32::from(CF_UNICODETEXT.0), 64 * 1024 * 1024) {
+    if size(u32::from(CF_UNICODETEXT.0)) > MAX_TEXT {
+        return Read::Skipped(Why::TooLong);
+    }
+    if let Some(b) = data(u32::from(CF_UNICODETEXT.0), MAX_TEXT) {
         let text = utf16_text(&b);
         if !text.trim().is_empty() {
             // "Clipboard Viewer Ignore" is how many password tools hide a
             // copied secret; it applies to text only (some screenshot tools
             // set it too, and their images are what the user wants).
             if available(viewer_ignore) {
-                return Read::Skipped("the app asked clipboard viewers to ignore it".into());
+                return Read::Skipped(Why::Private);
             }
             if limits.skip_sensitive
                 && let Some(kind) = sensitive(&text)
             {
-                return Read::Skipped(format!("looks like a {kind}"));
+                return Read::Skipped(Why::Sensitive(kind));
             }
             let (mut html, mut rtf) = (None, None);
             if limits.rich_text {
@@ -366,18 +392,19 @@ pub fn read(limits: &Limits) -> Read {
         }
     }
     if limits.images {
-        let png = match data(png_format, MAX_DIB) {
-            Some(p) if p.starts_with(b"\x89PNG") => Some(p),
-            _ => data(u32::from(CF_DIB.0), MAX_DIB)
-                .or_else(|| data(u32::from(CF_DIBV5.0), MAX_DIB))
-                .and_then(|dib| dib_to_png(&dib)),
+        let png = data(png_format, MAX_DIB).filter(|p| p.starts_with(b"\x89PNG"));
+        let dib = match png {
+            Some(_) => None,
+            None => {
+                data(u32::from(CF_DIB.0), MAX_DIB).or_else(|| data(u32::from(CF_DIBV5.0), MAX_DIB))
+            }
         };
+        // Converting takes a while: other programs may use the clipboard.
+        drop(open);
+        let png = png.or_else(|| dib_to_png(&dib?));
         if let Some(png) = png {
             if png.len() > limits.max_image_bytes {
-                return Read::Skipped(format!(
-                    "image of {} MB is over the limit",
-                    png.len().div_ceil(1024 * 1024)
-                ));
+                return Read::Skipped(Why::TooBig(png.len().div_ceil(1024 * 1024)));
             }
             let (width, height) = png_size(&png);
             return Read::Got(Captured {
@@ -502,6 +529,11 @@ pub(crate) fn hdrop_bytes(files: &[String]) -> Vec<u8> {
 /// Puts content on the clipboard. `plain` keeps text only (no formatting).
 /// Returns false when it could not.
 pub fn write(owner: HWND, content: &Content, png: Option<&[u8]>, plain: bool) -> bool {
+    // Before the clipboard is taken: it can take a while.
+    let dib = match content {
+        Content::Image { .. } => png.and_then(png_to_dib),
+        _ => None,
+    };
     let Some(_open) = Open::new(Some(owner)) else {
         return false;
     };
@@ -543,7 +575,7 @@ pub fn write(owner: HWND, content: &Content, png: Option<&[u8]>, plain: bool) ->
         Content::Image { .. } => {
             let Some(png) = png else { return false };
             let mut ok = false;
-            if let Some(dib) = png_to_dib(png) {
+            if let Some(dib) = dib {
                 ok = set(u32::from(CF_DIB.0), &dib);
             }
             ok |= set(format(w!("PNG")), png);

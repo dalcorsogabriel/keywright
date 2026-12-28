@@ -28,6 +28,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::win::app::Keywright;
+use keywright_core::files;
 use keywright_core::place::{self, Place, Places};
 use keywright_input_win::winutil;
 
@@ -386,7 +387,7 @@ fn keep_seat(id: &'static str, window: &Window, cx: &mut App) {
         cx.update(|cx| {
             let s = seats(cx);
             if s.turn == turn {
-                let _ = std::fs::write(&s.path, s.places.to_toml());
+                let _ = files::write(&s.path, s.places.to_toml().as_bytes());
             }
         });
     })
@@ -531,6 +532,13 @@ pub fn popup_options_at(w: f32, h: f32, anchor: Anchor, cx: &App) -> WindowOptio
     if anchor == Anchor::Center {
         return o;
     }
+    let (w, h) = match &o.window_bounds {
+        Some(b) => (
+            b.get_bounds().size.width.into(),
+            b.get_bounds().size.height.into(),
+        ),
+        None => (w, h),
+    };
     if let Some((x, y, scale, work)) = anchor_point(anchor) {
         let s = scale.max(0.5);
         // Logical pixels; keep the whole popup on the monitor.
@@ -555,7 +563,12 @@ pub fn popup_options_at(w: f32, h: f32, anchor: Anchor, cx: &App) -> WindowOptio
 /// Options for a transient popup: borderless, acrylic, above other windows,
 /// in the upper third of the screen like the system's own launchers.
 pub fn popup_options(w: f32, h: f32, cx: &App) -> WindowOptions {
-    let size = size(px(w), px(h));
+    // A small screen with a large scale has less room than the popup wants.
+    let room = cx.primary_display().map(|d| d.bounds().size);
+    let (w, h) = room.map_or((px(w), px(h)), |r| {
+        (px(w).min(r.width - px(16.)), px(h).min(r.height - px(64.)))
+    });
+    let size = size(w, h);
     let mut bounds = Bounds::centered(None, size, cx);
     if let Some(d) = cx.primary_display() {
         let db = d.bounds();

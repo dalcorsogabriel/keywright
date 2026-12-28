@@ -301,6 +301,7 @@ pub fn is_hung(h: HWND) -> bool {
 mod integrity {
     use std::collections::HashMap;
     use std::sync::Mutex;
+    use std::time::{Duration, Instant};
 
     use windows::Win32::Foundation::{CloseHandle, HANDLE};
     use windows::Win32::Security::{
@@ -311,7 +312,9 @@ mod integrity {
         GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
     };
 
-    static CACHE: Mutex<Option<HashMap<u32, u32>>> = Mutex::new(None);
+    /// Level of a process, and when it was read: ids are used again.
+    static CACHE: Mutex<Option<HashMap<u32, (u32, Instant)>>> = Mutex::new(None);
+    const KEEP: Duration = Duration::from_secs(60);
 
     fn level_of(process: HANDLE) -> Option<u32> {
         // SAFETY: token closed below; the buffer outlives the SID pointer.
@@ -353,22 +356,24 @@ mod integrity {
         }
         let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
         let map = cache.get_or_insert_with(HashMap::new);
-        if map.len() > 512 {
-            map.clear();
+        if let Some((level, read)) = map.get(&pid)
+            && read.elapsed() < KEEP
+        {
+            return *level > own();
         }
-        let level = *map.entry(pid).or_insert_with(|| {
-            // SAFETY: handle closed below.
-            unsafe {
-                match OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
-                    Ok(p) => {
-                        let l = level_of(p).unwrap_or(u32::MAX);
-                        let _ = CloseHandle(p);
-                        l
-                    }
-                    Err(_) => u32::MAX,
+        map.retain(|_, (_, read)| read.elapsed() < KEEP);
+        // SAFETY: handle closed below.
+        let level = unsafe {
+            match OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+                Ok(p) => {
+                    let l = level_of(p).unwrap_or(u32::MAX);
+                    let _ = CloseHandle(p);
+                    l
                 }
+                Err(_) => u32::MAX,
             }
-        });
+        };
+        map.insert(pid, (level, Instant::now()));
         level > own()
     }
 
@@ -713,8 +718,11 @@ pub fn force_foreground(h: HWND) {
         let fg = GetForegroundWindow();
         let fg_thread = GetWindowThreadProcessId(fg, None);
         let me = GetCurrentThreadId();
-        let attached =
-            fg_thread != 0 && fg_thread != me && AttachThreadInput(me, fg_thread, true).as_bool();
+        // Tied to a thread that does not answer we would wait with it.
+        let attached = fg_thread != 0
+            && fg_thread != me
+            && !is_hung(fg)
+            && AttachThreadInput(me, fg_thread, true).as_bool();
         let _ = SetForegroundWindow(h);
         let _ = BringWindowToTop(h);
         let _ = SetFocus(Some(h));

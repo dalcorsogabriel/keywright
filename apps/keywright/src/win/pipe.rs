@@ -82,13 +82,8 @@ pub fn pipe_name(sid: &str) -> String {
     format!(r"\\.\pipe\keywright-{sid}")
 }
 
-/// Starts the server thread. Calls arrive on `calls`; `wake` is invoked
-/// after each so the UI thread drains them.
-pub fn serve(
-    sid: &str,
-    calls: Sender<Call>,
-    wake: impl Fn() + Send + 'static,
-) -> Result<(), String> {
+/// Starts the server thread. Calls arrive on `calls`.
+pub fn serve(sid: &str, calls: Sender<Call>) -> Result<(), String> {
     let name = HSTRING::from(pipe_name(sid));
     let sddl = HSTRING::from(format!("D:P(A;;GA;;;{sid})"));
     let mut sd = PSECURITY_DESCRIPTOR::default();
@@ -115,24 +110,30 @@ pub fn serve(
                         .as_ref()
                         .is_err_and(|e| e.code() == ERROR_PIPE_CONNECTED.to_hresult());
                 // Keep one instance listening before serving this client.
-                next = match create_instance(&name, sd_addr, false) {
-                    Ok(h) => h,
-                    Err(_) => {
-                        std::thread::sleep(Duration::from_millis(200));
-                        match create_instance(&name, sd_addr, false) {
-                            Ok(h) => h,
-                            Err(_) => return,
-                        }
+                next = loop {
+                    match create_instance(&name, sd_addr, false) {
+                        Ok(h) => break h,
+                        Err(_) => std::thread::sleep(Duration::from_millis(500)),
                     }
                 };
-                if ok {
-                    serve_client(current, &calls, &wake);
-                }
-                // SAFETY: handle still owned here.
-                unsafe {
-                    let _ = DisconnectNamedPipe(current);
-                    let _ = CloseHandle(current);
-                }
+                // On a thread of its own: a script that connects and hangs
+                // must not keep the next one waiting.
+                let calls = calls.clone();
+                let addr = current.0 as usize;
+                let client = move || {
+                    let current = HANDLE(addr as *mut _);
+                    if ok {
+                        serve_client(current, &calls);
+                    }
+                    // SAFETY: this closure owns the handle.
+                    unsafe {
+                        let _ = DisconnectNamedPipe(current);
+                        let _ = CloseHandle(current);
+                    }
+                };
+                let _ = std::thread::Builder::new()
+                    .name("keywright-client".into())
+                    .spawn(client);
             }
         })
         .map_err(|e| e.to_string())?;
@@ -170,7 +171,7 @@ fn create_instance(name: &HSTRING, sd_addr: usize, first: bool) -> windows::core
 }
 
 /// Reads newline-delimited requests until the client disconnects.
-fn serve_client(h: HANDLE, calls: &Sender<Call>, wake: &impl Fn()) {
+fn serve_client(h: HANDLE, calls: &Sender<Call>) {
     // Duplicate-free view of the handle as a File; ownership stays with the
     // caller, so the File is forgotten at the end instead of closing it.
     // SAFETY: `h` is valid for the duration of this function.
@@ -199,7 +200,6 @@ fn serve_client(h: HANDLE, calls: &Sender<Call>, wake: &impl Fn()) {
                 if calls.send(call).is_err() {
                     break;
                 }
-                wake();
                 rx.recv_timeout(Duration::from_secs(5)).unwrap_or_else(|_| {
                     Response::error(id, code::FAILED, "Keywright did not answer in time")
                 })

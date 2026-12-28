@@ -1,10 +1,14 @@
 //! A small calculator for the command palette: `= 12*(3+4)/2`, `2^10`,
 //! `15% of 80`, `sqrt(2)`. Accepts `,` as the decimal separator too.
 
+/// Longer than any sum typed by hand. Each open parenthesis takes some of
+/// the stack: a pasted text full of them must not use it up.
+const MAX_LEN: usize = 400;
+
 /// Evaluates an expression. Returns `None` when it is not math.
 pub fn eval(input: &str) -> Option<f64> {
     let text = input.trim().trim_start_matches('=').trim();
-    if text.is_empty() || !text.chars().any(|c| c.is_ascii_digit()) {
+    if text.is_empty() || text.len() > MAX_LEN || !text.chars().any(|c| c.is_ascii_digit()) {
         return None;
     }
     // "15% of 80" → 15/100*80
@@ -160,6 +164,18 @@ impl Parser {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pile_of_parentheses_does_not_use_up_the_stack() {
+        for c in ["(", "-", "sqrt("] {
+            assert_eq!(eval(&format!("{}1", c.repeat(300_000))), None);
+            let _ = eval(&format!("{}1", c.repeat(80)));
+        }
+        assert_eq!(
+            eval(&format!("{}2{}", "(".repeat(150), ")".repeat(150))),
+            Some(2.0)
+        );
+    }
 
     #[test]
     fn arithmetic() {

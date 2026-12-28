@@ -155,12 +155,18 @@ impl Expander {
     }
 
     /// Runs after the hook returned (the trigger is now in the app).
-    pub fn perform(&mut self, p: Pending, notices: &crossbeam_channel::Sender<Notice>) {
+    /// `shift`: the Shift keys held right now.
+    pub fn perform(
+        &mut self,
+        p: Pending,
+        shift: &[u16],
+        notices: &crossbeam_channel::Sender<Notice>,
+    ) {
         let vars = Vars {
             date: today(&self.opts.date_format),
             time: now_hm(),
             clipboard: if p.snippet.replace.contains("{{clipboard}}") {
-                clipboard_text()
+                clipboard_soon()
             } else {
                 String::new()
             },
@@ -169,7 +175,16 @@ impl Expander {
         r.text = p.case.apply(&r.text);
         send::tap_vk(send::VK_BACK, p.typed_len);
         send::text(&r.text);
-        send::tap_vk(send::VK_LEFT, r.caret_left);
+        if r.caret_left > 0 {
+            // With Shift still down from the trigger the caret would select.
+            for sc in shift {
+                send::key(*sc, false);
+            }
+            send::tap_vk(send::VK_LEFT, r.caret_left);
+            for sc in shift {
+                send::key(*sc, true);
+            }
+        }
         self.buf.clear();
         self.last = Some(LastExpansion {
             trigger: p.snippet.trigger.clone(),
@@ -234,6 +249,23 @@ fn now_hm() -> String {
     // SAFETY: no arguments.
     let t = unsafe { GetLocalTime() };
     format!("{:02}:{:02}", t.wHour, t.wMinute)
+}
+
+/// Text on the clipboard, unless the app that owns it takes too long to hand
+/// it over: the keyboard waits for this thread.
+fn clipboard_soon() -> String {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let read = std::thread::Builder::new()
+        .name("keywright-clip".into())
+        .spawn(move || {
+            let _ = tx.send(clipboard_text());
+        });
+    match read {
+        Ok(_) => rx
+            .recv_timeout(Duration::from_millis(200))
+            .unwrap_or_default(),
+        Err(_) => String::new(),
+    }
 }
 
 /// Text on the clipboard, if any.

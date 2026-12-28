@@ -99,7 +99,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [app, install, input, network, look, settings, update]
+        part: [app, install, input, network, look, settings, home, files, soak, update]
     steps:
       # This repository uses SHA-256 git objects, which actions/checkout cannot fetch.
       - name: Checkout (SHA-256 repository)

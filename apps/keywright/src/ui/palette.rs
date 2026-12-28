@@ -407,7 +407,8 @@ impl Palette {
     }
 
     fn filter(&mut self, cx: &mut Context<Self>) {
-        let q = self.input.read(cx).value().to_string();
+        // A text pasted by mistake is not worth comparing with everything.
+        let q: String = self.input.read(cx).value().chars().take(200).collect();
         let q = q.trim();
         self.calc =
             if q.chars().any(|c| c.is_ascii_digit()) && q.chars().any(|c| "+-*/^%(".contains(c)) {

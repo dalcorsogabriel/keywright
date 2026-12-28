@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::accents::{self, AccentKey};
 use crate::dns;
+use crate::home::HomeCfg;
 use crate::look::{self, LookCfg, OwnStyle};
 
 pub const FILE: &str = "settings.toml";
@@ -24,6 +25,8 @@ pub struct Settings {
     #[serde(default = "no_defaults")]
     pub defaults_version: u32,
     pub general: General,
+    /// What the Home page shows.
+    pub home: HomeCfg,
     /// Colours, letters, material and motion.
     pub look: LookCfg,
     /// Looks the user saved, shown next to the ready-made ones. The same in
@@ -58,6 +61,7 @@ impl Default for Settings {
             schema_version: SCHEMA_VERSION,
             defaults_version: DEFAULTS_VERSION,
             general: General::default(),
+            home: HomeCfg::default(),
             look: LookCfg::default(),
             styles: Vec::new(),
             keyboard: KeyboardCfg::default(),
@@ -705,6 +709,7 @@ impl Settings {
         }
         self.general.accent.clear();
         self.look.normalize();
+        self.home.normalize();
         look::tidy_styles(&mut self.styles);
         self.general.awake_hours = self.general.awake_hours.min(24);
         self.network.rest_minutes = self.network.rest_minutes.min(24 * 60);
@@ -827,6 +832,43 @@ impl Settings {
         }
     }
 
+    /// Every list that names actions.
+    fn places_of_actions(&mut self) -> [&mut Vec<String>; 2] {
+        [&mut self.ring.items, &mut self.home.commands]
+    }
+
+    /// The thing behind an action is gone (an app, a macro...): so are its
+    /// shortcuts and its places in the ring and on the Home page. Returns
+    /// whether anything changed.
+    pub fn forget_action(&mut self, action: &str) -> bool {
+        let mut had = self.shortcuts.len();
+        self.shortcuts.retain(|x| x.action != action);
+        had -= self.shortcuts.len();
+        for list in self.places_of_actions() {
+            let before = list.len();
+            list.retain(|x| x != action);
+            had += before - list.len();
+        }
+        had > 0
+    }
+
+    /// The same action has another name now. Returns whether anything
+    /// changed.
+    pub fn rename_action(&mut self, from: &str, to: &str) -> bool {
+        let mut changed = false;
+        for x in self.shortcuts.iter_mut().filter(|x| x.action == from) {
+            x.action = to.to_string();
+            changed = true;
+        }
+        for list in self.places_of_actions() {
+            for x in list.iter_mut().filter(|x| *x == from) {
+                *x = to.to_string();
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// The keys bound to an action (first match), for menus and hints.
     pub fn keys_for(&self, action: &str) -> Option<&str> {
         self.shortcuts
@@ -848,6 +890,23 @@ fn lower(v: &mut Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_action_that_is_gone_leaves_nothing_behind() {
+        let mut s = Settings::default();
+        s.shortcuts.push(Shortcut::new("hyper+b", "launch:app1"));
+        s.ring.items = vec!["launch:app1".into(), "palette.open".into()];
+        s.home.commands = vec!["shelf.toggle".into(), "launch:app1".into()];
+        assert!(s.rename_action("launch:app1", "launch:app2"));
+        assert_eq!(s.keys_for("launch:app2"), Some("hyper+b"));
+        assert_eq!(s.ring.items[0], "launch:app2");
+        assert!(!s.rename_action("launch:app1", "launch:app3"));
+        assert!(s.forget_action("launch:app2"));
+        assert_eq!(s.keys_for("launch:app2"), None);
+        assert_eq!(s.ring.items, ["palette.open"]);
+        assert_eq!(s.home.commands, ["shelf.toggle"]);
+        assert!(!s.forget_action("launch:app2"));
+    }
 
     #[test]
     fn defaults_round_trip() {

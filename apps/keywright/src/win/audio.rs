@@ -75,10 +75,36 @@ fn device_name(d: &IMMDevice) -> String {
     }
 }
 
-fn sessions() -> windows::core::Result<Vec<(IAudioSessionControl2, ISimpleAudioVolume)>> {
+type Found = Vec<(IAudioSessionControl2, ISimpleAudioVolume)>;
+
+fn sessions() -> windows::core::Result<Found> {
+    sessions_of(&device()?)
+}
+
+/// The sessions of every output, not only the default one: that one often
+/// changes when a headset comes or goes with a call.
+fn all_sessions() -> Found {
     // SAFETY: COM calls; interfaces are reference counted.
     unsafe {
-        let m: IAudioSessionManager2 = device()?.Activate(CLSCTX_ALL, None)?;
+        let Ok(e): windows::core::Result<IMMDeviceEnumerator> =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
+        else {
+            return Vec::new();
+        };
+        let Ok(list) = e.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) else {
+            return Vec::new();
+        };
+        (0..list.GetCount().unwrap_or(0))
+            .filter_map(|i| sessions_of(&list.Item(i).ok()?).ok())
+            .flatten()
+            .collect()
+    }
+}
+
+fn sessions_of(d: &IMMDevice) -> windows::core::Result<Found> {
+    // SAFETY: COM calls; interfaces are reference counted.
+    unsafe {
+        let m: IAudioSessionManager2 = d.Activate(CLSCTX_ALL, None)?;
         let list = m.GetSessionEnumerator()?;
         let n = list.GetCount()?;
         let mut out = Vec::new();
@@ -436,7 +462,7 @@ pub fn solo(exe: &str) -> Vec<String> {
 
 /// Unmutes the sessions [`solo`] muted (those still alive).
 pub fn unmute_sessions(ids: &[String]) {
-    for (c, v) in sessions().unwrap_or_default() {
+    for (c, v) in all_sessions() {
         if ids.contains(&session_id(&c)) {
             // SAFETY: COM call.
             unsafe {
@@ -533,7 +559,7 @@ pub fn duck(except: &[String], level: f32, done: &[Ducked]) -> Vec<Ducked> {
 
 /// Gives back the volume [`duck`] took, unless the user changed it since.
 pub fn unduck(list: &[Ducked]) {
-    for (c, v) in sessions().unwrap_or_default() {
+    for (c, v) in all_sessions() {
         let id = session_id(&c);
         let Some(d) = list.iter().find(|d| d.id == id) else {
             continue;

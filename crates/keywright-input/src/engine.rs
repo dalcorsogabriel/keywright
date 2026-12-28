@@ -228,6 +228,31 @@ impl Engine {
         }
     }
 
+    /// Windows itself got the press of this key, and has its release coming.
+    pub fn reached(&self, key: Key) -> bool {
+        self.routes.get(&key) == Some(&Route::Passed)
+    }
+
+    /// The release of a key that had reached Windows was never seen: from
+    /// here on it is up.
+    pub fn lost(&mut self, key: Key) {
+        if self.reached(key) {
+            self.routes.remove(&key);
+            self.physical.remove(&key);
+            self.tap_down = None;
+            self.last_tap = None;
+        }
+    }
+
+    /// The keys go to somebody else from now on, their releases included (a
+    /// window of an administrator, the lock screen). Lets go of what Keywright
+    /// holds on the user's behalf; what Windows got directly is its own to
+    /// release, and may still be down.
+    pub fn leave(&mut self) -> Step {
+        self.routes.retain(|_, r| *r != Route::Passed);
+        self.release_all()
+    }
+
     /// Forgets all state and releases every key Keywright is holding down on
     /// the user's behalf. Use after the hook was reinstalled or input was lost.
     pub fn release_all(&mut self) -> Step {

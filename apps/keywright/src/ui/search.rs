@@ -131,6 +131,8 @@ impl Navigable for SearchView {
                     cx.defer(|cx| super::close(Popup::Search, cx));
                 }
             }
+            // Text selected in the search field is copied as usual.
+            Nav::Ctrl('c') if !self.input.read(cx).selected_range().is_empty() => return false,
             Nav::Ctrl('c') => {
                 if let Some(p) = self.path(cx) {
                     cx.defer(move |cx| {

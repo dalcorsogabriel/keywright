@@ -2,6 +2,8 @@
 //! is open: counters Windows keeps anyway. Nothing here uses the network.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
 use futures::channel::mpsc::UnboundedSender;
@@ -19,6 +21,26 @@ use super::{net, power, probe};
 const EVERY: Duration = Duration::from_secs(1);
 /// Seconds of traffic in the chart.
 pub const LOG: usize = 60;
+
+/// What somebody shows; the rest is not read.
+#[derive(Clone, Default)]
+pub struct Wants(Arc<AtomicU8>);
+
+impl Wants {
+    const NET: u8 = 1;
+    const SOUND: u8 = 2;
+    const PC: u8 = 4;
+
+    pub fn set(&self, net: bool, sound: bool, pc: bool) {
+        let bit = |on: bool, b: u8| if on { b } else { 0 };
+        let v = bit(net, Self::NET) | bit(sound, Self::SOUND) | bit(pc, Self::PC);
+        self.0.store(v, Ordering::Relaxed);
+    }
+
+    fn has(&self, b: u8) -> bool {
+        self.0.load(Ordering::Relaxed) & b != 0
+    }
+}
 
 #[derive(Default)]
 pub struct Pulse {
@@ -81,6 +103,7 @@ fn memory_load() -> u8 {
 pub fn start(
     window: isize,
     system_sounds: &'static str,
+    wants: Wants,
     changed: UnboundedSender<()>,
 ) -> Live<Pulse> {
     Live::start(Pulse::default(), changed, move |s| {
@@ -97,17 +120,23 @@ pub fn start(
                 continue;
             }
             // The connection, the charge and the sounds change slowly.
-            if n.is_multiple_of(10) {
+            let (net, sounds, pc) = (
+                wants.has(Wants::NET),
+                wants.has(Wants::SOUND),
+                wants.has(Wants::PC),
+            );
+            if net && n.is_multiple_of(10) {
                 let list = net::adapters();
                 adapter = main_adapter(&list).map(|a| (a.index, a.name.clone(), a.kind));
             }
-            let battery = n.is_multiple_of(20).then(power::battery);
-            let sound = n
-                .is_multiple_of(3)
+            let battery = (pc && n.is_multiple_of(20)).then(power::battery);
+            let sound = (sounds && n.is_multiple_of(3))
                 .then(|| (audio::read(system_sounds).ok(), audio::mic_muted()));
             let secs = seen.elapsed().as_secs_f32();
             seen = Instant::now();
-            let speed = if probe::made_up() {
+            let speed = if !net {
+                None
+            } else if probe::made_up() {
                 let wave = (n as f32 / 6.0).sin() + (n as f32 / 2.3).cos() * 0.4;
                 Some((3_000_000.0 + 1_300_000.0 * wave, 240_000.0))
             } else {

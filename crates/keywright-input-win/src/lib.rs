@@ -28,6 +28,8 @@ pub enum Notice {
     Ready,
     /// A binding asked for an action (e.g. `"palette.open"`).
     Command(String),
+    /// Windows had stopped calling the hooks; they are in again.
+    Revived,
     /// The pause state changed.
     Paused(bool),
     /// Slowest hook callback since the previous report, in microseconds.

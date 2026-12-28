@@ -14,8 +14,9 @@ use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui_kit::*;
 use keywright_core::actions;
-use keywright_core::clip::{Content, History};
-use keywright_core::i18n::{Lang, Strings, strings};
+use keywright_core::clip::{Content, History, Why};
+use keywright_core::files;
+use keywright_core::i18n::{self, Lang, Strings, strings};
 use keywright_core::ipc::{Response, Status, code, method};
 use keywright_core::keyboard::{self, Chord};
 use keywright_core::log::Log;
@@ -77,6 +78,10 @@ pub enum Event {
     ShellFailed(String),
     /// A short message for the on-screen display.
     Toast(String),
+    /// A text command found no selected text.
+    NothingSelected,
+    /// The copy is on the clipboard, but its window is not in front.
+    NotPasted,
     Resumed,
     TaskbarCreated,
     /// Windows changed between light and dark, or its accent colour.
@@ -135,8 +140,12 @@ pub enum Saved {
     Shelf,
     Desks,
     Usage,
+    /// The copies of settings.toml and snippets.toml that make sense.
+    Good,
 }
 
+/// Kind of a copy, and the app it came from.
+type Kept = (&'static str, Option<String>);
 type CaptureCallback = Box<dyn FnOnce(Option<String>, &mut App)>;
 
 pub struct Keywright {
@@ -150,7 +159,8 @@ pub struct Keywright {
     snippets_written: Option<String>,
     keys_path: PathBuf,
     keys_explicit: bool,
-    pub config_error: Option<String>,
+    /// Files with a mistake in them (what runs is not what they say).
+    config_problems: Vec<(Cfg, String)>,
     pub snippets: Vec<Snippet>,
     input: Option<InputThread>,
     pub paused: bool,
@@ -179,7 +189,8 @@ pub struct Keywright {
     pub apps: Vec<AppEntry>,
     apps_loaded: Option<Instant>,
     /// (unix time, what happened) of the last clipboard change.
-    pub last_capture: Option<(u64, String)>,
+    /// When the clipboard changed last, and what was kept (kind, app).
+    pub last_capture: Option<(u64, Result<Kept, Why>)>,
     pub capture_paused: bool,
     capture_cb: Option<CaptureCallback>,
     pub focused_app: Option<String>,
@@ -194,6 +205,7 @@ pub struct Keywright {
     /// Words the settings window should search for.
     pub settings_find: Option<String>,
     /// The look and the mode to go back to after a change of style.
+    pub before_import: Option<Before>,
     pub look_before: Option<(LookCfg, String)>,
     pub update: UpdateState,
     pub public_ip: PublicIp,
@@ -227,6 +239,15 @@ pub struct Keywright {
 impl Global for Keywright {}
 
 impl Keywright {
+    /// What is wrong with a file the user edits, if anything is.
+    pub fn config_error(&self) -> Option<&str> {
+        self.config_problems.first().map(|(_, e)| e.as_str())
+    }
+
+    fn solved(&mut self, which: Cfg) {
+        self.config_problems.retain(|(c, _)| *c != which);
+    }
+
     pub fn send(&self, r: Request) {
         if let Some(i) = &self.input {
             i.send(r);
@@ -439,27 +460,22 @@ fn pick_lang(setting: &str) -> Lang {
     }
 }
 
+/// The settings, or what stands in for them, and what is wrong with the file.
 fn load_settings(path: &Path) -> (Settings, Option<String>) {
-    match std::fs::read_to_string(path) {
-        Ok(text) => match Settings::from_toml(&text) {
-            Ok(s) => (s.normalized(), None),
-            Err(e) => (
-                Settings::default(),
-                Some(format!("{}: {e}", path.display())),
-            ),
-        },
-        Err(_) => (Settings::default(), None),
-    }
+    let c = files::read_checked(path, Settings::from_toml);
+    (c.value.unwrap_or_default(), c.problem)
 }
 
-fn load_snippets(path: &Path) -> Result<Vec<Snippet>, String> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(t) => t,
-        Err(_) => snippets::DEFAULT_SNIPPETS_TOML.to_string(),
+fn load_snippets(path: &Path) -> (Vec<Snippet>, Option<String>) {
+    let c = files::read_checked(path, SnippetFile::from_toml);
+    let list = match (c.value, &c.problem) {
+        (Some(f), _) => f.snippets,
+        (None, None) => SnippetFile::from_toml(snippets::DEFAULT_SNIPPETS_TOML)
+            .map(|f| f.snippets)
+            .unwrap_or_default(),
+        (None, Some(_)) => Vec::new(),
     };
-    SnippetFile::from_toml(&text)
-        .map(|f| f.snippets)
-        .map_err(|e| format!("{}: {e}", path.display()))
+    (list, c.problem)
 }
 
 pub fn window_options(s: &Settings) -> WindowOptions {
@@ -574,12 +590,15 @@ fn start(
 
     let keys_path = keys.unwrap_or_else(|| dirs.keys_file());
     let snippets_path = dirs.config.join(snippets::FILE);
-    let (snips, snip_error) = match load_snippets(&snippets_path) {
-        Ok(s) => (s, None),
-        Err(e) => (Vec::new(), Some(e)),
-    };
-    let config_error = settings_error.or(snip_error);
-    if let Some(e) = &config_error {
+    let (snips, snip_error) = load_snippets(&snippets_path);
+    // Until the user changes something, a file with a mistake stays as it is.
+    let settings_whole = settings_error.is_none();
+    let config_problems: Vec<(Cfg, String)> =
+        [(Cfg::Settings, settings_error), (Cfg::Snippets, snip_error)]
+            .into_iter()
+            .filter_map(|(c, e)| Some((c, e?)))
+            .collect();
+    for (_, e) in &config_problems {
         log.line(&format!("config error: {e}"));
         tray.balloon(Balloon::Error, tray_text.config_error_title, e);
     }
@@ -598,7 +617,7 @@ fn start(
 
     // Local API.
     let (call_tx, call_rx) = crossbeam_channel::unbounded::<Call>();
-    match pipe::serve(&sid, call_tx, || {}) {
+    match pipe::serve(&sid, call_tx) {
         Ok(()) => forward(call_rx, tx.clone(), Event::Call),
         Err(e) => log.line(&format!("error: local API not available: {e}")),
     }
@@ -660,7 +679,7 @@ fn start(
         snippets_written: None,
         keys_path,
         keys_explicit,
-        config_error,
+        config_problems,
         snippets: snips,
         input,
         paused: false,
@@ -696,6 +715,7 @@ fn start(
         settings_page: None,
         settings_filter: None,
         settings_find: None,
+        before_import: None,
         look_before: None,
         update: UpdateState::Idle,
         public_ip: PublicIp::Unknown,
@@ -746,15 +766,18 @@ fn start(
     let welcome = !cx.global::<Keywright>().settings.general.welcome_done;
     if !background && (welcome || setup::is_installed_copy()) {
         ui::settings::open(cx);
-        update_settings(cx, |s| s.general.welcome_done = true);
+        if welcome && settings_whole {
+            update_settings(cx, |s| s.general.welcome_done = true);
+        }
     }
     // Update check is on by default since 0.3, also for older settings
     // files that saved it off; say so once, with where to turn it off.
-    if !cx
-        .global::<Keywright>()
-        .settings
-        .general
-        .update_notice_shown
+    if settings_whole
+        && !cx
+            .global::<Keywright>()
+            .settings
+            .general
+            .update_notice_shown
     {
         update_settings(cx, |s| {
             s.general.check_updates = true;
@@ -1048,13 +1071,14 @@ fn update_result(ev: Event, cx: &mut App) {
 fn housekeeping(cx: &mut App) {
     let st = cx.global_mut::<Keywright>();
     let days = st.settings.clipboard.max_days;
-    let gone = st.history.expire(now_secs(), days);
-    if !gone.is_empty() {
-        for b in &gone {
-            st.store.delete_blob(b);
-        }
+    let before = st.history.items.len();
+    for b in st.history.expire(now_secs(), days) {
+        st.store.delete_blob(&b);
     }
-    schedule_save(Saved::History, cx);
+    if st.history.items.len() != before {
+        schedule_save(Saved::History, cx);
+        cx.refresh_windows();
+    }
 }
 
 /// Moves messages from a worker channel into the app channel.
@@ -1137,7 +1161,8 @@ pub fn apply_keyboard(cx: &mut App) {
         st.log
             .line(&format!("keyboard: {} problem(s)", problems.len()));
     }
-    st.keyboard_problems = problems;
+    let pt = st.pt();
+    st.keyboard_problems = problems.iter().map(|e| i18n::known(e, pt)).collect();
 }
 
 /// Rebuilds the tray menu from the current state.
@@ -1145,7 +1170,7 @@ pub fn refresh_menu(cx: &mut App) {
     let st = cx.global::<Keywright>();
     let mut items = Vec::new();
     let mut actions = Vec::new();
-    let header = match &st.config_error {
+    let header = match st.config_error() {
         Some(_) => format!("Keywright {} — ⚠ config", keywright_core::VERSION),
         None => format!("Keywright {}", keywright_core::VERSION),
     };
@@ -1385,6 +1410,19 @@ fn handle(ev: Event, cx: &mut App) {
             st.tray.balloon(Balloon::Error, "Keywright", &msg);
         }
         Event::Toast(msg) => ui::osd::show(&msg, cx),
+        Event::NothingSelected => {
+            let msg = cx
+                .global::<Keywright>()
+                .tr("Select some text first", "Selecione um texto antes");
+            ui::osd::show(msg, cx);
+        }
+        Event::NotPasted => {
+            let msg = cx.global::<Keywright>().tr(
+                "Copied: press Ctrl+V where you want it",
+                "Copiado: aperte Ctrl+V onde quiser",
+            );
+            ui::osd::show(msg, cx);
+        }
         ev @ (Event::UpdateChecked { .. } | Event::UpdateInstalled(..)) => update_result(ev, cx),
         Event::PublicIp(r) => public_ip_result(r, cx),
         Event::Task(d) => tasks::done(d, cx),
@@ -1477,6 +1515,7 @@ fn report_action_error(action: &str, e: &ActionError, cx: &mut App) {
         .log
         .line(&format!("action {action}: {e}"));
     if let ActionError::Failed(msg) = e {
+        let msg = &i18n::known(msg, cx.global::<Keywright>().pt());
         ui::osd::show(msg, cx);
     }
 }
@@ -1487,6 +1526,10 @@ fn notice(n: Notice, cx: &mut App) {
             .global_mut::<Keywright>()
             .log
             .line("input hooks installed"),
+        Notice::Revived => cx
+            .global_mut::<Keywright>()
+            .log
+            .line("windows had stopped calling the input hooks; installed again"),
         Notice::Paused(p) => {
             let st = cx.global_mut::<Keywright>();
             st.paused = p;
@@ -1652,7 +1695,7 @@ fn call(m: &str, name: Option<&str>, id: Value, cx: &mut App) -> Response {
                 version: keywright_core::VERSION.into(),
                 paused: st.paused,
                 keys: st.keys_label(),
-                config_error: st.config_error.clone(),
+                config_error: st.config_error().map(str::to_string),
                 portable: st.dirs.portable,
             };
             Response::ok(id, serde_json::to_value(status).unwrap_or(Value::Null))
@@ -2465,9 +2508,7 @@ pub fn delete_macro(name: &str, cx: &mut App) {
         st.last_macro = st.macros.macros.last().map(|m| m.name.clone());
     }
     let action = format!("macro.play:{name}");
-    let had = st.settings.shortcuts.len();
-    st.settings.shortcuts.retain(|s| s.action != action);
-    let changed = st.settings.shortcuts.len() != had;
+    let changed = st.settings.forget_action(&action);
     schedule_save(Saved::Macros, cx);
     if changed {
         save_settings(cx);
@@ -2491,13 +2532,7 @@ pub fn rename_macro(old: &str, new: &str, cx: &mut App) -> bool {
         st.last_macro = Some(new.to_string());
     }
     let (from, to) = (format!("macro.play:{old}"), format!("macro.play:{new}"));
-    let mut changed = false;
-    for s in &mut st.settings.shortcuts {
-        if s.action == from {
-            s.action = to.clone();
-            changed = true;
-        }
-    }
+    let changed = st.settings.rename_action(&from, &to);
     schedule_save(Saved::Macros, cx);
     if changed {
         save_settings(cx);
@@ -2579,8 +2614,19 @@ pub fn delete_launcher(id: &str, cx: &mut App) {
     let id = id.to_string();
     update_settings(cx, move |s| {
         s.launchers.retain(|l| l.id != id);
-        s.shortcuts.retain(|x| x.action != action);
+        s.forget_action(&action);
     });
+}
+
+/// Whether a file holds something else than our own last save. A file that is
+/// gone (for a moment, when an editor replaces it) counts as no change: what
+/// is running stays, and the next change writes it again.
+fn changed(path: &Path, written: Option<&str>) -> bool {
+    match files::read_text(path) {
+        Ok(None) => false,
+        Ok(Some(text)) => written != Some(text.as_str()),
+        Err(_) => true,
+    }
 }
 
 /// Re-reads one config file. On error the running config stays (D-009).
@@ -2601,18 +2647,19 @@ fn reload(which: Cfg, announce: bool, cx: &mut App) -> Result<(), String> {
         }
         Cfg::Settings => {
             let path = st.settings_path();
-            let text = std::fs::read_to_string(&path).unwrap_or_default();
-            if st.settings_written.as_deref() == Some(text.as_str()) {
-                return Ok(()); // our own save
+            if !changed(&path, st.settings_written.as_deref()) {
+                st.solved(which);
+                return Ok(());
             }
-            let parsed = if text.is_empty() {
-                Ok(Settings::default())
-            } else {
-                Settings::from_toml(&text).map_err(|e| format!("{}: {e}", path.display()))
+            let c = files::read_checked(&path, Settings::from_toml);
+            let parsed = match (c.problem, c.value) {
+                (Some(e), _) => Err(e),
+                (None, Some(s)) => Ok(s),
+                (None, None) => return Ok(()),
             };
             match parsed {
                 Ok(s) => {
-                    st.settings = s.normalized();
+                    st.settings = s;
                     apply_settings(cx);
                     // In advanced mode the keymap comes from keys.toml; if that
                     // file is broken, say so instead of reporting success
@@ -2628,21 +2675,25 @@ fn reload(which: Cfg, announce: bool, cx: &mut App) -> Result<(), String> {
         }
         Cfg::Snippets => {
             let path = st.snippets_path();
-            let text = std::fs::read_to_string(&path).unwrap_or_default();
-            if st.snippets_written.as_deref() == Some(text.as_str()) {
+            if !changed(&path, st.snippets_written.as_deref()) {
+                st.solved(which);
                 return Ok(());
             }
-            load_snippets(&path).map(|s| {
-                st.snippets = s;
-                let opts = expansion_options(&st.settings, &st.snippets);
-                st.send(Request::SetExpansion(opts));
-            })
+            match load_snippets(&path) {
+                (_, Some(e)) => Err(e),
+                (list, None) => {
+                    st.snippets = list;
+                    let opts = expansion_options(&st.settings, &st.snippets);
+                    st.send(Request::SetExpansion(opts));
+                    Ok(())
+                }
+            }
         }
     };
     let st = cx.global_mut::<Keywright>();
     match &result {
         Ok(()) => {
-            st.config_error = None;
+            st.solved(which);
             st.log.line(&format!("config reloaded: {which:?}"));
             if announce && st.settings.general.notify_reload {
                 st.tray
@@ -2653,7 +2704,8 @@ fn reload(which: Cfg, announce: bool, cx: &mut App) -> Result<(), String> {
             st.log.line(&format!("config error (previous kept): {e}"));
             st.tray
                 .balloon(Balloon::Error, st.tray_text.config_error_title, e);
-            st.config_error = Some(e.clone());
+            st.solved(which);
+            st.config_problems.push((which, e.clone()));
         }
     }
     refresh_menu(cx);
@@ -2699,21 +2751,12 @@ pub fn save_settings(cx: &mut App) {
     st.settings = std::mem::take(&mut st.settings).normalized();
     let text = st.settings.to_toml();
     let path = st.settings_path();
-    if let Some(d) = path.parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    match write_atomic(&path, &text) {
+    match files::write(&path, text.as_bytes()) {
         Ok(()) => st.settings_written = Some(text),
         Err(e) => st.log.line(&format!("could not save settings: {e}")),
     }
+    schedule_save(Saved::Good, cx);
     apply_settings(cx);
-}
-
-/// Writes through a temporary file, so a crash never leaves half a file.
-fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, path)
 }
 
 /// Writes the current keyboard profile to keys.toml so it can be edited by
@@ -2728,7 +2771,7 @@ pub fn export_keys(cx: &mut App) -> Result<PathBuf, String> {
     if p.exists() {
         std::fs::copy(&p, p.with_extension("toml.bak")).map_err(|e| e.to_string())?;
     }
-    write_atomic(&p, &text).map_err(|e| e.to_string())?;
+    files::write(&p, text.as_bytes()).map_err(|e| e.to_string())?;
     Ok(p)
 }
 
@@ -2769,13 +2812,12 @@ pub fn save_snippets(cx: &mut App) {
     };
     let text = file.to_toml();
     let p = st.snippets_path();
-    if let Some(d) = p.parent() {
-        let _ = std::fs::create_dir_all(d);
-    }
-    match write_atomic(&p, &text) {
+    match files::write(&p, text.as_bytes()) {
         Ok(()) => st.snippets_written = Some(text),
         Err(e) => st.log.line(&format!("could not save snippets: {e}")),
     }
+    schedule_save(Saved::Good, cx);
+    let st = cx.global::<Keywright>();
     let opts = expansion_options(&st.settings, &st.snippets);
     st.send(Request::SetExpansion(opts));
     cx.refresh_windows();
@@ -2854,7 +2896,8 @@ pub fn espanso_dir() -> Option<PathBuf> {
 fn on_clipboard(r: clip::Read, cx: &mut App) {
     let queued = cx.global::<Keywright>().queue.is_active();
     if queued && let clip::Read::Skipped(why) = &r {
-        tasks::queue_skipped(why, cx);
+        let why = why.text(cx.global::<Keywright>().pt());
+        tasks::queue_skipped(&why, cx);
     }
     let st = cx.global_mut::<Keywright>();
     let now = now_secs();
@@ -2876,26 +2919,19 @@ fn on_clipboard(r: clip::Read, cx: &mut App) {
                         }
                     }
                     Err(e) => {
-                        st.last_capture = Some((now, format!("image not saved: {e}")));
+                        st.last_capture = Some((now, Err(Why::NotSaved(e))));
                         return;
                     }
                 }
             }
-            let what = format!(
-                "{}{}",
-                c.content.kind(),
-                c.source
-                    .as_ref()
-                    .map(|s| format!(" from {s}"))
-                    .unwrap_or_default()
-            );
+            let what = (c.content.kind(), c.source.clone());
             let max = st.settings.clipboard.max_items as usize;
             let copy = queued.then(|| c.content.clone());
             let (_, gone) = st.history.push(c.content, now, c.source, max);
             for b in gone {
                 st.store.delete_blob(&b);
             }
-            st.last_capture = Some((now, format!("kept: {what}")));
+            st.last_capture = Some((now, Ok(what)));
             if let Some(content) = copy {
                 tasks::queue_add(content, png, cx);
             }
@@ -2904,7 +2940,7 @@ fn on_clipboard(r: clip::Read, cx: &mut App) {
             cx.refresh_windows();
         }
         clip::Read::Skipped(why) => {
-            st.last_capture = Some((now, format!("not kept: {why}")));
+            st.last_capture = Some((now, Err(why)));
         }
         clip::Read::Nothing => {}
     }
@@ -2933,6 +2969,8 @@ fn use_clip(id: u64, plain: bool, paste: bool, cx: &mut App) {
             Some(p) => Some(p),
             None => {
                 st.log.line("image is missing from the vault");
+                let msg = st.tr("That picture is gone", "Essa imagem não existe mais");
+                ui::osd::show(msg, cx);
                 return;
             }
         },
@@ -3084,7 +3122,7 @@ pub fn export_backup(path: &Path, cx: &mut App) -> Result<(), String> {
         "macros": serde_json::to_value(&st.macros).unwrap_or(Value::Null),
     });
     let text = serde_json::to_string_pretty(&backup).map_err(|e| e.to_string())?;
-    std::fs::write(path, text).map_err(|e| e.to_string())
+    files::write(path, text.as_bytes()).map_err(|e| e.to_string())
 }
 
 fn profiles_dir(cx: &App) -> PathBuf {
@@ -3118,14 +3156,14 @@ pub fn save_profile(name: &str, cx: &mut App) -> Result<(), String> {
     cx.global_mut::<Keywright>().settings.general.profile = name;
     save_settings(cx);
     let text = cx.global::<Keywright>().settings.to_toml();
-    write_atomic(&dir.join(file), &text).map_err(|e| e.to_string())
+    files::write(&dir.join(file), text.as_bytes()).map_err(|e| e.to_string())
 }
 
 /// Switches to a saved profile.
 pub fn load_profile(name: &str, cx: &mut App) -> Result<String, String> {
     let file = keywright_core::profiles::file_name(name)?;
     let path = profiles_dir(cx).join(file);
-    let text = std::fs::read_to_string(&path).map_err(|_| format!("no profile \"{name}\""))?;
+    let text = files::read_text(&path)?.ok_or_else(|| format!("no profile \"{name}\""))?;
     let mut s = Settings::from_toml(&text).map_err(|e| format!("profile \"{name}\": {e}"))?;
     s.general.profile = name.trim().to_string();
     let st = cx.global_mut::<Keywright>();
@@ -3196,9 +3234,43 @@ pub fn delete_profile(name: &str, cx: &mut App) -> Result<(), String> {
     Ok(())
 }
 
+/// What a restored backup took the place of.
+pub struct Before {
+    settings: Settings,
+    snippets: Vec<Snippet>,
+    macros: Library,
+}
+
+/// Puts back what was there before the last restored backup.
+pub fn undo_import(cx: &mut App) {
+    let st = cx.global_mut::<Keywright>();
+    let Some(b) = st.before_import.take() else {
+        return;
+    };
+    st.macros = b.macros;
+    st.snippets = b.snippets;
+    st.settings = b.settings;
+    schedule_save(Saved::Macros, cx);
+    save_snippets(cx);
+    save_settings(cx);
+}
+
+/// The encrypted files cannot be opened (another PC, a new Windows
+/// account): puts them aside and begins again.
+pub fn start_over(cx: &mut App) -> Result<(), String> {
+    let st = cx.global_mut::<Keywright>();
+    st.store.start_over()?;
+    st.log.line("vault: the old files were set aside; new key");
+    for w in [Saved::History, Saved::Macros, Saved::Shelf, Saved::Desks] {
+        schedule_save(w, cx);
+    }
+    cx.refresh_windows();
+    Ok(())
+}
+
 /// Restores a backup made by [`export_backup`].
 pub fn import_backup(path: &Path, cx: &mut App) -> Result<(), String> {
-    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let text = files::read_text(path)?.ok_or("the file is not there")?;
     let v: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
     if v.get("keywright_backup").is_none() {
         return Err("this is not a Keywright backup".into());
@@ -3220,6 +3292,11 @@ pub fn import_backup(path: &Path, cx: &mut App) -> Result<(), String> {
         .transpose()
         .map_err(|e| e.to_string())?;
     let st = cx.global_mut::<Keywright>();
+    st.before_import = Some(Before {
+        settings: st.settings.clone(),
+        snippets: st.snippets.clone(),
+        macros: st.macros.clone(),
+    });
     if let Some(m) = macros {
         st.macros = m;
         schedule_save(Saved::Macros, cx);
@@ -3258,9 +3335,23 @@ fn save_now(what: Saved, st: &mut Keywright) {
         Saved::Shelf => st.store.save(store::SHELF, &st.shelf),
         Saved::Desks => st.store.save(store::DESKS, &st.desks),
         Saved::Usage => st.store.save(store::USAGE, &st.usage),
+        Saved::Good => {
+            for (path, text) in [
+                (st.settings_path(), &st.settings_written),
+                (st.snippets_path(), &st.snippets_written),
+            ] {
+                if let Some(t) = text {
+                    files::keep_good(&path, t);
+                }
+            }
+            Ok(())
+        }
     };
     if let Err(e) = r {
         st.log.line(&format!("could not save {what:?}: {e}"));
+    }
+    for e in st.store.take_errors() {
+        st.log.line(&e);
     }
 }
 
@@ -3314,6 +3405,10 @@ fn shut_down(cx: &mut App) {
     if let Some(call) = cx.global_mut::<Keywright>().in_call.take() {
         audio::unduck(&call.ducked);
     }
+    // Windows remembers a mute, and the way back ends with this process.
+    if let Some(ids) = cx.default_global::<SoloMuted>().0.take() {
+        audio::unmute_sessions(&ids);
+    }
     let st = cx.global_mut::<Keywright>();
     for w in [
         Saved::History,
@@ -3321,8 +3416,13 @@ fn shut_down(cx: &mut App) {
         Saved::Shelf,
         Saved::Desks,
         Saved::Usage,
+        Saved::Good,
     ] {
         save_now(w, st);
+    }
+    st.store.flush();
+    for e in st.store.take_errors() {
+        st.log.line(&e);
     }
     if st.awake {
         // SAFETY: plain call.

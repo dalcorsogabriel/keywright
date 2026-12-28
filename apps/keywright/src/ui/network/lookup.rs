@@ -400,8 +400,7 @@ impl NetworkView {
                             let gone = gone.clone();
                             app::update_settings(cx, move |s| {
                                 s.network.dns.retain(|x| x.name != gone);
-                                let action = format!("dns.set:{gone}");
-                                s.shortcuts.retain(|x| x.action != action);
+                                s.forget_action(&format!("dns.set:{gone}"));
                             })
                         }),
                 );

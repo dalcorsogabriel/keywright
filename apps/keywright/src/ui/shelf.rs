@@ -46,6 +46,7 @@ pub struct ShelfView {
     folders: HashMap<String, bool>,
     /// Where each row was drawn last frame, for the rectangle.
     row_bounds: Rc<RefCell<Vec<Bounds<Pixels>>>>,
+    scroll: ScrollHandle,
     _subs: Vec<Subscription>,
 }
 
@@ -72,6 +73,7 @@ impl ShelfView {
             row_pressed: false,
             folders: HashMap::new(),
             row_bounds: Rc::default(),
+            scroll: ScrollHandle::new(),
             _subs: subs,
         }
     }
@@ -227,9 +229,7 @@ impl Render for ShelfView {
         self.folders.retain(|p, _| files.contains(p));
         for p in &files {
             if !self.folders.contains_key(p) {
-                let local = !p.starts_with("\\\\");
-                let dir = local && std::path::Path::new(p).is_dir();
-                self.folders.insert(p.clone(), dir);
+                self.folders.insert(p.clone(), shell::is_folder(p));
             }
         }
         let view = cx.entity().downgrade();
@@ -433,55 +433,65 @@ impl Render for ShelfView {
                 ),
             )
             .child(
-                v_flex()
-                    .id("shelf-drop")
+                div()
+                    .relative()
                     .flex_1()
-                    .p_1()
-                    .overflow_y_scroll()
-                    .drag_over::<ExternalPaths>(|d, _, _, cx| d.bg(cx.theme().drop_target))
-                    .on_drop(cx.listener(|_, paths: &ExternalPaths, _, cx| {
-                        let list: Vec<String> = paths
-                            .paths()
-                            .iter()
-                            .map(|p| p.display().to_string())
-                            .collect();
-                        app::shelf_add(list, cx);
-                    }))
-                    // A press on an empty spot starts a selection rectangle
-                    // (a press on a row reaches the row first and says so).
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, ev: &MouseDownEvent, window, cx| {
-                            if std::mem::take(&mut this.row_pressed) {
-                                return;
-                            }
-                            this.focus.focus(window, cx);
-                            this.band_base = if ev.modifiers.control {
-                                this.selected.clone()
-                            } else {
-                                BTreeSet::new()
-                            };
-                            this.selected = this.band_base.clone();
-                            this.band = Some((ev.position, ev.position));
-                            cx.notify();
-                        }),
+                    .min_h_0()
+                    .w_full()
+                    .child(
+                        v_flex()
+                            .id("shelf-drop")
+                            .size_full()
+                            .p_1()
+                            .pr_3()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .drag_over::<ExternalPaths>(|d, _, _, cx| d.bg(cx.theme().drop_target))
+                            .on_drop(cx.listener(|_, paths: &ExternalPaths, _, cx| {
+                                let list: Vec<String> = paths
+                                    .paths()
+                                    .iter()
+                                    .map(|p| p.display().to_string())
+                                    .collect();
+                                app::shelf_add(list, cx);
+                            }))
+                            // A press on an empty spot starts a selection rectangle
+                            // (a press on a row reaches the row first and says so).
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                                    if std::mem::take(&mut this.row_pressed) {
+                                        return;
+                                    }
+                                    this.focus.focus(window, cx);
+                                    this.band_base = if ev.modifiers.control {
+                                        this.selected.clone()
+                                    } else {
+                                        BTreeSet::new()
+                                    };
+                                    this.selected = this.band_base.clone();
+                                    this.band = Some((ev.position, ev.position));
+                                    cx.notify();
+                                }),
+                            )
+                            .children(rows)
+                            .when(files.is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .m_3()
+                                        .p_6()
+                                        .border_2()
+                                        .border_dashed()
+                                        .border_color(theme.border)
+                                        .rounded(px(8.))
+                                        .text_sm()
+                                        .text_center()
+                                        .text_color(theme.muted_foreground)
+                                        .child(t.shelf_empty),
+                                )
+                            }),
                     )
-                    .children(rows)
-                    .when(files.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .m_3()
-                                .p_6()
-                                .border_2()
-                                .border_dashed()
-                                .border_color(theme.border)
-                                .rounded(px(8.))
-                                .text_sm()
-                                .text_center()
-                                .text_color(theme.muted_foreground)
-                                .child(t.shelf_empty),
-                        )
-                    }),
+                    .child(widgets::bar("shelf-bar", &self.scroll)),
             )
             .when_some(footer, |d, text| d.child(super::hint(&text, cx)))
             .when_some(band, |d, b| {

@@ -111,6 +111,33 @@ $dx = $rc.Left - $x0; $dy = $rc.Top - $y0; $mx = $c0.X - 460; $my = $c0.Y - 330
 "alt + drag: pointer moved $mx,$my, window moved $dx,$dy"
 if ([Math]::Abs($dx - $mx) -gt 20 -or [Math]::Abs($dy - $my) -gt 20 -or $mx -lt 20) { Shot '04-alt-drag'; $fails.Add("alt + drag: window moved $dx,$dy, pointer $mx,$my") }
 
+# --- an Alt whose release went unseen (a lock screen, another desktop) does
+# not stay held: a plain drag afterwards moves nothing ---
+[void][W]::SetForegroundWindow($h); Start-Sleep -Milliseconds 300
+[void][W]::GetWindowRect($h, [ref]$rc); $x0 = $rc.Left; $y0 = $rc.Top; $sx = $rc.Left + 300; $sy = $rc.Top + 240
+[void][W]::SetCursorPos($sx, $sy); [W]::Key(0xA4, 0x38, $true); Start-Sleep -Milliseconds 60; [W]::Unseen(0xA4, 0x38); Start-Sleep -Milliseconds 400
+[W]::Button(2); Start-Sleep -Milliseconds 60; [W]::Move(6, 3, 12); Start-Sleep -Milliseconds 100; [W]::Button(4); Start-Sleep -Milliseconds 300
+[void][W]::GetWindowRect($h, [ref]$rc)
+"drag after a lost Alt release: window moved $($rc.Left - $x0),$($rc.Top - $y0)"
+if ($rc.Left -ne $x0 -or $rc.Top -ne $y0) { Shot '04-lost-alt'; $fails.Add('a lost release of Alt left it held for Keywright') }
+
+# --- Alt let go before the right button: the resize ends, no menu opens ---
+[void][W]::SetCursorPos($sx, $sy); Start-Sleep -Milliseconds 200
+[W]::Key(0xA4, 0x38, $true); Start-Sleep -Milliseconds 60; [W]::Button(8); Start-Sleep -Milliseconds 60; [W]::Move(3, 3, 8)
+[W]::Key(0xA4, 0x38, $false); Start-Sleep -Milliseconds 80; [W]::Button(0x10); Start-Sleep -Milliseconds 700
+Shot '04-alt-resize'
+if ([W]::FindWindow('#32768', [NullString]::Value) -ne [IntPtr]::Zero) { $fails.Add('a context menu opened after a resize'); [W]::Tap(0x1B, 0x01) }
+
+# --- Esc held to close a window does not reach the app behind it ---
+[void][W]::SetForegroundWindow($h); Start-Sleep -Milliseconds 300; Set-Clipboard 'under'; Clear-Text
+$b = Vis; [void](T 'run','palette.open'); Start-Sleep 1
+foreach ($k in 1..8) { [W]::Key(0x1B, 0x01, $true); Start-Sleep -Milliseconds 40 }; [W]::Key(0x1B, 0x01, $false); Start-Sleep 1
+"Esc held: $b -> $(Vis)"
+if ((Vis) -ne $b) { $fails.Add('Esc held did not close the palette'); [void](T 'run','popup.close') }
+[System.Windows.Forms.SendKeys]::SendWait('abc'); Start-Sleep -Milliseconds 300; $t = Text
+if ($t.Trim() -ne 'abc') { $fails.Add("keys after a held Esc: got '$t'") }
+Clear-Text
+
 # --- a recording stops by itself at its limit (5 s here) ---
 $b = Vis; [void](T 'run','macro.record_toggle'); Start-Sleep 2; $rec = Vis; Shot '05-recording'; Start-Sleep 6; $over = Vis
 "recording: $b -> $rec -> $over"

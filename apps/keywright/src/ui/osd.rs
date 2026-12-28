@@ -136,7 +136,9 @@ impl Render for Osd {
 
 /// Shows a message (replacing the one on screen).
 pub fn show(text: &str, cx: &mut App) {
-    open(text.to_string(), None, cx);
+    // Errors come in English from code that does not know the language.
+    let pt = cx.global::<Keywright>().pt();
+    open(keywright_core::i18n::known(text, pt), None, cx);
 }
 
 /// Shows a message with a level bar (0..1), e.g. the volume.

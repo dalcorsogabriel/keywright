@@ -71,6 +71,33 @@ const fn page(id: &'static str, en: &'static str, pt: &'static str, words: &'sta
 pub static ENTRIES: &[Entry] = &[
     // --- Whole pages ---
     page("home", "Home", "Início", "start dashboard painel resumo"),
+    row(
+        "home",
+        "Blocks",
+        "Blocos",
+        "home page start customize personalizar show hide order mostrar esconder ordem tamanho size widgets layout painel dashboard tela inicial início",
+    ),
+    row(
+        "home",
+        "Hyper key line",
+        "Linha da tecla Hyper",
+        "home page tela inicial início top em cima esconder hide",
+    )
+    .on(|s| &mut s.home.hyper_line),
+    row(
+        "home",
+        "Switches of every part",
+        "Chaves de cada parte",
+        "home page tela inicial início on off ligar desligar módulos modules esconder hide",
+    )
+    .on(|s| &mut s.home.switches),
+    row(
+        "home",
+        "Commands on this page",
+        "Comandos nesta página",
+        "home page tela inicial início favorites favoritos buttons botões most used mais usados",
+    )
+    .near("Blocks"),
     page(
         "shortcuts",
         "Shortcuts",
@@ -1273,6 +1300,7 @@ mod tests {
     #[test]
     fn knows_every_row_of_the_settings() {
         let pages = [
+            include_str!("../../../apps/keywright/src/ui/settings/arrange.rs"),
             include_str!("../../../apps/keywright/src/ui/settings/pages.rs"),
             include_str!("../../../apps/keywright/src/ui/settings/editors.rs"),
             include_str!("../../../apps/keywright/src/ui/settings/extras.rs"),

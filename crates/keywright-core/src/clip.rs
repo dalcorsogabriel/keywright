@@ -387,6 +387,49 @@ fn digits(line: &str) -> Option<&'static str> {
         .find_map(sensitive)
 }
 
+/// Why a copy did not go into the history.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Why {
+    /// The app marked it with one of the formats for that.
+    Private,
+    /// Copied from an app on the ignore list.
+    Ignored(String),
+    Busy,
+    TooLong,
+    /// See [`sensitive`].
+    Sensitive(&'static str),
+    /// A picture over the limit, in MB.
+    TooBig(usize),
+    NotSaved(String),
+}
+
+impl Why {
+    pub fn text(&self, pt: bool) -> String {
+        let tr = |en: &str, p: &str| if pt { p } else { en }.to_string();
+        match self {
+            Why::Private => tr("the app marked it as private", "o app marcou como privado"),
+            Why::Ignored(exe) if pt => format!("veio de {exe}, que é ignorado"),
+            Why::Ignored(exe) => format!("copied from {exe}, which is ignored"),
+            Why::Busy => tr(
+                "another app kept the clipboard busy",
+                "outro app ocupou a área de transferência",
+            ),
+            Why::TooLong => tr("the text is too long", "o texto é longo demais"),
+            Why::Sensitive(kind) => match (*kind, pt) {
+                ("card number", true) => "parece um número de cartão".into(),
+                ("private key", true) => "parece uma chave privada".into(),
+                ("access token", true) => "parece um código de acesso".into(),
+                (k, true) => format!("parece um segredo ({k})"),
+                (k, false) => format!("looks like a secret ({k})"),
+            },
+            Why::TooBig(mb) if pt => format!("imagem de {mb} MB passa do limite"),
+            Why::TooBig(mb) => format!("a picture of {mb} MB is over the limit"),
+            Why::NotSaved(e) if pt => format!("a imagem não foi salva: {e}"),
+            Why::NotSaved(e) => format!("the picture was not saved: {e}"),
+        }
+    }
+}
+
 /// Why a piece of text should not be stored, if it looks sensitive.
 /// Conservative on purpose: only patterns with a checksum or a well-known
 /// prefix, so normal text is not lost.

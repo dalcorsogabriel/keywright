@@ -11,6 +11,7 @@ pub const MAX_BYTES: u64 = 1024 * 1024;
 pub struct Log {
     path: PathBuf,
     file: Option<File>,
+    size: u64,
 }
 
 impl Log {
@@ -21,13 +22,14 @@ impl Log {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        if std::fs::metadata(path).is_ok_and(|m| m.len() > MAX_BYTES) {
+        let size = |p: &Path| std::fs::metadata(p).map_or(0, |m| m.len());
+        if size(path) > MAX_BYTES {
             let _ = std::fs::rename(path, path.with_extension("log.old"));
         }
-        let file = OpenOptions::new().create(true).append(true).open(path).ok();
         Log {
             path: path.to_path_buf(),
-            file,
+            size: size(path),
+            file: OpenOptions::new().create(true).append(true).open(path).ok(),
         }
     }
 
@@ -36,6 +38,7 @@ impl Log {
         Log {
             path: PathBuf::new(),
             file: None,
+            size: 0,
         }
     }
 
@@ -48,7 +51,15 @@ impl Log {
             let secs = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs());
-            let _ = writeln!(f, "{} {}", utc_timestamp(secs), text.replace('\n', " | "));
+            let line = format!("{} {}\n", utc_timestamp(secs), text.replace('\n', " | "));
+            let _ = f.write_all(line.as_bytes());
+            self.size += line.len() as u64;
+            // The PC may stay on for months.
+            if self.size > MAX_BYTES {
+                self.file = None;
+                let path = std::mem::take(&mut self.path);
+                *self = Log::open(&path);
+            }
         }
     }
 }
@@ -105,6 +116,11 @@ mod tests {
         log.line("fresh");
         assert!(path.with_extension("log.old").exists());
         assert_eq!(std::fs::read_to_string(&path).unwrap().lines().count(), 1);
+        // Also while it runs.
+        log.line(&"y".repeat(MAX_BYTES as usize));
+        log.line("after");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.ends_with(" after\n") && text.lines().count() == 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

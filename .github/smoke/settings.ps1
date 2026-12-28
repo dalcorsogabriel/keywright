@@ -5,34 +5,10 @@
 
 Laptop
 New-Item -ItemType Directory -Force $cfgDir | Out-Null
-$settings = Join-Path $cfgDir 'settings.toml'
 Set-Content $settings "[general]`nwelcome_done = true`noffer_install = false`nlanguage = `"en`"`n[network]`nrest_minutes = 1`n"
 $env:KEYWRIGHT_TEST_NET = '1'
 $p = Start-Process $exe '--background' -PassThru
 if (-not (Up)) { throw 'the app did not start' }
-
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-$setTitle = 'Keywright settings'; $netTitle = 'Keywright: network'
-function Win($title) { [W]::FindWindow([NullString]::Value, $title) }
-# Elements by name: gone from the tree when they are not drawn.
-function Named($title, $name) {
-  $h = Win $title; if ($h -eq [IntPtr]::Zero) { return $null }
-  $is = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty), $name
-  try { [System.Windows.Automation.AutomationElement]::FromHandle($h).FindAll([System.Windows.Automation.TreeScope]::Descendants, $is) | Where-Object { -not $_.Current.BoundingRectangle.IsEmpty } | Select-Object -Last 1 } catch { $null }
-}
-function Press($title, $name) {
-  [void][W]::SetForegroundWindow((Win $title))
-  for ($k = 0; $k -lt 10; $k++) { $e = Named $title $name; if ($e) { break }; Start-Sleep -Milliseconds 300 }
-  if (-not $e) { $fails.Add("nothing is called '$name'"); return }
-  $r = $e.Current.BoundingRectangle
-  "click '$name' at $([int]$r.X),$([int]$r.Y) $([int]$r.Width)x$([int]$r.Height)"
-  [W]::Click([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2)); Start-Sleep 1
-}
-function Kept($pattern, $what) {
-  for ($k = 0; $k -lt 12; $k++) { if ((Get-Content $settings -Raw) -match $pattern) { "ok: $what"; return }; Start-Sleep -Milliseconds 250 }
-  $fails.Add($what + ': not in settings.toml')
-}
-function Keys($t) { [System.Windows.Forms.SendKeys]::SendWait($t); Start-Sleep -Milliseconds 700 }
 
 # --- an open window that nobody touches costs nothing ---
 [void][W]::SetCursorPos(1360, 400)

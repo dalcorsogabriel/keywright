@@ -459,6 +459,20 @@ impl SettingsView {
         let confirm = self.confirm.as_deref() == Some("clip-clear");
         let diag = match last {
             Some((when, what)) => {
+                let what = match what {
+                    Ok((kind, source)) => {
+                        let kind = match kind {
+                            "files" => tr(p, "files", "arquivos"),
+                            "image" => tr(p, "picture", "imagem"),
+                            _ => tr(p, "text", "texto"),
+                        };
+                        let from = source.map_or(String::new(), |s| format!(" ({s})"));
+                        format!("{} {kind}{from}", tr(p, "kept", "guardado:"))
+                    }
+                    Err(why) => {
+                        format!("{} {}", tr(p, "not kept:", "não guardado:"), why.text(p))
+                    }
+                };
                 if p {
                     format!("Última mudança {}: {what}", ago(when, p))
                 } else {
@@ -1011,6 +1025,7 @@ impl SettingsView {
                         widgets::switch("g-auto", autostart_on, |v, cx| {
                             if let Err(e) = autostart::set(v) {
                                 cx.global_mut::<Keywright>().log.line(&format!("autostart: {e}"));
+                                crate::ui::osd::show(&e, cx);
                             }
                             app::refresh_menu(cx);
                             cx.refresh_windows();
@@ -1106,6 +1121,16 @@ impl SettingsView {
                                     .label(tr(p, "Import…", "Importar…"))
                                     .on_click(cx.listener(|_, _, _, cx| import(cx))),
                             )
+                            .when(cx.global::<Keywright>().before_import.is_some(), |d| {
+                                d.child(
+                                    Button::new("g-import-undo")
+                                        .ghost()
+                                        .small()
+                                        .icon(Lucide::Undo2)
+                                        .label(tr(p, "Undo import", "Desfazer importação"))
+                                        .on_click(|_, _, cx| app::undo_import(cx)),
+                                )
+                            })
                             .child(open_button("g-cfg", tr(p, "Open settings folder", "Abrir pasta de configurações"), "config.open")),
                     ),
             )
@@ -1175,7 +1200,7 @@ impl SettingsView {
             k.paused,
             k.input_running(),
             k.keyboard_problems.len(),
-            k.config_error.as_deref().unwrap_or("none"),
+            k.config_error().unwrap_or("none"),
         );
         v_flex()
             .gap_5()

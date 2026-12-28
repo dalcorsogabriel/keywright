@@ -104,7 +104,7 @@ pub fn restart_explorer(pt: bool) {
                 return;
             }
         }
-        shell::open_str("explorer.exe");
+        shell::open_str(&shell::explorer());
     });
 }
 

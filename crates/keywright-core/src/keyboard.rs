@@ -535,7 +535,11 @@ pub fn validate_remap(from: &str, to: &str) -> Result<(String, String), String> 
     let from = from.trim().to_lowercase();
     let k = Key::from_name(&from).ok_or_else(|| format!("unknown key \"{from}\""))?;
     let from = k.name().unwrap_or(&from).to_string();
-    let to = validate_target(&to.trim().to_lowercase())?;
+    let to = to.trim().to_lowercase();
+    if to == "block" {
+        return Ok((from, to));
+    }
+    let to = validate_target(&to)?;
     if to == from {
         return Err("a key cannot be remapped to itself".into());
     }
@@ -573,6 +577,10 @@ mod tests {
         assert_eq!(
             validate_remap(" F1 ", "ctrl+shift+esc"),
             Ok(("f1".into(), "lctrl+lshift+esc".into()))
+        );
+        assert_eq!(
+            validate_remap("ins", "Block"),
+            Ok(("ins".into(), "block".into()))
         );
         assert!(validate_remap("nope", "a").is_err());
         assert!(validate_remap("a", "a").is_err());

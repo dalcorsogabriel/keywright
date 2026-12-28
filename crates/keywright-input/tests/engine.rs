@@ -649,3 +649,43 @@ fn double_tap_config_is_validated() {
         "alt means left Alt only (AltGr types characters)"
     );
 }
+
+#[test]
+fn a_release_that_was_never_seen_leaves_nothing_held() {
+    let mut e = engine_with(DOUBLE);
+    // Ctrl went down here and came up in a window of an administrator.
+    assert_eq!(dn(&mut e, LCTRL, 0), pass());
+    assert!(e.reached(LCTRL));
+    e.lost(LCTRL);
+    assert!(!e.is_down(LCTRL) && !e.reached(LCTRL));
+    // Shift is alone again, so two taps of it count.
+    dn(&mut e, LSHIFT, 1000);
+    up(&mut e, LSHIFT, 1050);
+    dn(&mut e, LSHIFT, 1100);
+    assert_eq!(up(&mut e, LSHIFT, 1150), pass_cmd("palette.open"));
+    // The release does come after all: it goes through.
+    assert_eq!(up(&mut e, LCTRL, 1200), pass());
+}
+
+#[test]
+fn a_key_we_took_is_not_lost_by_what_windows_says() {
+    let mut e = engine();
+    dn(&mut e, CAPS, 0);
+    e.tick(1000);
+    assert!(e.layer_active("hyper") && !e.reached(CAPS));
+    e.lost(CAPS);
+    assert!(e.layer_active("hyper"));
+}
+
+#[test]
+fn leaving_lets_go_of_hyper_and_only_of_what_we_hold() {
+    let mut e = engine();
+    dn(&mut e, LCTRL, 0);
+    dn(&mut e, CAPS, 10);
+    e.tick(1000);
+    assert!(e.layer_active("hyper"));
+    let step = e.leave();
+    // Windows got Ctrl itself; a release of ours would end a Ctrl+click.
+    assert!(step.keys.is_empty(), "{:?}", step.keys);
+    assert!(!e.layer_active("hyper") && !e.is_down(LCTRL));
+}

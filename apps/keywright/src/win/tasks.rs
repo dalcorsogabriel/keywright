@@ -264,7 +264,9 @@ pub fn desk_delete(name: &str, cx: &mut App) {
     cx.global_mut::<Keywright>().desks.remove(name);
     schedule_save(Saved::Desks, cx);
     let action = format!("desk.restore:{name}");
-    app::update_settings(cx, |s| s.shortcuts.retain(|x| x.action != action));
+    app::update_settings(cx, |s| {
+        s.forget_action(&action);
+    });
 }
 
 // --- Network ---------------------------------------------------------------

@@ -84,6 +84,174 @@ pub fn strings(lang: Lang) -> &'static Strings {
     }
 }
 
+/// Messages written in English by code that does not know the language, and
+/// the same in Portuguese. `{}` stands for any text, translated too.
+const KNOWN: &[(&str, &str)] = &[
+    ("only one output device", "só há um dispositivo de saída"),
+    ("only one microphone", "só há um microfone"),
+    ("no microphone found", "nenhum microfone encontrado"),
+    (
+        "no connected network adapter",
+        "nenhum adaptador de rede conectado",
+    ),
+    ("could not lock the PC", "não foi possível bloquear o PC"),
+    ("no zone in that direction", "não há zona nessa direção"),
+    ("the desk needs a name", "a mesa precisa de um nome"),
+    ("power plan not found", "plano de energia não encontrado"),
+    (
+        "not available on this Windows version",
+        "não disponível nesta versão do Windows",
+    ),
+    ("the file is not there", "o arquivo não está lá"),
+    (
+        "this is not a Keywright backup",
+        "isto não é um backup do Keywright",
+    ),
+    (
+        "Windows kept the previous servers",
+        "o Windows manteve os servidores anteriores",
+    ),
+    ("the command did not start", "o comando não começou"),
+    ("the command took too long", "o comando demorou demais"),
+    ("type a name", "digite um nome"),
+    (
+        "a name can't contain < > : \" / \\ | ? *",
+        "um nome não pode ter < > : \" / \\ | ? *",
+    ),
+    (
+        "a name can't end with a dot",
+        "um nome não pode terminar com ponto",
+    ),
+    ("Windows reserves that name", "o Windows reserva esse nome"),
+    ("use at most {} characters", "use no máximo {} caracteres"),
+    ("no address", "nenhum endereço"),
+    (
+        "\"{}\" cannot be a DNS server",
+        "\"{}\" não pode ser um servidor DNS",
+    ),
+    (
+        "encryption is not available; nothing is written",
+        "a criptografia não está disponível; nada é gravado",
+    ),
+    ("no profile \"{}\"", "não há perfil \"{}\""),
+    ("no .yml files in {}", "nenhum arquivo .yml em {}"),
+    // Shortcuts and remapped keys.
+    ("empty shortcut", "atalho vazio"),
+    (
+        "a double tap names one key: double+shift",
+        "um toque duplo tem uma tecla só: double+shift",
+    ),
+    (
+        "\"{}\" can't be double-tapped (use Shift, Ctrl or Alt)",
+        "\"{}\" não aceita toque duplo (use Shift, Ctrl ou Alt)",
+    ),
+    ("\"{}\" is not a modifier", "\"{}\" não é um modificador"),
+    ("unknown key \"{}\"", "tecla desconhecida \"{}\""),
+    (
+        "a shortcut needs a key besides the modifiers",
+        "um atalho precisa de uma tecla além dos modificadores",
+    ),
+    (
+        "a key cannot be remapped to itself",
+        "uma tecla não pode virar ela mesma",
+    ),
+    ("remap: {}", "remapeamento: {}"),
+    (
+        "remap of {} skipped: it is the Hyper key",
+        "remapeamento de {} ignorado: é a tecla Hyper",
+    ),
+    ("remap {}: {}", "remapeamento de {}: {}"),
+    (
+        "{} is remapped twice for {}",
+        "{} foi remapeada duas vezes em {}",
+    ),
+    ("{} is remapped twice", "{} foi remapeada duas vezes"),
+    ("shortcut \"{}\": {}", "atalho \"{}\": {}"),
+    (
+        "{} is assigned twice in {}; only the first one works",
+        "{} está em dois comandos em {}; só o primeiro funciona",
+    ),
+    (
+        "{} is assigned twice; only the first one works",
+        "{} está em dois comandos; só o primeiro funciona",
+    ),
+    (
+        "{}: only Hyper shortcuts can be limited to one app ({})",
+        "{}: só atalhos com Hyper podem valer num app só ({})",
+    ),
+    (
+        "{} overlaps another double tap",
+        "{} coincide com outro toque duplo",
+    ),
+    (
+        "{}: that is the Hyper key itself",
+        "{}: essa é a própria tecla Hyper",
+    ),
+    ("{}: that is the Hyper key", "{}: essa é a tecla Hyper"),
+    (
+        "{} needs a Hyper key (Keyboard → Hyper key)",
+        "{} precisa de uma tecla Hyper (Teclado → Tecla Hyper)",
+    ),
+    (
+        "{}: Hyper combines with Shift only",
+        "{}: o Hyper só combina com Shift",
+    ),
+    (
+        "{} replaces the arrow key on that letter",
+        "{} toma o lugar da seta nessa letra",
+    ),
+    (
+        "{} has no Ctrl, Alt or Win: it would stop that key from typing",
+        "{} não tem Ctrl, Alt nem Win: a tecla deixaria de digitar",
+    ),
+    ("accents: {}", "acentos: {}"),
+    (
+        "{}: this key cannot be a global shortcut",
+        "{}: essa tecla não pode ser um atalho global",
+    ),
+    (
+        "{}: already used by Windows or another app",
+        "{}: já é usado pelo Windows ou por outro app",
+    ),
+];
+
+/// What the `{}` of `pattern` stand for in `msg`, if it has that form.
+fn holes<'a>(pattern: &str, msg: &'a str) -> Option<Vec<&'a str>> {
+    let mut parts = pattern.split("{}");
+    let mut rest = msg.strip_prefix(parts.next()?)?;
+    let mut out = Vec::new();
+    let mut parts = parts.peekable();
+    while let Some(part) = parts.next() {
+        let at = match (part, parts.peek()) {
+            // The last piece has to end the message.
+            (_, None) => rest.len().checked_sub(part.len())?,
+            _ => rest.find(part)?,
+        };
+        let after = rest.get(at..)?.strip_prefix(part)?;
+        out.push(&rest[..at]);
+        rest = after;
+    }
+    rest.is_empty().then_some(out)
+}
+
+/// A message in the language of the user. Unknown ones stay as they are.
+pub fn known(msg: &str, pt: bool) -> String {
+    let found = KNOWN
+        .iter()
+        .filter(|_| pt)
+        .find_map(|(en, p)| Some((*p, holes(en, msg)?)));
+    let Some((p, holes)) = found else {
+        return msg.to_string();
+    };
+    let mut parts = p.split("{}");
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for (part, hole) in parts.zip(holes) {
+        out.push_str(&known(hole, pt));
+        out.push_str(part);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -94,6 +262,36 @@ mod tests {
         assert_eq!(Lang::from_tag("pt_PT"), Lang::Pt);
         assert_eq!(Lang::from_tag("it-IT"), Lang::En);
         assert_eq!(Lang::from_tag(""), Lang::En);
+    }
+
+    #[test]
+    fn messages_with_names_in_them_are_translated() {
+        assert_eq!(known("type a name", true), "digite um nome");
+        assert_eq!(known("type a name", false), "type a name");
+        assert_eq!(known("something else: ç", true), "something else: ç");
+        assert_eq!(
+            known("shortcut \"foo+k\": \"foo\" is not a modifier", true),
+            "atalho \"foo+k\": \"foo\" não é um modificador"
+        );
+        assert_eq!(
+            known("remap F1: unknown key \"zz\"", true),
+            "remapeamento de F1: tecla desconhecida \"zz\""
+        );
+        assert_eq!(
+            known(
+                "Hyper + V is assigned twice in code.exe; only the first one works",
+                true
+            ),
+            "Hyper + V está em dois comandos em code.exe; só o primeiro funciona"
+        );
+        assert_eq!(
+            known("F1 is remapped twice", true),
+            "F1 foi remapeada duas vezes"
+        );
+        // As many holes on both sides.
+        for (en, pt) in KNOWN {
+            assert_eq!(en.matches("{}").count(), pt.matches("{}").count(), "{en}");
+        }
     }
 
     #[test]

@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
+use keywright_core::files;
 use keywright_core::i18n::Lang;
 use keywright_core::ipc::method;
 use keywright_core::paths::Dirs;
@@ -243,7 +244,7 @@ fn stage() -> Result<(PathBuf, PathBuf), String> {
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let new = dir.join("keywright.exe.new");
     let data = std::fs::read(&me).map_err(|e| format!("{}: {e}", me.display()))?;
-    std::fs::write(&new, data).map_err(|e| format!("{}: {e}", new.display()))?;
+    files::write(&new, &data).map_err(|e| format!("{}: {e}", new.display()))?;
     Ok((new, dir.join(EXE)))
 }
 
@@ -266,8 +267,11 @@ fn finish(new: &Path, exe: &Path) -> Result<(), String> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     }
-    add_shortcuts(exe)?;
-    register(exe)
+    // Listed in "Installed apps" whatever becomes of the shortcuts: that is
+    // where it can be removed.
+    let shortcuts = add_shortcuts(exe);
+    register(exe)?;
+    shortcuts
 }
 
 /// From the running app: installs, then starts the installed copy, which

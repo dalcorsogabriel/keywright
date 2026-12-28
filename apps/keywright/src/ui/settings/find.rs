@@ -104,6 +104,8 @@ impl SettingsView {
         };
         self.go(page, cx);
         self.finding = false;
+        // The settings of the Home page are behind its Customize button.
+        self.arranging = page == Page::Home && entry.is_some_and(|e| !e.whole);
         let p = pt(cx);
         self.aim = entry.map(|e| {
             hints::aim(Some(e.name(p).into()));

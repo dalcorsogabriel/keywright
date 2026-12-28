@@ -11,6 +11,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use keywright_core::files;
 use keywright_core::update::{self, Release, UpdateError};
 use windows::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
 
@@ -100,7 +101,7 @@ pub fn install(r: &Release) -> Result<(), UpdateError> {
     }
     let new = sibling(&exe, "new");
     let old = sibling(&exe, "old");
-    std::fs::write(&new, &data).map_err(replace)?;
+    files::write(&new, &data).map_err(replace)?;
     let _ = std::fs::remove_file(&old);
     // A running exe can be renamed, not overwritten.
     if let Err(e) = std::fs::rename(&exe, &old) {

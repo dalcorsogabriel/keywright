@@ -4,6 +4,7 @@
 
 use std::path::Path;
 
+use keywright_core::files;
 use windows::Win32::Foundation::{HLOCAL, LocalFree};
 use windows::Win32::Security::Cryptography::{
     CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
@@ -49,7 +50,10 @@ fn protect(data: &[u8], encrypt: bool) -> Option<Vec<u8>> {
 
 /// Loads the key from `path`, creating it the first time.
 pub fn load_or_create(path: &Path) -> Result<[u8; 32], String> {
-    if let Ok(wrapped) = std::fs::read(path) {
+    // Only a missing file asks for a new key: one that cannot be read just
+    // now would lock everything written with it.
+    let there = files::read(path).map_err(|e| format!("the vault key could not be read: {e}"))?;
+    if let Some(wrapped) = there {
         let raw = protect(&wrapped, false)
             .ok_or("the vault key could not be unwrapped (another user or machine?)")?;
         return raw
@@ -58,9 +62,6 @@ pub fn load_or_create(path: &Path) -> Result<[u8; 32], String> {
     }
     let key = keywright_core::vault::random_key().map_err(|e| e.to_string())?;
     let wrapped = protect(&key, true).ok_or("DPAPI is not available")?;
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    std::fs::write(path, wrapped).map_err(|e| e.to_string())?;
+    files::write(path, &wrapped).map_err(|e| e.to_string())?;
     Ok(key)
 }

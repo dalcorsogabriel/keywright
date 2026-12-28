@@ -1,7 +1,7 @@
 //! Notification-area icon, tooltip, balloons and the context menu.
 
 use keywright_core::i18n::Strings;
-use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_ERROR, NIIF_INFO, NIIF_NOSOUND, NIM_ADD,
     NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW,
@@ -9,7 +9,8 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIcon, CreatePopupMenu, DestroyIcon, DestroyMenu, GetCursorPos,
     GetSystemMetrics, HICON, HMENU, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING,
-    SM_CXSMICON, SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
+    PostMessageW, SM_CXSMICON, SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
+    WM_NULL,
 };
 use windows::core::PCWSTR;
 
@@ -25,6 +26,7 @@ pub struct Tray {
 }
 
 /// One entry of the tray menu.
+#[derive(Clone)]
 pub enum MenuItem {
     Header(String),
     Separator,
@@ -143,6 +145,8 @@ pub fn menu(hwnd: HWND, items: &[MenuItem]) -> Option<u32> {
             hwnd,
             None,
         );
+        // Without it the next menu can close by itself (documented quirk).
+        let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
         let _ = DestroyMenu(menu);
         (id.0 > 0).then_some(id.0 as u32)
     }

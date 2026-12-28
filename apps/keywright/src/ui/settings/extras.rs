@@ -637,7 +637,7 @@ impl SettingsView {
 }
 
 /// Every action a ring slot can hold, as (id, label).
-fn action_options(cx: &App) -> Vec<(String, String)> {
+pub(super) fn action_options(cx: &App) -> Vec<(String, String)> {
     let k = cx.global::<Keywright>();
     let lang = if k.pt() { Lang::Pt } else { Lang::En };
     let own = k

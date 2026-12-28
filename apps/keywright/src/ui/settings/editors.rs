@@ -682,8 +682,8 @@ impl SettingsView {
         remaps = remaps.child(add_row).child(div().px_3().pb_3().child(widgets::muted(
             tr(
                 p,
-                "Key names: a–z, 0–9, f1–f24, esc, tab, caps, enter, space, backspace, del, ins, home, end, pgup, pgdn, left, right, up, down, lctrl, rctrl, lalt, ralt, lshift, rshift, lwin, menu, printscreen. A target can add modifiers: ctrl+shift+esc.",
-                "Nomes de teclas: a–z, 0–9, f1–f24, esc, tab, caps, enter, space, backspace, del, ins, home, end, pgup, pgdn, left, right, up, down, lctrl, rctrl, lalt, ralt, lshift, rshift, lwin, menu, printscreen. O destino pode ter modificadores: ctrl+shift+esc.",
+                "Key names: a–z, 0–9, f1–f24, esc, tab, caps, enter, space, backspace, del, ins, home, end, pgup, pgdn, left, right, up, down, lctrl, rctrl, lalt, ralt, lshift, rshift, lwin, menu, printscreen. A target can add modifiers: ctrl+shift+esc. The target block turns the key off.",
+                "Nomes de teclas: a–z, 0–9, f1–f24, esc, tab, caps, enter, space, backspace, del, ins, home, end, pgup, pgdn, left, right, up, down, lctrl, rctrl, lalt, ralt, lshift, rshift, lwin, menu, printscreen. O destino pode ter modificadores: ctrl+shift+esc. O destino block desliga a tecla.",
             ),
             cx,
         )));
@@ -2072,7 +2072,11 @@ impl SettingsView {
         }
         if m.steps.len() > 400 {
             steps = steps.child(div().p_2().child(widgets::muted(
-                format!("… {} more", m.steps.len() - 400),
+                format!(
+                    "… {} {}",
+                    tr(p, "and more:", "e mais:"),
+                    m.steps.len() - 400
+                ),
                 cx,
             )));
         }

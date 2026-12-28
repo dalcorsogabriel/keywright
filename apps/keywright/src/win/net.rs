@@ -287,7 +287,7 @@ pub fn system_dir() -> String {
 pub fn flush_dns() -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let out = std::process::Command::new("ipconfig")
+    let out = std::process::Command::new(format!("{}\\ipconfig.exe", system_dir()))
         .arg("/flushdns")
         .creation_flags(CREATE_NO_WINDOW)
         .output()

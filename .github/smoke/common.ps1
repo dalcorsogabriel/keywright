@@ -37,6 +37,8 @@ public static class W {
   [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint f, UIntPtr e);
   // Scan codes as a real keyboard sends them; Keywright reads those.
   public static void Key(byte vk, byte scan, bool down) { keybd_event(vk, scan, down ? 0u : 2u, UIntPtr.Zero); }
+  // A release the hooks do not see as one: marked as Keywright's own.
+  public static void Unseen(byte vk, byte scan) { keybd_event(vk, scan, 2u, new UIntPtr(0x4B575254)); }
   public static void Tap(byte vk, byte scan) { Key(vk, scan, true); System.Threading.Thread.Sleep(30); Key(vk, scan, false); }
   public static void Button(uint f) { mouse_event(f, 0, 0, 0, UIntPtr.Zero); }
   // Relative steps, as a hand moves the mouse.
@@ -93,6 +95,30 @@ function Note($line) { Write-Host $line; if ($env:GITHUB_STEP_SUMMARY) { $line >
 $cfgDir = Join-Path $env:APPDATA 'Keywright'
 $logFile = Join-Path $env:LOCALAPPDATA 'Keywright\keywright.log'
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+# --- the windows by the names a screen reader gets ---
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$settings = Join-Path $cfgDir 'settings.toml'
+$setTitle = 'Keywright settings'; $netTitle = 'Keywright: network'
+function Win($title) { [W]::FindWindow([NullString]::Value, $title) }
+# Elements by name: gone from the tree when they are not drawn.
+function Named($title, $name) {
+  $h = Win $title; if ($h -eq [IntPtr]::Zero) { return $null }
+  $is = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty), $name
+  try { [System.Windows.Automation.AutomationElement]::FromHandle($h).FindAll([System.Windows.Automation.TreeScope]::Descendants, $is) | Where-Object { -not $_.Current.BoundingRectangle.IsEmpty } | Select-Object -Last 1 } catch { $null }
+}
+function Press($title, $name) {
+  [void][W]::SetForegroundWindow((Win $title))
+  for ($k = 0; $k -lt 10; $k++) { $e = Named $title $name; if ($e) { break }; Start-Sleep -Milliseconds 300 }
+  if (-not $e) { $fails.Add("nothing is called '$name'"); return }
+  $r = $e.Current.BoundingRectangle
+  "click '$name' at $([int]$r.X),$([int]$r.Y) $([int]$r.Width)x$([int]$r.Height)"
+  [W]::Click([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2)); Start-Sleep 1
+}
+function Kept($pattern, $what) {
+  for ($k = 0; $k -lt 12; $k++) { if ((Get-Content $settings -Raw) -match $pattern) { "ok: $what"; return }; Start-Sleep -Milliseconds 250 }
+  $fails.Add($what + ': not in settings.toml')
+}
+function Keys($t) { [System.Windows.Forms.SendKeys]::SendWait($t); Start-Sleep -Milliseconds 700 }
 function Done {
   "--- log ---"; Get-Content $logFile -ErrorAction SilentlyContinue
   $crash = Join-Path $env:LOCALAPPDATA 'Keywright\crash-report.txt'

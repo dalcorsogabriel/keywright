@@ -117,15 +117,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 WM_RBUTTONUP | WM_CONTEXTMENU => {
                     // The menu runs a nested loop; the menu state is copied
                     // out first so nothing is borrowed meanwhile.
-                    let items = MENU.with_borrow_mut(|m| std::mem::take(&mut m.items));
-                    let chosen = tray::menu(hwnd, &items);
-                    let action = MENU.with_borrow_mut(|m| {
-                        if m.items.is_empty() {
-                            m.items = items;
-                        }
-                        chosen.and_then(|id| m.actions.get(id as usize - 1).cloned())
-                    });
-                    if let Some(a) = action {
+                    let (items, actions) =
+                        MENU.with_borrow(|m| (m.items.clone(), m.actions.clone()));
+                    let chosen = tray::menu(hwnd, &items)
+                        .and_then(|id| actions.into_iter().nth(id as usize - 1));
+                    if let Some(a) = chosen {
                         emit(Event::Action(a));
                     }
                 }
@@ -144,7 +140,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         WM_COPYDATA => {
             // SAFETY: for WM_COPYDATA lparam points to a COPYDATASTRUCT valid
             // during the call; the bytes are copied out.
-            let cds = unsafe { &*(lparam.0 as *const COPYDATASTRUCT) };
+            let Some(cds) = (unsafe { (lparam.0 as *const COPYDATASTRUCT).as_ref() }) else {
+                return LRESULT(0);
+            };
             if cds.dwData == everything::REPLY_ID && !cds.lpData.is_null() {
                 let bytes = unsafe {
                     std::slice::from_raw_parts(cds.lpData as *const u8, cds.cbData as usize)

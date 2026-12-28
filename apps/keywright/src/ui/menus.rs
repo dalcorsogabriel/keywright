@@ -64,9 +64,7 @@ pub fn files(
                 }),
         );
     }
-    // Network paths are not asked (a disconnected share blocks for seconds).
-    let folder = !first.starts_with("\\\\") && std::path::Path::new(&first).is_dir();
-    if one && !folder {
+    if one && !shell::is_folder(&first) {
         let p = first.clone();
         menu = menu.item(
             PopupMenuItem::new(tr("Open with…", "Abrir com…"))
@@ -82,11 +80,11 @@ pub fn files(
         );
     }
     {
-        let dir = shell::folder_of(&first);
+        let p = first.clone();
         menu = menu.item(
             PopupMenuItem::new(tr("Open terminal here", "Abrir terminal aqui"))
                 .icon(Lucide::Terminal)
-                .on_click(move |_, _, _| shell::terminal_at(&dir)),
+                .on_click(move |_, _, _| shell::terminal_at(&p)),
         );
     }
     menu = menu.separator();

@@ -3,6 +3,7 @@
 //! whose rows stack instead of cutting their text. Every change is saved to
 //! settings.toml at once; the file stays hand-editable and hot-reloads.
 
+mod arrange;
 mod editors;
 mod extras;
 mod find;
@@ -298,6 +299,8 @@ pub struct SettingsView {
     network: Option<Entity<super::network::NetworkView>>,
     /// What the blocks of the Home page show; alive while it is open.
     live: Option<home::Live>,
+    /// The Home page shows the choice of its blocks instead of them.
+    arranging: bool,
     /// Counts page changes, so each one moves its content in.
     turns: usize,
     /// Width of the page in the last frame, without the panel.
@@ -457,6 +460,7 @@ impl SettingsView {
             system: None,
             network: None,
             live: None,
+            arranging: false,
             turns: 0,
             room: 0.,
             look_edit: None,
@@ -627,6 +631,7 @@ impl SettingsView {
             self.system = None;
             self.network = None;
             self.live = None;
+            self.arranging = false;
             self.look_edit = None;
             self.style_edit = None;
             self.turns += 1;
@@ -640,7 +645,9 @@ impl SettingsView {
     }
 
     pub(crate) fn say(&mut self, text: impl Into<String>, tone: Tone, cx: &mut Context<Self>) {
-        self.status = Some((text.into(), tone));
+        let text = text.into();
+        let text = keywright_core::i18n::known(&text, pt(cx));
+        self.status = Some((text, tone));
         cx.notify();
     }
 
@@ -823,6 +830,9 @@ impl SettingsView {
             .gap_y_2()
             .items_center()
             .child(widgets::title(section.title(p), cx).flex_1());
+        if self.page == Page::Home {
+            top = top.child(self.arrange_button(compact, cx));
+        }
         if pages.len() > 1 {
             let items: Vec<(Page, Option<Lucide>, &'static str)> =
                 pages.iter().map(|x| (*x, None, x.title(p))).collect();

@@ -14,6 +14,7 @@ use std::sync::mpsc::{Sender, channel};
 
 use futures::channel::mpsc::UnboundedSender;
 use windows::Win32::Foundation::{ERROR_NO_ASSOCIATION, GetLastError};
+use windows::Win32::Storage::FileSystem::GetDriveTypeW;
 use windows::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx,
 };
@@ -193,6 +194,17 @@ fn has_handler(path: &str) -> bool {
     ok && !exe.is_empty() && !exe.ends_with("openwith.exe")
 }
 
+/// Windows' own programs by their full path: a file with the same name next
+/// to a downloaded exe must not run in their place.
+fn system(name: &str) -> String {
+    format!("{}\\{name}", super::net::system_dir())
+}
+
+pub fn explorer() -> String {
+    let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+    format!("{root}\\explorer.exe")
+}
+
 fn is_text(path: &str) -> bool {
     let p = path.to_lowercase();
     [
@@ -213,7 +225,15 @@ pub fn open_str(target: &str) {
     run(move || {
         if is_text(&target) && !has_handler(&target) {
             let quoted = format!("\"{target}\"");
-            if exec("open", "notepad.exe", Some(&quoted), None, SW_SHOWNORMAL.0).is_err() {
+            if exec(
+                "open",
+                &system("notepad.exe"),
+                Some(&quoted),
+                None,
+                SW_SHOWNORMAL.0,
+            )
+            .is_err()
+            {
                 report(format!("could not open {target}"));
             }
             return;
@@ -222,7 +242,15 @@ pub fn open_str(target: &str) {
             Ok(()) => {}
             Err(e) if e == ERROR_NO_ASSOCIATION.0 && is_text(&target) => {
                 let quoted = format!("\"{target}\"");
-                if exec("open", "notepad.exe", Some(&quoted), None, SW_SHOWNORMAL.0).is_err() {
+                if exec(
+                    "open",
+                    &system("notepad.exe"),
+                    Some(&quoted),
+                    None,
+                    SW_SHOWNORMAL.0,
+                )
+                .is_err()
+                {
                     report(format!("could not open {target}"));
                 }
             }
@@ -235,7 +263,7 @@ pub fn open_str(target: &str) {
 pub fn reveal(path: &str) {
     let params = format!("/select,\"{path}\"");
     run(move || {
-        let _ = exec("open", "explorer.exe", Some(&params), None, SW_SHOWNORMAL.0);
+        let _ = exec("open", &explorer(), Some(&params), None, SW_SHOWNORMAL.0);
     });
 }
 
@@ -274,14 +302,45 @@ pub fn properties(path: &str) {
     });
 }
 
-/// Opens a terminal in a folder: Windows Terminal when installed, else the
-/// classic console.
-pub fn terminal_at(dir: &str) {
-    let dir = dir.to_string();
+/// Whether `path` is a folder, for the look of a list. Places on the network
+/// are not asked: a share that is gone answers only after many seconds, and
+/// the window would stand still. They count as files.
+pub fn is_folder(path: &str) -> bool {
+    !on_network(path) && Path::new(path).is_dir()
+}
+
+/// A `\\\\server\\share` path, or a drive letter that stands for one.
+fn on_network(path: &str) -> bool {
+    if path.starts_with("\\\\") || path.starts_with("//") {
+        return true;
+    }
+    let b = path.as_bytes();
+    if b.len() < 2 || b[1] != b':' || !b[0].is_ascii_alphabetic() {
+        return false;
+    }
+    // From winbase.h; the crate keeps it in a module of old functions.
+    const DRIVE_REMOTE: u32 = 4;
+    let root = wide(&format!("{}:\\", b[0] as char));
+    // SAFETY: the string outlives the call.
+    unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) == DRIVE_REMOTE }
+}
+
+/// Opens a terminal in a folder, or in the folder that holds a file: Windows
+/// Terminal when installed, else the classic console.
+pub fn terminal_at(path: &str) {
+    let path = path.to_string();
     run(move || {
+        let dir = folder_of(&path);
         let args = format!("-d \"{dir}\"");
         if exec("open", "wt.exe", Some(&args), Some(&dir), SW_SHOWNORMAL.0).is_err()
-            && exec("open", "cmd.exe", None, Some(&dir), SW_SHOWNORMAL.0).is_err()
+            && exec(
+                "open",
+                &system("cmd.exe"),
+                None,
+                Some(&dir),
+                SW_SHOWNORMAL.0,
+            )
+            .is_err()
         {
             report(format!("could not open a terminal in {dir}"));
         }
@@ -289,7 +348,7 @@ pub fn terminal_at(dir: &str) {
 }
 
 /// The folder itself, or the folder that holds a file.
-pub fn folder_of(path: &str) -> String {
+fn folder_of(path: &str) -> String {
     let p = Path::new(path);
     if p.is_dir() {
         path.to_string()
